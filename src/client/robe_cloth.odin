@@ -7,7 +7,7 @@ package main
 // (https://patch.gg/blendi/oil-paint, src/figure/cloak.js), used under the
 // MIT License:
 //
-//   Copyright (c) blendi
+//   Copyright (c) 2026 Patch
 //
 //   Permission is hereby granted, free of charge, to any person obtaining a
 //   copy of this software and associated documentation files (the
