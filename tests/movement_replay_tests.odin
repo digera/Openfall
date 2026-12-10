@@ -17,7 +17,7 @@ movement_test_snapshot :: proc(c: Character_State, tick: u32) -> Server_Snapshot
 }
 
 test_movement_wire_replay :: proc() {
-	for route in 0..<5 {
+	for route in 0..<7 {
 		c:=runner()
 		if route==0 {
 			test_map(); world_solid_boxes[1]={center={0,2,10},half={100,0.5,10}}
@@ -26,7 +26,7 @@ test_movement_wire_replay :: proc() {
 			c.pos={0,0,0}; c.on_ground=true; c.vel={12,0,0}
 		} else if route==2 {
 			world_map_init(); c.pos=team_spawn_position(.Alpha,0); c.vel={}; c.on_ground=true
-		} else if route==3 {
+		} else if route==3 || route>=5 {
 			test_map(); wallrun_course_init(); c.pos={-41,-51.7,0}; c.vel={}; c.on_ground=true
 		} else {
 			test_map(); wallrun_course_init(); c.pos={-47.5,-63.7,0}; c.vel={}; c.on_ground=true
@@ -38,7 +38,11 @@ test_movement_wire_replay :: proc() {
 		buf:[MAX_PACKET_SIZE]u8
 		last_normal:=vec3{0,1,0}
 		max_error:f32=0
+		max_velocity_error:f32=0; timing_exact:=true
 		wall_ticks,slide_ticks:int
+		bend_action_tick:int; bend_action_normal:vec3; bend_action_done:bool
+		delays:=[6]int{6,18,3,12,24,9}
+		delivered,dropped,reordered,duplicates:int; highest_ack:int
 		crossed_bend:=false
 		segment_entries:=0; was_attached,second_segment_locked:bool
 		angle:f32=0; yaw:=team_spawn_yaw(.Alpha)
@@ -54,12 +58,35 @@ test_movement_wire_replay :: proc() {
 			} else if route==2 {
 				angle+=0.03; yaw=wrap_angle(yaw+0.01)
 				input={move_fwd=math.cos(angle),move_str=math.sin(angle),yaw=yaw,jump=(tick-1)%120==0}
-			} else if route==3 {
+			} else if route==3 || route>=5 {
 				base:f32=c.pos.x> -35 ? -0.14 : 0
-				input={move_fwd=1,sprint=true,yaw=c.wallrun.active ? base : base-0.1,jump=tick==12 || (c.wallrun.active && c.pos.x> -30)}
+				input={move_fwd=1,sprint=true,yaw=c.wallrun.active ? base : base-0.1,jump=tick==12 || (route==3 && c.wallrun.active && c.pos.x> -30)}
 				if c.wallrun.active {
 					wall_ticks+=1
 					crossed_bend=crossed_bend || (c.pos.x> -32 && c.wallrun.normal.x>0.1)
+				}
+				if route>=5 {
+					if bend_action_tick>0 {
+						if route==5 && tick==bend_action_tick+1 {
+							assert(!c.wallrun.active && c.wallrun.grace_ticks>0 && dot_vec3(c.wallrun.normal,bend_action_normal)>0.999,"wire fixture must release immediately on the new face")
+							input.jump=true
+						}
+						if tick==bend_action_tick+(route==5 ? 2 : 1) {
+							bend_action_done=!c.wallrun.active && c.wallrun.grace_ticks==0 && c.vel.z>0 && dot_vec3(c.vel,bend_action_normal)>1 && dot_vec3(c.wallrun.locked_normal,bend_action_normal)>0.999
+						}
+					} else if c.wallrun.active {
+						n,id,found:=wallrun_probe(c.pos,-c.wallrun.normal,WALLRUN.probe)
+						n=wallrun_face_normal(c.pos,n,wallrun_wish({move_fwd=1,yaw=base}),id)
+						match:=dot_vec3(n,c.wallrun.normal)
+						if found && match>=WALLRUN.normal_match && match<0.999 {
+							if route==5 {
+								middle:=norm_vec3(n+c.wallrun.normal)
+								wish:=middle*WALLRUN.leave_input+vec3{middle.y,-middle.x,0}*math.sqrt(1-WALLRUN.leave_input*WALLRUN.leave_input)
+								input.yaw=math.atan2(wish.y,wish.x)
+							} else { input.jump=true }
+							bend_action_tick=tick; bend_action_normal=n
+						}
+					}
 				}
 			} else {
 				if c.wallrun.active {
@@ -79,22 +106,36 @@ test_movement_wire_replay :: proc() {
 			simulate_character_step(&c,decoded_input.inputs[0],SIMULATION_DT)
 			history[tick%32]=c
 			client_prediction_step(&world.prediction,u32(tick),q)
-			if tick>6 && tick%3==0 {
-				ack:=tick-6
-				p:=movement_test_snapshot(history[ack%32],u32(ack))
-				n=serialize_server_snapshot(&p,buf[:]); decoded,ok:=deserialize_server_snapshot(buf[:n])
-				assert(ok,"full movement snapshot must decode")
-				world.local_time=f64(tick)/60
-				client_world_apply_snapshot(world,&decoded)
+			if tick>(route>=5 ? 24 : 6) && tick%3==0 {
+				lost:=route>=5 && tick%45>=18 && tick%45<27
+				if lost { dropped+=1 } else {
+					ack:=tick-(route>=5 ? delays[(tick/3)%len(delays)] : 6)
+					if ack<highest_ack { reordered+=1 }
+					highest_ack=max(highest_ack,ack); delivered+=1
+					p:=movement_test_snapshot(history[ack%32],u32(ack))
+					n=serialize_server_snapshot(&p,buf[:]); decoded,ok:=deserialize_server_snapshot(buf[:n])
+					assert(ok,"full movement snapshot must decode")
+					world.local_time=f64(tick)/60
+					client_world_apply_snapshot(world,&decoded)
+					if route>=5 && delivered%5==0 { client_world_apply_snapshot(world,&decoded); duplicates+=1 }
+				}
 			}
 			max_error=max(max_error,len_vec3(world.prediction.predicted_char.pos-c.pos))
+			max_velocity_error=max(max_velocity_error,len_vec3(world.prediction.predicted_char.vel-c.vel))
+			timing_exact=timing_exact && world.prediction.predicted_char.wallrun==c.wallrun && world.prediction.predicted_char.slide==c.slide && world.prediction.predicted_char.hop==c.hop
 		}
 		fmt.printf("[Replay] route=%d max_error=%.8f corrections=%d walls=%d slides=%d\n",route,max_error,world.prediction.mispredict_count,wall_ticks,slide_ticks)
 		expect(max_error<0.00001 && world.prediction.mispredict_count==0,"full serialized movement snapshot replays without positional drift")
 		expect(world.prediction.predicted_char.wallrun==c.wallrun && world.prediction.predicted_char.slide==c.slide && world.prediction.predicted_char.hop==c.hop,"full snapshot retains all movement timing state")
+		expect(timing_exact && max_velocity_error<0.00001,"serialized replay retains velocity and movement state on every tick")
 		if route==0 { expect(wall_ticks>10,"wire replay exercises wall runs and jumps") }
 		if route==1 { expect(slide_ticks>10 && c.pos.x>8 && !c.slide.crouched,"wire replay exercises slide and blocked stand-up") }
 		if route==3 { expect(wall_ticks>30 && crossed_bend,"wire replay crosses the shallow joined wall with delayed snapshots") }
 		if route==4 { expect(segment_entries==2 && second_segment_locked && wall_ticks>30,"wire replay chains disconnected coplanar segments while the old lock remains active") }
+		if route>=5 {
+			fmt.printf("[Bend transport] route=%d action_tick=%d delivered=%d reordered=%d dropped=%d duplicates=%d\n",route,bend_action_tick,delivered,reordered,dropped,duplicates)
+			expect(bend_action_tick>0 && bend_action_done && wall_ticks>10,"wire replay performs the current-face release or jump at the seam")
+			expect(delivered>0 && reordered>0 && dropped>0 && duplicates>0,"seam replay actually exercises delayed reordered missing and duplicate snapshots")
+		}
 	}
 }

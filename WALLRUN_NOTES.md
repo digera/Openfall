@@ -984,3 +984,29 @@ serialized deterministic replay suite still exercises the ordinary bend route.
 Replay both new action sequences through delayed, reordered and missing owner
 snapshots to check the contact/lock state at the transition. Human visual feel
 remains unverified for the desktop-access reason in pass 29.
+
+## Pass 35 — serialized seam actions under transport disorder
+
+Coverage gap: the new face-transition actions had unit and live tests, but the
+deterministic serialized suite still used steady bend traversal. Added both
+immediate outward release followed by a grace jump, and an active jump exactly
+on the new contact. Input and owner snapshots pass through the actual wire
+serializers and client-world reconciliation.
+
+Verification: 600 checks passed. All seven 600-tick routes now compare velocity
+and wall/slide/hop state on every tick, in addition to position and final state.
+Each new seam route executes its action at tick 55 and receives 156 snapshots
+with 3–24 tick delays: 71 arrive out of order, 36 scheduled updates are dropped,
+and 31 are duplicated. Both retain exact movement state with zero positional
+drift and zero corrections. Existing geometry/stress tests remain green.
+
+The actual Vulkan seam-jump route with 5% loss also passed: current-face launch
+at 8.920 m/s from 8.120 m/s, 38 attached ticks and 0.3% corrections, clean stderr
+and live hull/camera assertions. This pass changes only tests and notes; normal
+binaries remain the verified pass-34 builds because production code is unchanged.
+
+Remaining: this transport test stays within the retained input history. An old
+snapshot arriving after more than 128 prediction ticks may be replayed with
+missing inputs and cause a hard correction. Test truly stale owner snapshots
+after newer state has already been applied, including lock/grace state and
+movement-related pad data. Human visual feel remains unverified as in pass 29.
