@@ -164,7 +164,7 @@ wallrun_demo_geometry :: proc(gc: ^Game_Client, c: Character_State) -> Input_Sta
 				if demo_entries==2 { demo_segment_early=c.wallrun.lock_ticks>0 && c.wallrun.surface==13 }
 			}
 			when WALLRUN_GEOMETRY_DEMO==6 {
-				assert(c.wallrun.surface==0 && g_towers!=nil && tower_core_exposed(&g_towers.towers[0]),"ore demo must attach to the exposed core")
+				assert(c.wallrun.surface==u8(NUM_SOLID_BOXES+1) && g_towers!=nil && tower_core_exposed(&g_towers.towers[0]),"ore demo must attach to the exposed core")
 				assert(len_vec3(vec3{c.pos.x+62,c.pos.y+72,0})<2,"ore demo contact must be beside the course core")
 				demo_ore_entry_speed=wallrun_speed(c.vel)
 			}
