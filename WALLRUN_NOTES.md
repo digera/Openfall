@@ -215,3 +215,30 @@ capture currently returns `GetCursorPos failed: Access is denied`; the actual
 Vulkan runs succeeded, but this is not visual proof of the camera transition.
 Next inspect slide steering and wall/crouch transition inputs, and run the
 normal arena again with protocol 22.
+
+## Pass 8 — consistent contact response when leaving a slide
+
+Issue: releasing a slide switched back to axis-separated ground collision.
+At a rotated wall this discarded an entire XY velocity component even during
+the friction grace window. A new regression failed against the old path.
+
+Change: all horizontal movement now uses the existing swept surface-normal
+response (`character_sweep_xy`). Ground friction and air steering are unchanged;
+grounded contact still cannot start a wall run. This adjacent ground-collision
+change is necessary for a continuous slide-to-walk/jump handoff, and removes
+the duplicate collision path.
+
+Verification: 188 assertions passed, including slide release and continued
+walking against four rotated faces, slide steering with exactly configured
+drag, and deliberate reverse braking. Release graphical course with 5% packet
+loss: three wall entries, two chains, three jumps, 10 slide ticks, 0.2%
+corrections, no stderr. Normal arena server, headless client and Vulkan client
+rebuilt with protocol 22. Two 30-second headless network runs completed with
+1,800 predictions, 295 tower comparisons and zero tower drift each; no stderr.
+Both reported 1.7% prediction corrections (concentrated in the first ten seconds),
+which remains an investigation item rather than a claim of exact live replay.
+
+Remaining: correct the wall-bank direction discovered in renderer basis math;
+the existing easing tests check convergence but not whether the camera's up
+vector leans away from the wall. Visual capture is still unavailable. Investigate
+the normal-arena correction pattern after the camera fix.

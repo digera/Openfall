@@ -140,7 +140,7 @@ wallrun_collision_normal :: proc(from, blocked: vec3, height: f32) -> vec3 {
 	return {}
 }
 
-wallrun_sweep_xy :: proc(char: ^Character_State, input: Input_State, velocity: vec3, dt: f32) {
+character_sweep_xy :: proc(char: ^Character_State, input: Input_State, velocity: vec3, dt: f32) {
 	char.vel.x=velocity.x; char.vel.y=velocity.y
 	height:=character_height(char^)
 	sweeps:=max(int(math.ceil(wallrun_speed(velocity)*dt/CHARACTER_SWEEP_STEP_M)),1)
