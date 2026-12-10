@@ -227,6 +227,10 @@ simulate_character_move_xy :: proc(char: ^Character_State, input: Input_State, d
 		}
 	}
 	vel_xy = clamp_horizontal(vel_xy, CHARACTER_MAX_SPEED)
+	if !char.on_ground {
+		wallrun_sweep_xy(char, input, vel_xy, dt)
+		return
+	}
 
 	// Move with axis-separated sliding against the world, swept in short
 	// steps so a fast body meets a wall where the wall is.
@@ -352,20 +356,21 @@ character_touchdown :: proc(char: ^Character_State) {
 // Cylinder collision against the world. Samples points on the character cylinder.
 @(private)
 simulate_character_blocked :: proc(pos: vec3) -> bool {
-	offs := [6]vec3{
+	for o in CHARACTER_COLLISION_SAMPLES {
+		if !world_point_free(pos + o, CHARACTER_RADIUS_M) {
+			return true
+		}
+	}
+	return false
+}
+
+CHARACTER_COLLISION_SAMPLES :: [6]vec3{
 		{0, 0, 0.12},
 		{0, 0, 0.32},
 		{0, 0, CHARACTER_HEIGHT_M * 0.45},
 		{0, 0, CHARACTER_HEIGHT_M * 0.88},
 		{CHARACTER_RADIUS_M * 0.7, 0, CHARACTER_HEIGHT_M * 0.5},
 		{-CHARACTER_RADIUS_M * 0.7, 0, CHARACTER_HEIGHT_M * 0.5},
-	}
-	for o in offs {
-		if !world_point_free(pos + o, CHARACTER_RADIUS_M) {
-			return true
-		}
-	}
-	return false
 }
 
 // Simulate the entire world for one tick (server).

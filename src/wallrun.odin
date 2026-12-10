@@ -102,6 +102,23 @@ wallrun_jump :: proc(char: ^Character_State) {
 	char.hop.buffer_ticks = 0
 }
 
+wallrun_enter :: proc(char: ^Character_State, input: Input_State, n: vec3) -> bool {
+	w := &char.wallrun
+	pace := wallrun_speed(char.vel)
+	wish := wallrun_wish(input)
+	if char.on_ground || char.dead || pace < WALLRUN.min_speed || len2_vec3(wish) < 0.5 ||
+	   abs(n.z) > WALLRUN.max_normal_z || wallrun_locked(char,n) { return false }
+	heading := vec3{char.vel.x,char.vel.y,0}/pace
+	tangent := heading-n*dot_vec3(heading,n)
+	if dot_vec3(heading,n) > 0.05 || len_vec3(tangent) < WALLRUN.min_tangent ||
+	   dot_vec3(wish,n) > WALLRUN.leave_input { return false }
+	w.active=true; w.normal=n; w.ticks=0; w.grace_ticks=0
+	tangent=norm_vec3(tangent)*min(pace+WALLRUN.entry_boost,CHARACTER_MAX_SPEED)
+	char.vel.x=tangent.x; char.vel.y=tangent.y
+	char.vel.z=max(char.vel.z,-WALLRUN.entry_fall)
+	return true
+}
+
 // Called before ordinary air steering, so entering never loses the incoming
 // speed to an axis collision. A jump consumes grace before an opposite grab.
 wallrun_tick :: proc(char: ^Character_State, input: Input_State, pressed: bool, dt: f32) {
@@ -135,15 +152,53 @@ wallrun_tick :: proc(char: ^Character_State, input: Input_State, pressed: bool, 
 		if len_vec3(tangent) < WALLRUN.min_tangent || dot_vec3(wish, n) > WALLRUN.leave_input { continue }
 		// Only attach within the short contact probe, never magnetize across a gap.
 		if _, near := wallrun_probe(char.pos, -n, WALLRUN.probe); !near { continue }
-		w.active = true
-		w.normal = n
-		w.ticks = 0
-		w.grace_ticks = 0
-		tangent = norm_vec3(tangent)*min(pace + WALLRUN.entry_boost, CHARACTER_MAX_SPEED)
-		char.vel.x = tangent.x
-		char.vel.y = tangent.y
-		char.vel.z = max(char.vel.z, -WALLRUN.entry_fall)
-		return
+		if wallrun_enter(char,input,n) { return }
+	}
+}
+
+// Locate a contact using exactly the cylinder samples used by blocked().
+// A binary search closes only the free part of a swept substep. Remaining
+// travel slides along the actual face, avoiding stair-stepping on rotated boxes.
+wallrun_collision_normal :: proc(from, blocked: vec3) -> vec3 {
+	for o in CHARACTER_COLLISION_SAMPLES {
+		if !world_point_free(blocked+o,CHARACTER_RADIUS_M) {
+			return world_surface_normal(from+o,blocked+o,CHARACTER_RADIUS_M)
+		}
+	}
+	return {}
+}
+
+wallrun_sweep_xy :: proc(char: ^Character_State, input: Input_State, velocity: vec3, dt: f32) {
+	char.vel.x=velocity.x; char.vel.y=velocity.y
+	sweeps:=max(int(math.ceil(wallrun_speed(velocity)*dt/CHARACTER_SWEEP_STEP_M)),1)
+	for _ in 0..<sweeps {
+		remaining:=dt/f32(sweeps)
+		for _ in 0..<3 {
+			v:=vec3{char.vel.x,char.vel.y,0}
+			step:=v*remaining
+			if len2_vec3(step)<1e-12 { break }
+			end:=char.pos+step
+			if !simulate_character_blocked(end) { char.pos=end; break }
+			lo: f32=0; hi: f32=1
+			for _ in 0..<12 {
+				mid:=(lo+hi)*0.5
+				if simulate_character_blocked(char.pos+step*mid) { hi=mid } else { lo=mid }
+			}
+			n:=wallrun_collision_normal(char.pos+step*lo,char.pos+step*hi)
+			char.pos+=step*lo
+			remaining*=1-lo
+			if abs(n.z)>WALLRUN.max_normal_z { char.vel.x=0; char.vel.y=0; break }
+			n=norm_vec3(vec3{n.x,n.y,0})
+			if char.wallrun.active && dot_vec3(n,char.wallrun.normal)<WALLRUN.normal_match {
+				wallrun_leave(char,true)
+			}
+			if !char.wallrun.active && wallrun_enter(char,input,n) { continue }
+			slide:=v-n*min(dot_vec3(v,n),0)
+			if char.wallrun.active && len2_vec3(slide)>1e-6 {
+				slide=norm_vec3(slide)*wallrun_speed(v)
+			}
+			char.vel.x=slide.x; char.vel.y=slide.y
+		}
 	}
 }
 

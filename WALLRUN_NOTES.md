@@ -37,3 +37,25 @@ attaches; axis-separated collision can bleed speed on angled walls. Physical
 corner traversal, camera visual inspection and worst-case packet replay still
 need broader coverage. The scripted run proves opposite-wall entries, not yet
 that the entire chain stayed airborne. Prioritize swept contact and real chains.
+
+## Pass 2 — swept entry and rotated-wall travel
+
+Issue: proximity detection could miss a fast approach before axis collision
+discarded its normal velocity. Rotated faces also needed actual plane sliding.
+
+Changes: airborne movement now uses short sweeps, binary contact refinement and
+plane sliding, sharing the existing collision sample hull. Eligible contact
+converts incoming speed to tangential speed plus the entry boost. Ground motion
+keeps its existing behavior. This adjacent collision change is necessary to
+preserve momentum and avoid staircase motion on angled walls.
+
+Verification: 118 assertions passed, including 15 angle/speed combinations with
+actual distance traveled, a 28.3 m/s swept entry, a physical opposite-wall chain
+without teleporting or landing, and safe termination at a blocking inside
+corner. Both release course binaries built and the graphical network playthrough
+ran again; the live course and HUD were inspected with a window capture.
+
+Remaining: the debug HUD overlaps the normal objective HUD (visible in capture).
+Need exact replay coverage, a full-capacity packet test, tighter grace/lockout
+boundary tests, and more evidence of camera easing. Inside corners currently
+terminate a head-on path safely rather than forcing an impossible 90-degree turn.
