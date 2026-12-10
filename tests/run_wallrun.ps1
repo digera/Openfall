@@ -1,4 +1,4 @@
-param([switch]$BuildGame, [switch]$Autoplay, [switch]$Tunnel, [switch]$RemoteGaps, [switch]$BendInput, [switch]$BendJump, [switch]$StaleOwner, [switch]$OreBreak, [switch]$OreFast, [switch]$OreSeam, [switch]$OreReverse, [switch]$OreInput, [switch]$OreChain,
+param([switch]$BuildGame, [switch]$Autoplay, [switch]$Tunnel, [switch]$RemoteGaps, [switch]$BendInput, [switch]$BendJump, [switch]$StaleOwner, [switch]$OreBreak, [switch]$OreFast, [switch]$OreSeam, [switch]$OreReverse, [switch]$OreInput, [switch]$OreChain, [switch]$OreChainBuffer,
     [ValidateSet('NextTick','LastGrace','Expired','Immediate')][string]$OreJumpTiming='NextTick',
     [ValidateSet('None','Angle','Short','Corner','Bend','Segments','Ore')][string]$Geometry='None')
 $ErrorActionPreference = 'Stop'
@@ -15,6 +15,7 @@ if ($OreReverse -and -not $OreSeam) { throw '-OreReverse requires -OreSeam' }
 if ($OreInput -and (-not $Autoplay -or $Geometry -ne 'Ore' -or $OreBreak -or $OreSeam)) { throw '-OreInput requires -Autoplay -Geometry Ore and cannot combine with -OreBreak or -OreSeam' }
 if ($OreJumpTiming -ne 'NextTick' -and -not $OreInput) { throw '-OreJumpTiming requires -OreInput' }
 if ($OreChain -and ($Geometry -ne 'Ore' -or $OreBreak -or $OreSeam -or $OreFast -or $OreInput)) { throw '-OreChain requires -Geometry Ore and cannot combine with other ore variants' }
+if ($OreChainBuffer -and (-not $Autoplay -or -not $OreChain)) { throw '-OreChainBuffer requires -Autoplay -OreChain' }
 $OreJumpTimingId=@{NextTick=0;LastGrace=1;Expired=2;Immediate=3}[$OreJumpTiming]
 $GeometryId=@{None=0;Angle=1;Short=2;Corner=3;Bend=4;Segments=5;Ore=6}[$Geometry]
 $Root = Split-Path -Parent $PSScriptRoot
@@ -70,6 +71,7 @@ if ($BuildGame) {
         if ($Target -eq 'client_vk') {
             $AutoFlags += "-define:WALLRUN_AUTOPLAY=$($Autoplay.IsPresent.ToString().ToLower())"
             $AutoFlags += "-define:WALLRUN_ORE_INPUT_DEMO=$($OreInput.IsPresent.ToString().ToLower())"
+            $AutoFlags += "-define:WALLRUN_ORE_CHAIN_BUFFER=$($OreChainBuffer.IsPresent.ToString().ToLower())"
             $AutoFlags += "-define:WALLRUN_ORE_JUMP_TIMING=$OreJumpTimingId"
             $AutoFlags += "-define:WALLRUN_REMOTE_GAPS=$($RemoteGaps.IsPresent.ToString().ToLower())"
             $AutoFlags += "-define:WALLRUN_STALE_OWNER=$($StaleOwner.IsPresent.ToString().ToLower())"
