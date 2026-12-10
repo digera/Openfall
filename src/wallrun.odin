@@ -10,6 +10,8 @@ WALLRUN_GEOMETRY_DEMO :: #config(WALLRUN_GEOMETRY_DEMO, 0) // 1 angled, 2 short,
 #assert(WALLRUN_GEOMETRY_DEMO>=0 && WALLRUN_GEOMETRY_DEMO<=6)
 #assert(WALLRUN_GEOMETRY_DEMO==0 || (WALLRUN_COURSE && !WALLRUN_TUNNEL_DEMO))
 WALLRUN_ORE_SPAWN :: vec3{-61.066,-74.3,3.401} // platform top plus padded foot-sample clearance
+WALLRUN_ORE_BREAK_DEMO :: #config(WALLRUN_ORE_BREAK_DEMO,false)
+#assert(!WALLRUN_ORE_BREAK_DEMO || WALLRUN_GEOMETRY_DEMO==6)
 
 Wallrun_State :: struct {
 	active: bool,

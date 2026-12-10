@@ -62,6 +62,44 @@ test_ore_wallrun :: proc() {
 	n=world_surface_normal(center+normal*1.25,center+normal*1.219,CHARACTER_RADIUS_M,true)
 	expect(dot_vec3(n,normal)>0.999 && n.z>WALLRUN.max_normal_z,"actual sloped ore contact keeps its sphere normal and wall-run slope rejection")
 	test_ore_course()
+	test_ore_snapshot_destruction()
+}
+
+test_ore_snapshot_destruction :: proc() {
+	previous_world:=g_towers
+	defer g_towers=previous_world
+	for kind in 0..<2 {
+		test_map(); wallrun_course_init()
+		movement_ore_world={count=1}; wallrun_ore_course_init(&movement_ore_world)
+		g_towers=&movement_ore_world
+		c:=runner(); c.pos=movement_ore_world.towers[0].base+vec3{0.934,-0.1,3.19}; c.vel={-0.2,8,0}
+		input:=input_quantize(Input_State{move_fwd=1,yaw=math.PI/2})
+		simulate_character_step(&c,input,SIMULATION_DT)
+		assert(c.wallrun.active,"destruction snapshot fixture must start attached")
+		world:=&movement_wire_world; world^={}; world.local_entity_id=1; world.towers=movement_ore_world
+		client_prediction_reconcile(&world.prediction,1,c)
+		// Mining after this movement tick removes the core in the same packet
+		// as the last attached owner state. Subsequent inputs must replay with
+		// the newly received collision, even though the client predicted early.
+		packet:=movement_test_snapshot(c,1)
+		packet.tower_count=1; packet.towers[0].tower_id=0
+		tower_unpack_nodes(&movement_ore_world.towers[0],packet.towers[0].node_hp[:])
+		for tick in 2..=6 {
+			input.jump=kind==1 && tick==3
+			g_towers=&movement_ore_world
+			simulate_character_step(&c,input,SIMULATION_DT)
+			g_towers=&world.towers
+			client_prediction_step(&world.prediction,u32(tick),input)
+		}
+		buf:[MAX_PACKET_SIZE]u8
+		size:=serialize_server_snapshot(&packet,buf[:]); decoded,ok:=deserialize_server_snapshot(buf[:size]); assert(ok)
+		world.local_time=0.1
+		client_world_apply_snapshot(world,&decoded)
+		predicted:=world.prediction.predicted_char
+		fmt.printf("[Ore destruction replay] kind=%d position_error=%.6f velocity_error=%.6f active=%v grace=%d\n",kind,len_vec3(predicted.pos-c.pos),len_vec3(predicted.vel-c.vel),predicted.wallrun.active,predicted.wallrun.grace_ticks)
+		expect(len_vec3(predicted.pos-c.pos)<0.00001 && len_vec3(predicted.vel-c.vel)<0.00001 && predicted.wallrun==c.wallrun && predicted.hop==c.hop,"tower destruction is applied before replaying wall contact and grace jumps")
+		expect(world.towers.towers[0].live_count==0 && world.towers.towers[0].core_height==0 && !simulate_character_blocked(predicted.pos),"destruction snapshot leaves the owner clear of the removed core")
+	}
 }
 
 test_ore_course :: proc() {

@@ -180,6 +180,7 @@ server_tick :: proc(server: ^Server) {
 	// free bite, and before the structure check so a bite that severs a slab is
 	// resolved in the same tick the player made it.
 	mining_beams_tick(&server.mining, &server.towers, &server.chunks, &server.world, SIMULATION_DT, live)
+	when WALLRUN_ORE_BREAK_DEMO { wallrun_demo_break_ore(server) }
 	tower_world_tick(&server.towers, &server.chunks, SIMULATION_DT)
 	ore_chunk_tick(&server.chunks, SIMULATION_DT)
 	if live {

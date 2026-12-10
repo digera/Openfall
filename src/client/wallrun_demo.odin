@@ -9,6 +9,7 @@ import "core:math"
 // physics overrides. Never enabled in a normal playable build.
 WALLRUN_AUTOPLAY :: #config(WALLRUN_AUTOPLAY, false)
 #assert(!WALLRUN_AUTOPLAY || WALLRUN_COURSE)
+#assert(!WALLRUN_ORE_BREAK_DEMO || WALLRUN_AUTOPLAY)
 WALLRUN_REMOTE_GAPS :: #config(WALLRUN_REMOTE_GAPS, false)
 #assert(!WALLRUN_REMOTE_GAPS || WALLRUN_AUTOPLAY)
 WALLRUN_STALE_OWNER :: #config(WALLRUN_STALE_OWNER,false)
@@ -41,6 +42,7 @@ demo_geometry_exit: bool
 demo_geometry_bend: bool
 demo_segment_early: bool
 demo_ore_entry_speed: f32
+demo_ore_destroyed_seen: bool
 demo_bend_entry_speed, demo_bend_min_speed: f32
 demo_last_wall_ticks: u8
 demo_peer_seen, demo_peer_crouched, demo_peer_sliding, demo_peer_pose_smoothed: bool
@@ -118,6 +120,17 @@ wallrun_demo_geometry :: proc(gc: ^Game_Client, c: Character_State) -> Input_Sta
 	if gc.client_world.prediction.initialized {
 		assert(!simulate_character_blocked(c.pos,character_height(c)),"geometry demo physical hull penetrated")
 	}
+	when WALLRUN_ORE_BREAK_DEMO {
+		if g_towers!=nil && g_towers.towers[0].live_count==0 && !demo_ore_destroyed_seen {
+			assert(demo_entries==1 && !c.wallrun.active && c.wallrun.grace_ticks>0,"authoritative ore removal must arrive with a usable departure grace window")
+			demo_ore_destroyed_seen=true
+		}
+		if demo_ore_destroyed_seen && !demo_geometry_exit && c.vel.z>0 && c.wallrun.grace_ticks==0 {
+			assert(dot_vec3(c.vel,c.wallrun.locked_normal)>1,"destroyed ore grace jump must push outward")
+			demo_geometry_exit=true
+			fmt.printf("[Ore break demo] authoritative_removal=true grace_jump=true speed=%.3f\n",wallrun_speed(c.vel))
+		}
+	}
 	when WALLRUN_BEND_INPUT_DEMO {
 		if demo_bend_action_tick>0 && demo_ticks>demo_bend_action_tick && !demo_bend_input_released {
 			assert(!c.wallrun.active && c.wallrun.grace_ticks>0,"new-face outward input must release on its first tick")
@@ -175,7 +188,9 @@ wallrun_demo_geometry :: proc(gc: ^Game_Client, c: Character_State) -> Input_Sta
 		} else when WALLRUN_GEOMETRY_DEMO==5 {
 			demo_geometry_exit=demo_geometry_exit || (demo_segment_early && demo_entries==2 && c.vel.z>0 && dot_vec3(c.vel,demo_last_normal)>1)
 		} else when WALLRUN_GEOMETRY_DEMO==6 {
-			demo_geometry_exit=demo_geometry_exit || (demo_entries==1 && demo_wall_ticks>=3 && c.vel.z>0 && dot_vec3(c.vel,demo_last_normal)>1 && wallrun_speed(c.vel)>=demo_ore_entry_speed+WALLRUN.jump_boost-0.01)
+			when !WALLRUN_ORE_BREAK_DEMO {
+				demo_geometry_exit=demo_geometry_exit || (demo_entries==1 && demo_wall_ticks>=3 && c.vel.z>0 && dot_vec3(c.vel,demo_last_normal)>1 && wallrun_speed(c.vel)>=demo_ore_entry_speed+WALLRUN.jump_boost-0.01)
+			}
 		} else {
 			demo_geometry_exit=demo_geometry_exit || (c.pos.y> -41 && wallrun_speed(c.vel)<0.2)
 		}
@@ -202,6 +217,7 @@ wallrun_demo_geometry :: proc(gc: ^Game_Client, c: Character_State) -> Input_Sta
 	when WALLRUN_GEOMETRY_DEMO==6 {
 		yaw=c.wallrun.active ? PI_F32/2 : PI_F32/2+0.1
 		jump=c.wallrun.active && c.wallrun.ticks>=3
+		when WALLRUN_ORE_BREAK_DEMO { jump=demo_ore_destroyed_seen && c.wallrun.grace_ticks>0 }
 	}
 	when WALLRUN_BEND_INPUT_DEMO || WALLRUN_BEND_JUMP_DEMO {
 		if c.wallrun.active && demo_bend_action_tick==0 {
