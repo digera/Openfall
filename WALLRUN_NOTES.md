@@ -263,3 +263,33 @@ three entries, two chains, three jumps, 0.2% corrections, no stderr.
 Remaining: human visual/feel validation is still pending because desktop
 capture is unavailable. Investigate normal-arena prediction corrections and
 continue testing the movement transitions through full serialized snapshots.
+
+## Pass 10 — complete wire replay and a trustworthy network driver
+
+Issue: earlier replay checks restored exact character positions directly, so
+they did not exercise the complete snapshot-to-client path. Normal-arena live
+corrections also needed investigation before blaming movement state.
+
+Changes: add three 600-tick routes that serialize both inputs and full snapshots,
+delay acknowledgments by six ticks and apply them through `client_world_apply_snapshot`.
+They cover wall chains, sliding/blocked standing, and the normal arena. Fix the
+headless driver's clock on welcome: connection time must not create a backlog
+of movement inputs. The graphical client already resets its accumulator on join.
+This test-harness change is needed to avoid false movement-regression reports;
+production server queue policy is unchanged.
+
+Verification: 220 checks passed. All three full-wire routes had zero positional
+drift and zero corrections; the wall route included 209 attached ticks and the
+tunnel route 29 slide ticks. Temporary trace builds in ignored `bin/` showed a
+30-second normal-arena run with zero corrections and no skipped/repeated inputs.
+Starting the client 700 ms before the server reproduced 30 corrections (6.7%)
+and server input skips in eight seconds. With the clock fix, the same delayed
+launch had one correction (0.2%) and one traced input repeat, with no skips.
+The temporary instrumentation is not part of production sources. Release Vulkan
+course with 5% packet loss also passed: three entries, two airborne chains,
+three jumps, 0.2% corrections, no stderr.
+
+Remaining: exercise vertical collision after a fast wall exit/landing, including
+thin ledges; camera/remote pose still needs human visual inspection. The
+live network can correct when inputs are repeated or dropped, even though
+identical serialized input histories now replay without movement drift.

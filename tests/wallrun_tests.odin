@@ -246,5 +246,6 @@ main :: proc() {
 	simulate_character_step(&c,i,SIMULATION_DT)
 	expect(!c.wallrun.active && abs(wallrun_speed(c.vel)-before)<0.001,"releasing movement detaches without killing speed")
 	test_sliding()
+	test_movement_wire_replay()
 	fmt.printf("MOVEMENT: %d checks passed\n",checks)
 }
