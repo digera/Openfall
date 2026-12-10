@@ -429,6 +429,9 @@ lerp_state :: proc(older, newer: Character_State, t: f32) -> Character_State {
 	out.vel = lerpv3(older.vel, newer.vel, t)
 	out.yaw = lerp_angle(older.yaw, newer.yaw, t)
 	out.pitch = lerpf(older.pitch, newer.pitch, t)
+	// Duck early on entry, but do not unfold while the interpolated position
+	// is still behind the newer snapshot's cleared-roof position.
+	if t<1 { out.slide.crouched=older.slide.crouched || newer.slide.crouched }
 	return out
 }
 

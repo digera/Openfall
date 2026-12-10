@@ -249,5 +249,6 @@ main :: proc() {
 	test_movement_wire_replay()
 	test_vertical_movement()
 	test_wall_entry_buffer()
+	test_remote_movement()
 	fmt.printf("MOVEMENT: %d checks passed\n",checks)
 }

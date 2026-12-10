@@ -29,7 +29,7 @@ try {
             throw "Graphical smoke test failed ($($client.ExitCode))"
         }
         if ((Get-Item $owned.Error).Length -gt 0) { throw 'Graphical client wrote stderr' }
-        if ($Clients -gt 1 -and $log -notmatch '\[Movement peers\] seen=true crouched=true sliding=true pose_smoothed=true') { throw 'Peer movement/stance was not observed by each client' }
+        if ($Clients -gt 1 -and $log -notmatch '\[Movement peers\] seen=true crouched=true sliding=true pose_smoothed=true unsafe_pose=0\b') { throw 'Peer movement/stance was missing or penetrated geometry' }
     }
     if ($server.HasExited -or (Get-Item "$Root\bin\wallrun-server.err").Length -gt 0) { throw 'Smoke server failed; inspect bin/wallrun-server.err' }
     Write-Output "PASS graphical Vulkan wall-run smoke test ($Clients client(s))"
