@@ -656,6 +656,10 @@ client_world_apply_snapshot :: proc(world: ^Client_World, snapshot: ^Server_Snap
 	// A session reset clears this watermark along with prediction history.
 	if world.have_server_tick && snapshot.tick_id<=world.latest_server_tick { return }
 	client_world_note_server_tick(world, snapshot.tick_id)
+	// The owner may still be attached in this packet when mining removed the
+	// supporting ore later in the same server tick. Replay subsequent inputs
+	// against the received collision, not the client's obsolete standing nodes.
+	client_world_apply_snapshot_towers(world,snapshot)
 
 	// Before the local body is reconciled: the replay rides these.
 	pred := &world.prediction
@@ -722,7 +726,6 @@ client_world_apply_snapshot :: proc(world: ^Client_World, snapshot: ^Server_Snap
 	client_world_apply_strikes(world, snapshot)
 	client_world_apply_beams(world, snapshot)
 	client_world_apply_combat_events(world, snapshot)
-	client_world_apply_snapshot_towers(world, snapshot)
 	client_world_apply_chunks(world, snapshot)
 	client_world_apply_minions(world, snapshot)
 }

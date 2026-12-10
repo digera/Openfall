@@ -37,6 +37,8 @@ also checks that both clients observe remote crouch/slide state and stance easin
 Add `-RemoteGaps` to the autoplay build to withhold remote records for 20 ticks
 every two seconds; run with two clients to verify capped extrapolation/recovery.
 Add `-StaleOwner` to replay a received owner snapshot after its inputs expire.
+Add `-OreBreak` with `-Autoplay -Geometry Ore` to mine the supporting core on the
+server while attached, then verify the authoritative removal and grace jump.
 `./tests/check_movement_tuning.ps1` runs the behavioral suite and checks that
 invalid movement tuning fails compilation, restoring its staging copy afterward.
 
@@ -1121,3 +1123,34 @@ Tower node updates are currently applied after owner reconciliation, which may
 replay movement against obsolete collision for that update. Distinct ore towers
 still share the fallback plane identity. Human visual feel remains unverified
 for the desktop-access reason in pass 29.
+
+## Pass 39 — receive tower collision before owner replay
+
+Reproduced an ordering bug: an authoritative packet could contain the last
+attached owner state and the ore removal that happened later in that server
+tick. Replaying subsequent inputs before applying those node bytes still used
+the standing core. The regression produced 0.418723 m of positional error and
+6.637311 m/s of velocity error, with incorrect departure grace timing.
+
+Accepted snapshot tower updates now precede owner reconciliation, alongside
+the already early movement-pad update. This adjacent snapshot-order change is
+needed so replay uses the collision described by the packet. The stale-packet
+guard still runs first, and wire layout and mining behavior are unchanged.
+
+Verification: 645 checks passed. Serialized destruction fixtures cover continued
+movement after contact loss and a subsequent grace jump. Both now retain exact
+position, velocity, wall state and jump timing, and leave the owner clear of the
+removed core. Existing static, curved, disorder and stale-packet tests pass.
+
+The opt-in `-OreBreak` harness calls normal server mining after movement once the
+course player has attached for three ticks; the ordinary dirty-tower snapshot
+carries removal to the client. It is compile-time restricted to the Ore autoplay
+section. In the real Vulkan run with 5% loss, the server mined at tick 72 while
+the owner was attached, the client received removal with usable grace, and the
+outward grace jump reached 9.032 m/s. Corrections were 0.5%, stderr was empty and
+live hull/camera checks passed. All normal binaries and package/diff checks passed.
+
+Remaining: static boxes have distinct connected-surface lock identity, while
+separate ore towers still use normal/plane matching. Test distinct ore contacts
+and same-core re-grabs under lockout before extending the identity representation.
+Human visual feel remains unverified for the desktop-access reason in pass 29.

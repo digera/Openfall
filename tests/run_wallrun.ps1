@@ -1,4 +1,4 @@
-param([switch]$BuildGame, [switch]$Autoplay, [switch]$Tunnel, [switch]$RemoteGaps, [switch]$BendInput, [switch]$BendJump, [switch]$StaleOwner,
+param([switch]$BuildGame, [switch]$Autoplay, [switch]$Tunnel, [switch]$RemoteGaps, [switch]$BendInput, [switch]$BendJump, [switch]$StaleOwner, [switch]$OreBreak,
     [ValidateSet('None','Angle','Short','Corner','Bend','Segments','Ore')][string]$Geometry='None')
 $ErrorActionPreference = 'Stop'
 if ($Geometry -ne 'None' -and $Tunnel) { throw '-Geometry cannot be combined with -Tunnel' }
@@ -7,6 +7,7 @@ if ($StaleOwner -and -not $Autoplay) { throw '-StaleOwner requires -Autoplay' }
 if ($BendInput -and (-not $Autoplay -or $Geometry -ne 'Bend')) { throw '-BendInput requires -Autoplay -Geometry Bend' }
 if ($BendJump -and (-not $Autoplay -or $Geometry -ne 'Bend')) { throw '-BendJump requires -Autoplay -Geometry Bend' }
 if ($BendInput -and $BendJump) { throw 'Choose either -BendInput or -BendJump' }
+if ($OreBreak -and (-not $Autoplay -or $Geometry -ne 'Ore')) { throw '-OreBreak requires -Autoplay -Geometry Ore' }
 $GeometryId=@{None=0;Angle=1;Short=2;Corner=3;Bend=4;Segments=5;Ore=6}[$Geometry]
 $Root = Split-Path -Parent $PSScriptRoot
 $OdinRoot = if ($env:ODIN_ROOT) { $env:ODIN_ROOT } else { [Environment]::GetEnvironmentVariable('ODIN_ROOT','User') }
@@ -45,6 +46,7 @@ if ($BuildGame) {
         $AutoFlags = @()
         $AutoFlags += "-define:WALLRUN_TUNNEL_DEMO=$($Tunnel.IsPresent.ToString().ToLower())"
         $AutoFlags += "-define:WALLRUN_GEOMETRY_DEMO=$GeometryId"
+        $AutoFlags += "-define:WALLRUN_ORE_BREAK_DEMO=$($OreBreak.IsPresent.ToString().ToLower())"
         if ($Target -eq 'client_vk') {
             $AutoFlags += "-define:WALLRUN_AUTOPLAY=$($Autoplay.IsPresent.ToString().ToLower())"
             $AutoFlags += "-define:WALLRUN_REMOTE_GAPS=$($RemoteGaps.IsPresent.ToString().ToLower())"
