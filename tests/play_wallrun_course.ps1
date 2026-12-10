@@ -1,11 +1,11 @@
 # Builds a playable (not autoplay) course. Closing the game stops its server.
 param([ValidateRange(1024,65535)][int]$Port=27126,
-    [ValidateSet('Corridor','Tunnel','Angle','Short','Corner','Bend','Segments','Ore','OreSeam')][string]$Section='Corridor')
+    [ValidateSet('Corridor','Tunnel','Angle','Short','Corner','Bend','Segments','Ore','OreSeam','OreReverse')][string]$Section='Corridor')
 $ErrorActionPreference='Stop'
 $Root=Split-Path -Parent $PSScriptRoot
 $geometry=if (@('Angle','Short','Corner','Bend','Segments','Ore') -contains $Section) { $Section } else { 'None' }
-if ($Section -eq 'OreSeam') { $geometry='Ore' }
-& (Join-Path $PSScriptRoot 'run_wallrun.ps1') -BuildGame -Tunnel:($Section -eq 'Tunnel') -Geometry $geometry -OreSeam:($Section -eq 'OreSeam')
+if ($Section -in @('OreSeam','OreReverse')) { $geometry='Ore' }
+& (Join-Path $PSScriptRoot 'run_wallrun.ps1') -BuildGame -Tunnel:($Section -eq 'Tunnel') -Geometry $geometry -OreSeam:($Section -in @('OreSeam','OreReverse')) -OreReverse:($Section -eq 'OreReverse')
 $savedPort=$env:NEXUS_PORT; $savedIP=$env:SERVER_IP; $savedBots=$env:BOTS_PER_TEAM
 $savedLoss=$env:NEXUS_SIM_LOSS
 $server=$null; $client=$null

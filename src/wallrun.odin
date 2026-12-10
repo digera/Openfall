@@ -16,6 +16,9 @@ WALLRUN_ORE_FAST_DEMO :: #config(WALLRUN_ORE_FAST_DEMO,false)
 #assert(!WALLRUN_ORE_FAST_DEMO || (WALLRUN_GEOMETRY_DEMO==6 && !WALLRUN_ORE_BREAK_DEMO))
 WALLRUN_ORE_SEAM_DEMO :: #config(WALLRUN_ORE_SEAM_DEMO,false)
 #assert(!WALLRUN_ORE_SEAM_DEMO || (WALLRUN_GEOMETRY_DEMO==6 && !WALLRUN_ORE_BREAK_DEMO))
+WALLRUN_ORE_REVERSE_DEMO :: #config(WALLRUN_ORE_REVERSE_DEMO,false)
+#assert(!WALLRUN_ORE_REVERSE_DEMO || WALLRUN_ORE_SEAM_DEMO)
+WALLRUN_ORE_REVERSE_SPAWN :: vec3{-61.066,-69.5,3.401}
 
 Wallrun_State :: struct {
 	active: bool,
@@ -199,7 +202,7 @@ wallrun_enter :: proc(char: ^Character_State, input: Input_State, contact_normal
 	if dot_vec3(wish,norm_vec3(tangent)) < WALLRUN.reverse_dot { return false }
 	// Explicit live stress fixture: seed capped entry momentum on both network
 	// endpoints, then exercise ordinary curved sweeps, input and jumping.
-	when WALLRUN_ORE_FAST_DEMO { if int(surface)>NUM_SOLID_BOXES { pace=CHARACTER_MAX_SPEED } }
+	when WALLRUN_ORE_FAST_DEMO { if int(surface)>NUM_SOLID_BOXES || (WALLRUN_ORE_REVERSE_DEMO && surface==15) { pace=CHARACTER_MAX_SPEED } }
 	w.active=true; w.normal=n; w.ticks=1; w.grace_ticks=0 // entry is the first attached tick
 	w.surface=surface
 	tangent=norm_vec3(tangent)*min(pace+WALLRUN.entry_boost,CHARACTER_MAX_SPEED)
@@ -298,10 +301,18 @@ wallrun_collision_normal :: proc(from, blocked: vec3, height: f32, surface: ^u8 
 character_sweep_xy :: proc(char: ^Character_State, input: Input_State, velocity: vec3, dt: f32) {
 	char.vel.x=velocity.x; char.vel.y=velocity.y
 	height:=character_height(char^)
-	step_limit:=char.wallrun.active && int(char.wallrun.surface)>NUM_SOLID_BOXES ? WALLRUN.curve_step : CHARACTER_SWEEP_STEP_M
+	curve_follow:=char.wallrun.active && int(char.wallrun.surface)>NUM_SOLID_BOXES
+	if char.wallrun.active && !curve_follow && g_towers!=nil {
+		// A flat face can end on receding ore within this tick. Look ahead
+		// only to choose a shorter sweep schedule; all actual continuation
+		// still requires the ordinary short probe and compatible real face.
+		_,surface,contact:=wallrun_probe(char.pos+vec3{velocity.x,velocity.y,0}*dt,-char.wallrun.normal,WALLRUN.probe+wallrun_speed(velocity)*dt)
+		curve_follow=contact && int(surface)>NUM_SOLID_BOXES
+	}
+	step_limit:=curve_follow ? WALLRUN.curve_step : CHARACTER_SWEEP_STEP_M
 	sweeps:=max(int(math.ceil(wallrun_speed(velocity)*dt/step_limit)),1)
 	for sweep in 0..<sweeps {
-		if sweep>0 && char.wallrun.active && int(char.wallrun.surface)>NUM_SOLID_BOXES {
+		if sweep>0 && char.wallrun.active && curve_follow {
 			// Follow curvature between short swept steps. A fast full tick can
 			// rotate past the continuity limit or drift beyond contact reach.
 			// Timers and gravity still advance once; no position is corrected.
@@ -407,11 +418,17 @@ wallrun_course_init :: proc() {
 	world_solid_boxes[11]={center={-46,-64.5,4},half={2,0.5,4}}
 	world_solid_boxes[12]={center={-40,-64.5,4},half={2,0.5,4}}
 	world_solid_boxes[13]={center={-61.066,-74,1.65},half={0.55,0.75,1.65}} // ore approach platform
-	when WALLRUN_ORE_SEAM_DEMO { wallrun_ore_seam_init() }
+	when WALLRUN_ORE_REVERSE_DEMO { wallrun_ore_reverse_course_init() }
+	else when WALLRUN_ORE_SEAM_DEMO { wallrun_ore_seam_init() }
 }
 
 wallrun_ore_seam_init :: proc() {
 	world_solid_boxes[14]={center={-61.75,-62,2.5},half={0.3,10,2.5}}
+}
+
+wallrun_ore_reverse_course_init :: proc() {
+	wallrun_ore_seam_init()
+	world_solid_boxes[13].center={WALLRUN_ORE_REVERSE_SPAWN.x,WALLRUN_ORE_REVERSE_SPAWN.y,1.65}
 }
 
 // Opt-in ore section: a surviving crown exposes the real cylindrical core.
