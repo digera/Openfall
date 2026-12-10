@@ -214,6 +214,12 @@ wallrun_enter :: proc(char: ^Character_State, input: Input_State, contact_normal
 	return true
 }
 
+// Tick and curved substeps judge input on the current face before steering.
+wallrun_input_accepts :: proc(wish,normal,velocity: vec3) -> bool {
+	heading:=norm_vec3(velocity-normal*dot_vec3(velocity,normal))
+	return len2_vec3(wish)>=0.5 && dot_vec3(wish,normal)<=WALLRUN.leave_input && dot_vec3(wish,heading)>=WALLRUN.reverse_dot
+}
+
 // Called before ordinary air steering, so entering never loses incoming speed.
 // A fresh valid opposite contact wins over grace from a departed wall.
 wallrun_tick :: proc(char: ^Character_State, input: Input_State, pressed: bool, dt: f32) {
@@ -239,8 +245,7 @@ wallrun_tick :: proc(char: ^Character_State, input: Input_State, pressed: bool, 
 		// rotate momentum for one tick; grace jumps still use this real contact.
 		v:=vec3{char.vel.x,char.vel.y,0}
 		heading:=norm_vec3(v-n*dot_vec3(v,n))
-		if w.ticks>=WALLRUN.max_ticks || len2_vec3(wish)<0.5 ||
-		   dot_vec3(wish,n)>WALLRUN.leave_input || dot_vec3(wish,heading)<WALLRUN.reverse_dot {
+		if w.ticks>=WALLRUN.max_ticks || !wallrun_input_accepts(wish,n,v) {
 			wallrun_leave(char,true)
 			return
 		}
@@ -327,9 +332,15 @@ character_sweep_xy :: proc(char: ^Character_State, input: Input_State, velocity:
 				// do not bend past a flat face or manufacture a new entry boost.
 				lead:=n
 				if surface==w.surface && int(surface)>NUM_SOLID_BOXES { lead=norm_vec3(n+(n-w.normal)*WALLRUN.curve_lead) }
-				tangent:=norm_vec3(v-lead*dot_vec3(v,lead))*wallrun_speed(v)
-				char.vel.x=tangent.x; char.vel.y=tangent.y
 				w.normal=n; w.surface=surface
+				if wallrun_input_accepts(wish,n,v) {
+					tangent:=norm_vec3(v-lead*dot_vec3(v,lead))*wallrun_speed(v)
+					char.vel.x=tangent.x; char.vel.y=tangent.y
+				} else {
+					// Release on this real face before turning momentum. The
+					// remaining swept travel still runs, using the retained pace.
+					wallrun_leave(char,true)
+				}
 			} else { wallrun_leave(char,true) }
 		}
 		remaining:=dt/f32(sweeps)
