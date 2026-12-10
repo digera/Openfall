@@ -247,5 +247,6 @@ main :: proc() {
 	expect(!c.wallrun.active && abs(wallrun_speed(c.vel)-before)<0.001,"releasing movement detaches without killing speed")
 	test_sliding()
 	test_movement_wire_replay()
+	test_vertical_movement()
 	fmt.printf("MOVEMENT: %d checks passed\n",checks)
 }
