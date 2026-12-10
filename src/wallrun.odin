@@ -14,6 +14,8 @@ WALLRUN_ORE_BREAK_DEMO :: #config(WALLRUN_ORE_BREAK_DEMO,false)
 #assert(!WALLRUN_ORE_BREAK_DEMO || WALLRUN_GEOMETRY_DEMO==6)
 WALLRUN_ORE_FAST_DEMO :: #config(WALLRUN_ORE_FAST_DEMO,false)
 #assert(!WALLRUN_ORE_FAST_DEMO || (WALLRUN_GEOMETRY_DEMO==6 && !WALLRUN_ORE_BREAK_DEMO))
+WALLRUN_ORE_SEAM_DEMO :: #config(WALLRUN_ORE_SEAM_DEMO,false)
+#assert(!WALLRUN_ORE_SEAM_DEMO || (WALLRUN_GEOMETRY_DEMO==6 && !WALLRUN_ORE_BREAK_DEMO))
 
 Wallrun_State :: struct {
 	active: bool,
@@ -305,12 +307,18 @@ character_sweep_xy :: proc(char: ^Character_State, input: Input_State, velocity:
 			// Timers and gravity still advance once; no position is corrected.
 			w:=&char.wallrun
 			n,surface,contact:=wallrun_probe(char.pos,-w.normal,WALLRUN.probe)
-			if contact && surface==w.surface && wallrun_contact_matches(w^,n,surface) {
+			wish:=wallrun_wish(input)
+			n=wallrun_face_normal(char.pos,n,wish,surface)
+			if contact && wallrun_contact_matches(w^,n,surface,wish) {
 				v:=vec3{char.vel.x,char.vel.y,0}
-				lead:=norm_vec3(n+(n-w.normal)*WALLRUN.curve_lead)
+				// A compatible neighboring face continues this run. Curvature
+				// anticipation belongs only to successive samples on one ore;
+				// do not bend past a flat face or manufacture a new entry boost.
+				lead:=n
+				if surface==w.surface && int(surface)>NUM_SOLID_BOXES { lead=norm_vec3(n+(n-w.normal)*WALLRUN.curve_lead) }
 				tangent:=norm_vec3(v-lead*dot_vec3(v,lead))*wallrun_speed(v)
 				char.vel.x=tangent.x; char.vel.y=tangent.y
-				w.normal=n
+				w.normal=n; w.surface=surface
 			} else { wallrun_leave(char,true) }
 		}
 		remaining:=dt/f32(sweeps)
@@ -399,6 +407,11 @@ wallrun_course_init :: proc() {
 	world_solid_boxes[11]={center={-46,-64.5,4},half={2,0.5,4}}
 	world_solid_boxes[12]={center={-40,-64.5,4},half={2,0.5,4}}
 	world_solid_boxes[13]={center={-61.066,-74,1.65},half={0.55,0.75,1.65}} // ore approach platform
+	when WALLRUN_ORE_SEAM_DEMO { wallrun_ore_seam_init() }
+}
+
+wallrun_ore_seam_init :: proc() {
+	world_solid_boxes[14]={center={-61.75,-62,2.5},half={0.3,10,2.5}}
 }
 
 // Opt-in ore section: a surviving crown exposes the real cylindrical core.

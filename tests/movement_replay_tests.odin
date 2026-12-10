@@ -17,7 +17,7 @@ movement_test_snapshot :: proc(c: Character_State, tick: u32) -> Server_Snapshot
 }
 
 test_movement_wire_replay :: proc() {
-	for route in 0..<10 {
+	for route in 0..<12 {
 		c:=runner()
 		if route==0 {
 			test_map(); world_solid_boxes[1]={center={0,2,10},half={100,0.5,10}}
@@ -32,6 +32,8 @@ test_movement_wire_replay :: proc() {
 			c.pos=WALLRUN_ORE_SPAWN; c.vel={}; c.on_ground=true
 			if route==8 { c.pos={-61.066,-72.1,3.19}; c.vel={-0.2,30,0}; c.on_ground=false }
 			if route==9 { c.pos={-60.926,-72,3.19}; c.vel={-19.5,30*math.sqrt(f32(1-0.65*0.65)),0}; c.on_ground=false }
+			if route>=10 { wallrun_ore_seam_init() }
+			if route==11 { c.pos={-61.066,-72.1,3.19}; c.vel={-0.2,30,0}; c.on_ground=false }
 		} else if route==3 || route>=5 {
 			test_map(); wallrun_course_init(); c.pos={-41,-51.7,0}; c.vel={}; c.on_ground=true
 		} else {
@@ -51,7 +53,7 @@ test_movement_wire_replay :: proc() {
 		delivered,dropped,reordered,duplicates:int; highest_ack:int
 		crossed_bend:=false
 		segment_entries:=0; was_attached,second_segment_locked:bool
-		ore_launched:bool
+		ore_launched,ore_seam_crossed:bool
 		angle:f32=0; yaw:=team_spawn_yaw(.Alpha)
 		for tick in 1..=600 {
 			input:Input_State
@@ -69,11 +71,20 @@ test_movement_wire_replay :: proc() {
 				if c.wallrun.active {
 					wall_ticks+=1; last_normal=c.wallrun.normal
 					if !was_attached { segment_entries+=1 }
+					if route>=10 {
+						ore_seam_crossed=ore_seam_crossed || c.wallrun.surface==15
+						if c.wallrun.ticks!=u8(wall_ticks) || c.wallrun.lock_ticks!=0 { fmt.printf("[Seam replay discontinuity] route=%d tick=%d counted=%d timer=%d entries=%d pos=%v\n",route,tick,wall_ticks,c.wallrun.ticks,segment_entries,c.pos) }
+						assert(c.wallrun.ticks==u8(wall_ticks) && c.wallrun.lock_ticks==0,"seam replay must retain one continuous run")
+					}
 				}
 				if was_attached && !c.wallrun.active { ore_launched=ore_launched || (c.vel.z>0 && dot_vec3(c.vel,last_normal)>1) }
 				was_attached=c.wallrun.active
 				input={move_fwd=1,sprint=true,yaw=c.wallrun.active ? math.PI/2 : math.PI/2+0.1,jump=c.wallrun.active && c.wallrun.ticks>=3}
-				if route>=8 { input.yaw=math.atan2(c.vel.y,c.vel.x); input.jump=c.wallrun.active && c.wallrun.ticks>=24 }
+				if route>=8 {
+					if c.wallrun.active || route!=10 { input.yaw=math.atan2(c.vel.y,c.vel.x) }
+					input.jump=c.wallrun.active && c.wallrun.ticks>=24
+				}
+				if route>=10 && ore_launched { input.move_fwd=0; input.jump=false }
 			} else if route==3 || route>=5 {
 				base:f32=c.pos.x> -35 ? -0.14 : 0
 				input={move_fwd=1,sprint=true,yaw=c.wallrun.active ? base : base-0.1,jump=tick==12 || (route==3 && c.wallrun.active && c.pos.x> -30)}
@@ -152,6 +163,7 @@ test_movement_wire_replay :: proc() {
 			expect(segment_entries==1 && wall_ticks>=(route>=8 ? 24 : 3) && ore_launched,"wire replay reaches the exposed ore core and jumps outward")
 			expect(delivered>0 && reordered>0 && dropped>0 && duplicates>0,"ore replay exercises delayed reordered missing and duplicate snapshots")
 		}
+		if route>=10 { expect(ore_seam_crossed,"serialized replay crosses from curved ore to the neighboring flat wall") }
 		if route==5 || route==6 {
 			fmt.printf("[Bend transport] route=%d action_tick=%d delivered=%d reordered=%d dropped=%d duplicates=%d\n",route,bend_action_tick,delivered,reordered,dropped,duplicates)
 			expect(bend_action_tick>0 && bend_action_done && wall_ticks>10,"wire replay performs the current-face release or jump at the seam")
