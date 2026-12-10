@@ -23,6 +23,8 @@ $cases=@(
     @{Name='tilt-diverge';Block='WALLRUN';Field='tilt_rate';Value='-1'},
     @{Name='strafe-tilt-diverge';Block='MOVEMENT_CAMERA';Field='strafe_roll_rate';Value='-1'},
     @{Name='strafe-tilt-reversed';Block='MOVEMENT_CAMERA';Field='strafe_roll_per_speed';Value='-0.1'},
+    @{Name='zero-correction-limit';Block='MOVEMENT_CAMERA';Field='correction_limit';Value='0'},
+    @{Name='correction-diverge';Block='MOVEMENT_CAMERA';Field='correction_rate';Value='-1'},
     @{Name='slide-loss';Block='SLIDE';Field='entry_boost';Value='-0.1'},
     @{Name='slide-accelerate';Block='SLIDE';Field='drag';Value='-1'},
     @{Name='slide-reversed-range';Block='SLIDE';Field='min_speed';Value='0'}

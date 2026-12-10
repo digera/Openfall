@@ -358,7 +358,7 @@ client_prediction_reconcile :: proc(pred: ^Client_Prediction, ack_input_tick: u3
 	if dist > 0.02 {
 		pred.mispredict_count += 1
 	}
-	if dist > 2.5 {
+	if dist > MOVEMENT_CAMERA.correction_limit {
 		// Blink / respawn / hard correction: snap
 		pred.smooth_offset = {}
 		pred.prev_char.pos = pred.predicted_char.pos
@@ -369,11 +369,13 @@ client_prediction_reconcile :: proc(pred: ^Client_Prediction, ack_input_tick: u3
 		// that is a respawn, not a heal, and it has its own flash.
 		pred.healed = 0
 	} else {
-		// Keep the rendered position continuous; the offset bleeds off over time
+		// Keep ordinary corrections continuous throughout the same distance
+		// budget used by the hard-snap boundary. A smaller cap snaps part of
+		// an otherwise smooth wall-contact correction immediately.
 		pred.smooth_offset += delta
 		l := len_vec3(pred.smooth_offset)
-		if l > 1.0 {
-			pred.smooth_offset = pred.smooth_offset * (1.0 / l)
+		if l > MOVEMENT_CAMERA.correction_limit {
+			pred.smooth_offset = pred.smooth_offset * (MOVEMENT_CAMERA.correction_limit / l)
 		}
 		pred.prev_char.pos -= delta
 	}
@@ -381,7 +383,8 @@ client_prediction_reconcile :: proc(pred: ^Client_Prediction, ack_input_tick: u3
 
 // Decay the visual correction offset. Called once per rendered frame.
 client_prediction_decay_offset :: proc(pred: ^Client_Prediction, dt: f32) {
-	k := math.exp(-dt * 16.0)
+	if dt<=0 { return }
+	k := math.exp(-dt * MOVEMENT_CAMERA.correction_rate)
 	pred.smooth_offset *= k
 	if len2_vec3(pred.smooth_offset) < 1e-6 {
 		pred.smooth_offset = {}

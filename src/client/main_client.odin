@@ -397,7 +397,8 @@ client_poll_network :: proc(gc: ^Game_Client) {
 			if gc.phase == .Playing || gc.phase == .In_Menu {
 				snap := packet.snapshot
 				when WALLRUN_REMOTE_GAPS { wallrun_demo_filter_peers(&snap,gc.client_world.local_entity_id) }
-				client_world_apply_snapshot(&gc.client_world, &snap)
+				when WALLRUN_OWNER_CORRECTION { wallrun_demo_apply_owner_snapshot(gc,&snap) }
+				else { client_world_apply_snapshot(&gc.client_world, &snap) }
 				when WALLRUN_STALE_OWNER { wallrun_demo_stale_owner(&gc.client_world,&snap) }
 			}
 
@@ -578,6 +579,7 @@ client_step_simulation :: proc(gc: ^Game_Client, dt: f32, idle := false) {
 		}
 		gc.client_world.client_tick += 1
 		client_prediction_step(&gc.client_world.prediction, gc.client_world.client_tick, qinput)
+		when WALLRUN_OWNER_CORRECTION { wallrun_demo_inject_owner_error(gc) }
 
 		// History shift (newest first)
 		for i := INPUT_REDUNDANCY - 1; i > 0; i -= 1 {

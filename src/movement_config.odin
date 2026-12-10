@@ -72,9 +72,11 @@ MOVEMENT_CAMERA :: struct {
 	landing_min_kick, landing_max_kick: f32, // spring velocity impulse range, m/s
 	strafe_roll_per_speed: f32, // ordinary lateral-movement lean, radians per m/s
 	strafe_roll_rate: f32, // easing toward strafe lean or neutral during a wall run, 1/s
+	correction_limit: f32, // hard-snap distance and maximum accumulated visual offset, metres
+	correction_rate: f32, // exponential decay of the visual correction offset, 1/s
 }{clearance=0.05,landing_stiffness=220,landing_damping=16,
 	landing_min_speed=2.5,landing_scale=0.035,landing_min_kick=0.05,landing_max_kick=0.30,
-	strafe_roll_per_speed=0.006,strafe_roll_rate=8}
+	strafe_roll_per_speed=0.006,strafe_roll_rate=8,correction_limit=2.5,correction_rate=16}
 
 JUMP_TIMING :: struct {
 	buffer_ticks: u8,      // early press accepted before ground or wall contact, 60 Hz
@@ -115,6 +117,7 @@ MOVEMENT_REMOTE :: struct {
 #assert(MOVEMENT_CAMERA.landing_min_speed>=0 && MOVEMENT_CAMERA.landing_scale>=0)
 #assert(MOVEMENT_CAMERA.landing_min_kick>=0 && MOVEMENT_CAMERA.landing_max_kick>=MOVEMENT_CAMERA.landing_min_kick)
 #assert(MOVEMENT_CAMERA.strafe_roll_per_speed>=0 && MOVEMENT_CAMERA.strafe_roll_rate>=0)
+#assert(MOVEMENT_CAMERA.correction_limit>0 && MOVEMENT_CAMERA.correction_rate>=0)
 #assert(MOVEMENT_REMOTE.max_extrap_ticks>=0)
 #assert(MOVEMENT_REMOTE.max_corner_ratio>=1)
 #assert(MOVEMENT_REMOTE.discontinuity_margin>=0)
