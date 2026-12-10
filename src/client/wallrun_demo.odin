@@ -23,6 +23,7 @@ demo_tunnel_cleared: bool
 demo_geometry_exit: bool
 demo_last_wall_ticks: u8
 demo_peer_seen, demo_peer_crouched, demo_peer_sliding, demo_peer_pose_smoothed: bool
+demo_peer_unsafe_pose: int
 
 wallrun_demo_input :: proc(gc: ^Game_Client) -> Input_State {
 	demo_ticks += 1
@@ -32,6 +33,9 @@ wallrun_demo_input :: proc(gc: ^Game_Client) -> Input_State {
 			demo_peer_seen=true
 			demo_peer_crouched=demo_peer_crouched || remote.display_state.slide.crouched
 			demo_peer_sliding=demo_peer_sliding || remote.display_state.slide.active
+			if remote.display_state.active && !remote.display_state.dead && simulate_character_blocked(remote.display_state.pos,character_height(remote.display_state)) {
+				demo_peer_unsafe_pose+=1
+			}
 		}
 	}
 	when WALLRUN_TUNNEL_DEMO { return wallrun_demo_tunnel(gc,c) }
@@ -129,5 +133,5 @@ wallrun_demo_geometry :: proc(gc: ^Game_Client, c: Character_State) -> Input_Sta
 }
 
 wallrun_demo_report_peers :: proc() {
-	fmt.printf("[Movement peers] seen=%v crouched=%v sliding=%v pose_smoothed=%v\n",demo_peer_seen,demo_peer_crouched,demo_peer_sliding,demo_peer_pose_smoothed)
+	fmt.printf("[Movement peers] seen=%v crouched=%v sliding=%v pose_smoothed=%v unsafe_pose=%d\n",demo_peer_seen,demo_peer_crouched,demo_peer_sliding,demo_peer_pose_smoothed,demo_peer_unsafe_pose)
 }

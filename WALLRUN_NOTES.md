@@ -532,3 +532,28 @@ Remaining: remote stance timing while entering/leaving low cover is still
 untested. Interpolation currently takes the newer snapshot's stance immediately,
 which may unfold a remote player before its interpolated position clears a roof.
 Test that transition and run both clients through the tunnel.
+
+## Pass 20 — remote stance stays low until the interpolated exit clears
+
+Issue: remote interpolation copied the newer standing flag before its position
+reached that snapshot's cleared-roof endpoint. The serialized-snapshot regression
+showed a standing remote hull inside the tunnel roof.
+
+Change: interpolation can duck early when either endpoint is crouched, but only
+unfolds at the newer standing endpoint. Positions, velocities and owner prediction
+keep their existing paths. The live peer check now samples remote hull clearance
+and requires zero unsafe poses as well as received stance/smoothing observations.
+
+Verification: 294 checks passed, including remote tunnel entry, delayed stand-up,
+exact standing endpoint and rejection of a late older crouch snapshot. Two Vulkan
+clients ran the tunnel with 5% loss: both traversed, refused unsafe standing and
+stood on exit; both observed their peer's stance with zero sampled unsafe poses.
+Corrections were 0.3%/0.2%. The two-client wall-chain route also passed with four
+airborne chains and zero unsafe peer poses for each client (0.3%/0.2% corrections).
+All client/server stderr checks and camera assertions passed. These are geometry
+and state checks, not a claim of human visual validation.
+
+Remaining: the default Windows build instructions still lead through Sokol,
+despite this task using the Vulkan backend and the user's earlier correction
+that Sokol is no longer required. Align the default build/check path and README
+with the verified backend so the movement work is straightforward to run.

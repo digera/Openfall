@@ -15,6 +15,7 @@ Copy-Item (Join-Path $PSScriptRoot 'slide_tests.odin') $Stage -Force
 Copy-Item (Join-Path $PSScriptRoot 'movement_replay_tests.odin') $Stage -Force
 Copy-Item (Join-Path $PSScriptRoot 'vertical_movement_tests.odin') $Stage -Force
 Copy-Item (Join-Path $PSScriptRoot 'wall_entry_tests.odin') $Stage -Force
+Copy-Item (Join-Path $PSScriptRoot 'remote_movement_tests.odin') $Stage -Force
 & $Odin run $Stage "-out:$Root\bin\wallrun-tests.exe" -o:minimal
 if ($LASTEXITCODE -ne 0) { throw 'Wall-run behavioral tests failed' }
 if ($BuildGame) {
