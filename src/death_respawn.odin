@@ -108,7 +108,7 @@ entity_respawn :: proc(char: ^Character_State, team: Team_ID, slot: int) {
 	char.carrying_ore = {}
 	// Face the center (look is client-authoritative, so this only sticks for bots)
 	if team != .None {
-		char.yaw = wrap_angle(team_angle(team) + 3.14159265)
+		char.yaw = team_spawn_yaw(team)
 	}
 }
 

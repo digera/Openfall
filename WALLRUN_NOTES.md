@@ -1,5 +1,22 @@
 # Wall-running development log
 
+## Try the course
+
+From the repository in PowerShell, run `./tests/play_wallrun_course.ps1`.
+It tests and builds the playable Vulkan course, opens a local server on 27126,
+and stops that server when you close the game. Choose a team and click to
+capture the mouse. You face east down the parallel-wall corridor. Shift+W
+sprints; jump toward a wall, then release and press Space to jump outward.
+Aim toward the opposite wall to chain. Releasing movement or pressing against
+travel exits a run. The east section has angled and short walls; the north end
+has corners. Debug lines show movement state, horizontal speed, normal and timers.
+
+Automated checks: `./tests/run_wallrun.ps1 -BuildGame -Autoplay`, then
+`./tests/run_wallrun_game.ps1` (optionally `-PacketLoss`). Autoplay is an explicit
+build flag; the playable launcher rebuilds with it disabled. Normal arena builds
+use `./build.ps1 -Target server -Release` and `-Target client_vk -Release`.
+Both ends need the same protocol version and matching course/arena builds.
+
 ## Pass 1 — shared movement and playable course
 
 Goal: shared, predicted wall running with momentum-preserving entry, curved
@@ -114,3 +131,27 @@ Remaining: user-friendly course launch, stricter collision corner cases,
 momentum/input reversal, and running the normal arena with the new protocol.
 Perceived feel still needs human playtesting; automated checks establish the
 mechanics, not equivalence to Titanfall 2's controller.
+
+## Pass 5 — manual course and input control
+
+Issues: reverse input kept carrying the player along the wall; manual course
+spawns faced into a wall; no single command owned the course server lifecycle.
+
+Changes: reverse input now detaches before normal air braking, while releasing
+movement detaches without speed loss. Shared spawn yaw preserves arena behavior
+and faces east only in the course. Added a playable course launcher that builds
+without autoplay and stops its own server on exit. Staging removes stale Odin
+source files. Identical SDL DLLs are not recopied over a running arena's DLL.
+
+Verification: 149 assertions passed. Live autoplay: five entries/four chains,
+0.2% corrections, no stderr. Normal arena server, Vulkan and headless clients
+built; a 30-second real network run had 1,800 predictions, zero corrections and
+301 tower comparisons with zero drift. The first server link failed because the
+original session's server still held the executable; stopped that known process
+and rebuilt successfully. Manual launcher built, reached lobby, accepted team
+selection, spawned facing down the corridor, and closed cleanly; UDP 27126 was
+released by its cleanup. Manual client recorded 1,085 ticks with zero corrections.
+
+Remaining / expanded user scope: add sliding, crouch clearance and slide-jump
+momentum, then verify transitions into walls. Preserve current wall-run tests
+and repeat both isolated and graphical checks for that larger movement change.

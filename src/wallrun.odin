@@ -22,6 +22,7 @@ WALLRUN :: struct {
 	jump_boost: f32,            // additive horizontal speed on wall jump, m/s
 	jump_up: f32,               // minimum upward launch speed, m/s
 	leave_input: f32,           // deliberate wish direction away from the wall
+	reverse_dot: f32,           // wish against travel below this cosine detaches
 	normal_match: f32,          // cosine tolerance for face continuity/lockout
 	plane_match: f32,           // tolerance between parallel face planes, metres
 	tilt_radians: f32,          // camera bank away from wall, radians
@@ -33,7 +34,7 @@ WALLRUN :: struct {
 	entry_fall = 1.0, max_fall = 3.5,
 	max_ticks = 120, lock_ticks = 24, grace_ticks = 7,
 	jump_out = 0.58, jump_boost = 0.8, jump_up = 9.5,
-	leave_input = 0.65, normal_match = 0.96, plane_match = 0.55,
+	leave_input = 0.65, reverse_dot = -0.25, normal_match = 0.96, plane_match = 0.55,
 	tilt_radians = 0.085, tilt_rate = 10.0,
 }
 
@@ -132,9 +133,10 @@ wallrun_tick :: proc(char: ^Character_State, input: Input_State, pressed: bool, 
 	wish := wallrun_wish(input)
 	if w.active {
 		n, contact := wallrun_probe(char.pos, -w.normal, WALLRUN.probe)
+		heading := norm_vec3(vec3{char.vel.x,char.vel.y,0})
 		if !contact || dot_vec3(n, w.normal) < WALLRUN.normal_match ||
 		   w.ticks >= WALLRUN.max_ticks || len2_vec3(wish) < 0.5 ||
-		   dot_vec3(wish, w.normal) > WALLRUN.leave_input {
+		   dot_vec3(wish, w.normal) > WALLRUN.leave_input || dot_vec3(wish,heading) < WALLRUN.reverse_dot {
 			wallrun_leave(char, true)
 			return
 		}

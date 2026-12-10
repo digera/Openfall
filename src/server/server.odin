@@ -647,7 +647,7 @@ server_apply_team_switch :: proc(server: ^Server, client: ^Client_Slot, team: Te
 	counts := server_human_counts(server)
 	spawn_slot := counts[team_index(team)]
 	spawn_pos := team_spawn_position(team, spawn_slot)
-	yaw := wrap_angle(team_angle(team) + 3.14159265)
+	yaw := team_spawn_yaw(team)
 	new_id := entity_spawn(&server.world, spawn_pos, team, yaw)
 	if new_id == INVALID_ENTITY {
 		fmt.eprintln("[Server] Failed to spawn player entity on team switch")
@@ -672,7 +672,7 @@ server_register_client :: proc(server: ^Server, addr: net.Endpoint, team: Team_I
 		counts := server_human_counts(server)
 		spawn_slot := counts[team_index(team)]
 		spawn_pos := team_spawn_position(team, spawn_slot)
-		yaw := wrap_angle(team_angle(team) + 3.14159265)
+		yaw := team_spawn_yaw(team)
 
 		player_id = entity_spawn(&server.world, spawn_pos, team, yaw)
 		if player_id == INVALID_ENTITY {

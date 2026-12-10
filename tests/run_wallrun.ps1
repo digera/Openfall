@@ -5,6 +5,7 @@ $OdinRoot = if ($env:ODIN_ROOT) { $env:ODIN_ROOT } else { [Environment]::GetEnvi
 $Odin = Join-Path $OdinRoot 'odin.exe'
 $Stage = Join-Path $Root 'bin\wallrun-tests'
 New-Item -ItemType Directory -Force -Path $Stage | Out-Null
+Get-ChildItem -LiteralPath $Stage -Filter '*.odin' -File | ForEach-Object { Remove-Item -LiteralPath $_.FullName }
 Copy-Item (Join-Path $Root 'src\*.odin') $Stage -Force
 Copy-Item (Join-Path $PSScriptRoot 'wallrun_tests.odin') $Stage -Force
 & $Odin run $Stage "-out:$Root\bin\wallrun-tests.exe" -o:minimal
@@ -15,6 +16,7 @@ if ($BuildGame) {
     foreach ($Target in @('server','client_vk')) {
         $Dest = Join-Path $Root "bin\wallrun-$Target-src"
         New-Item -ItemType Directory -Force -Path $Dest | Out-Null
+        Get-ChildItem -LiteralPath $Dest -Filter '*.odin' -File | ForEach-Object { Remove-Item -LiteralPath $_.FullName }
         Copy-Item (Join-Path $Root 'src\*.odin') $Dest -Force
         if ($Target -eq 'server') { Copy-Item (Join-Path $Root 'src\server\*.odin') $Dest -Force }
         else {
@@ -27,5 +29,9 @@ if ($BuildGame) {
         & $Odin build $Dest "-out:$Root\bin\wallrun-$Target.exe" "-collection:game=$Root" -define:WALLRUN_COURSE=true -define:WALLRUN_DEBUG=true @AutoFlags -o:speed
         if ($LASTEXITCODE -ne 0) { throw "$Target course build failed" }
     }
-    Copy-Item (Join-Path $OdinRoot 'vendor\sdl3\SDL3.dll') (Join-Path $Root 'bin') -Force
+    $SdlSource = Join-Path $OdinRoot 'vendor\sdl3\SDL3.dll'
+    $SdlDest = Join-Path $Root 'bin\SDL3.dll'
+    if (-not (Test-Path -LiteralPath $SdlDest) -or (Get-FileHash $SdlSource).Hash -ne (Get-FileHash $SdlDest).Hash) {
+        Copy-Item -LiteralPath $SdlSource -Destination $SdlDest -Force
+    }
 }
