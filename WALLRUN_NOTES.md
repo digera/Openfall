@@ -640,3 +640,31 @@ the fallback holds at the first obstruction until the newer endpoint is due;
 it cannot reconstruct unknown input. It can therefore jump to that endpoint.
 Next separate actual respawns/large discontinuities from ordinary interpolation
 so a newly spawned body is not drawn traversing its old movement history.
+
+## Pass 24 — remote respawn and teleport history boundaries
+
+Issue reproduced: after a dead snapshot followed by a respawn, interpolation
+placed the living body along the departed body's route instead of at its spawn.
+Large Blink/round-reset displacements could similarly be treated as movement.
+
+Change: respawn and travel beyond the physical displacement budget reset the
+remote interpolation history. The budget scales with actual snapshot separation,
+the horizontal/upward limits, received falling velocities and gravity, with a
+centralized half-metre tolerance. Falling remains uncapped; legitimate movement
+through long packet gaps is not mistaken for a teleport. Duplicate/late packet
+rejection still runs first, so old data cannot resurrect the previous body path.
+No wire format or server movement changes were needed.
+
+Verification: the pre-fix respawn assertion failed; all 322 checks passed after
+the fix. New tests cover spawn placement, late pre-respawn data, immediately
+resumed interpolation, horizontal and vertical teleports, full-speed travel and
+fast falls across long gaps. Two Vulkan clients completed the wall course with
+5% loss and repeated remote-update gaps: six entries/four chains/40 slide ticks
+each, capped extrapolation observed, zero unsafe peer poses. All stderr and
+camera checks passed. Lifecycle cases are serialized-snapshot tests; the live
+course is a movement regression, not a scripted respawn visual test.
+
+Remaining: the wall bank/stance easing is stable across frame rates, but the
+older landing-camera spring still uses a single explicit frame step. Test long
+frames after a high-momentum landing so a hitch cannot produce camera oscillation
+or a large dip. Human visual feel validation remains pending.

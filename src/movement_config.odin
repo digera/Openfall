@@ -67,7 +67,8 @@ JUMP_TIMING :: struct {
 MOVEMENT_REMOTE :: struct {
 	max_extrap_ticks: f64, // maximum velocity-only display prediction during snapshot gaps
 	max_corner_ratio: f32, // longest inferred clear corner route / straight distance
-}{max_extrap_ticks=6,max_corner_ratio=2}
+	discontinuity_margin: f32, // extra metres beyond physical travel before resetting history
+}{max_extrap_ticks=6,max_corner_ratio=2,discontinuity_margin=0.5}
 
 // Invalid tuning must fail the build, rather than divide by zero, produce a
 // non-finite jump, or make the eye clearance exceed the checked body hull.
@@ -80,4 +81,5 @@ MOVEMENT_REMOTE :: struct {
 #assert(MOVEMENT_CAMERA.clearance>0 && MOVEMENT_CAMERA.clearance<=CHARACTER_RADIUS_M)
 #assert(MOVEMENT_REMOTE.max_extrap_ticks>=0)
 #assert(MOVEMENT_REMOTE.max_corner_ratio>=1)
+#assert(MOVEMENT_REMOTE.discontinuity_margin>=0)
 

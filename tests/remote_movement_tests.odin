@@ -108,4 +108,28 @@ test_remote_movement :: proc() {
 	c.pos={1,0,3}; remote_movement_deliver(world,c,172)
 	remote_entity_interpolate(r,166)
 	expect(r.display_state.pos==vec3{0.5,0,2.5},"clear remote interpolation retains exact original linear motion")
+
+	test_map(); world^={}; world.local_entity_id=1
+	c=runner(); c.pos={0,0,0}; c.vel={}; c.dead=true
+	remote_movement_deliver(world,c,180)
+	c.dead=false; c.pos={12,0,0}; remote_movement_deliver(world,c,182)
+	remote_entity_interpolate(r,181)
+	expect(r.count==1 && !r.display_state.dead && r.display_state.pos==c.pos,"remote respawn starts a new interpolation history at spawn")
+	c.dead=true; c.pos={0,0,0}; remote_movement_deliver(world,c,181)
+	remote_entity_interpolate(r,181)
+	expect(r.count==1 && !r.display_state.dead && r.display_state.pos.x==12,"late pre-respawn snapshot cannot restore the departed body")
+	c.dead=false; c.pos={12.2,0,0}; c.vel={6,0,0}; remote_movement_deliver(world,c,184)
+	remote_entity_interpolate(r,183)
+	expect(r.count==2 && abs(r.display_state.pos.x-12.1)<0.001,"remote movement resumes interpolation immediately after respawn")
+	c.pos={24,0,0}; remote_movement_deliver(world,c,186); remote_entity_interpolate(r,185)
+	expect(r.count==1 && r.display_state.pos==c.pos,"remote Blink or round reset cannot sweep across the old path")
+	c.pos.z=12; remote_movement_deliver(world,c,188); remote_entity_interpolate(r,187)
+	expect(r.count==1 && r.display_state.pos==c.pos,"remote vertical teleport also resets interpolation history")
+
+	world^={}; world.local_entity_id=1
+	c=runner(); c.pos={0,0,20}; c.vel={30,0,20}; remote_movement_deliver(world,c,200)
+	c.pos+=c.vel*(2*SIMULATION_DT); remote_movement_deliver(world,c,202)
+	expect(r.count==2,"legitimate horizontal and upward speed caps do not trigger a teleport reset")
+	c.vel={30,0,-50}; c.pos+=c.vel*(24*SIMULATION_DT); remote_movement_deliver(world,c,226)
+	expect(r.count==3,"long packet gap and fast fall retain valid remote movement history")
 }
