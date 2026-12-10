@@ -717,3 +717,30 @@ Remaining: directed edge cases are extensive but do not yet stress combinations
 of angle, approach speed, rise/fall and changing jump/crouch/reverse input over
 long sequences. Add a deterministic matrix with physical/state invariants to
 look for interactions the individual fixtures miss. Visual feel is still pending.
+
+## Pass 27 — deterministic combined movement stress and wire replay
+
+Untested area: individual fixtures covered each mechanic, but not long sequences
+mixing wall angle/side, entry speed, upward/downward motion and changing input.
+
+Change: add a repeatable 216-case matrix (six angles, both sides, three speeds,
+three vertical velocities and two approach angles), each running 240 ticks with
+quantized forward/reverse/release/jump/crouch input. Every tick checks physical
+clearance, finite positions/velocities, speed limits and mutually valid movement
+states; sustained runs must preserve horizontal speed. Thirteen distributed
+cases additionally round-trip inputs and delayed owner snapshots through the
+actual serializer and prediction reconciliation paths.
+
+Verification: all 346 top-level checks passed, including 51,840 stress ticks,
+6,372 attached ticks, 376 wall jumps, 819 slide ticks and 5,858 sustained momentum
+checks. The 3,120 serialized replay ticks had no position/velocity/state drift or
+prediction corrections. No production movement defect was exposed by this pass.
+The initial coverage-count assertion expected 1,000 slide ticks; the fixed route
+produces 819, so that coverage floor is 500 (physical assertions are unchanged).
+A real Vulkan short-wall route with 5% loss completed 42 attached ticks and a
+natural edge exit, 0.2% corrections, clean stderr and camera assertions.
+
+Remaining: ordinary air steering still has a literal reverse threshold while
+wall entry/sustain and slides read the centralized value. They currently agree
+at -0.25, but tuning that field would split their behavior. Remove that duplicate
+and verify a non-default tuning, while continuing to keep visual feel unverified.
