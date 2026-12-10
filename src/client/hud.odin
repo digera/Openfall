@@ -58,7 +58,7 @@ client_hud_draw :: proc(gc: ^Game_Client, cols, rows: f32) {
 		           state, wallrun_speed(c.vel), w.normal.x, w.normal.y, f32(w.ticks)*SIMULATION_DT, w.lock_ticks, w.grace_ticks)
 		hud_printf("slide %.2fs  boost cooldown %.2fs  jump buffer %d  Z speed %.2f m/s  Ctrl crouch/slide, Space jump\n",
 		           f32(c.slide.ticks)*SIMULATION_DT,f32(c.slide.cooldown)*SIMULATION_DT,c.hop.buffer_ticks,c.vel.z)
-		when WALLRUN_COURSE { hud_puts("COURSE: south parallel / east angled + short walls / north corner\n") }
+		when WALLRUN_COURSE { hud_puts("COURSE: south parallel / east angled + short / north corner / west bend\n") }
 	}
 
 	switch gc.phase {

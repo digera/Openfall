@@ -17,15 +17,17 @@ movement_test_snapshot :: proc(c: Character_State, tick: u32) -> Server_Snapshot
 }
 
 test_movement_wire_replay :: proc() {
-	for route in 0..<3 {
+	for route in 0..<4 {
 		c:=runner()
 		if route==0 {
 			test_map(); world_solid_boxes[1]={center={0,2,10},half={100,0.5,10}}
 		} else if route==1 {
 			test_map(); world_solid_boxes[0]={center={5,0,1.6},half={2,2,0.3}}
 			c.pos={0,0,0}; c.on_ground=true; c.vel={12,0,0}
-		} else {
+		} else if route==2 {
 			world_map_init(); c.pos=team_spawn_position(.Alpha,0); c.vel={}; c.on_ground=true
+		} else {
+			test_map(); wallrun_course_init(); c.pos={-41,-51.7,0}; c.vel={}; c.on_ground=true
 		}
 		world:=&movement_wire_world; world^={}; world.local_entity_id=1
 		client_prediction_reconcile(&world.prediction,0,c)
@@ -35,6 +37,7 @@ test_movement_wire_replay :: proc() {
 		last_normal:=vec3{0,1,0}
 		max_error:f32=0
 		wall_ticks,slide_ticks:int
+		crossed_bend:=false
 		angle:f32=0; yaw:=team_spawn_yaw(.Alpha)
 		for tick in 1..=600 {
 			input:Input_State
@@ -45,9 +48,16 @@ test_movement_wire_replay :: proc() {
 			} else if route==1 {
 				input={move_fwd=1,crouch=tick<30,yaw=0}
 				if c.slide.active { slide_ticks+=1 }
-			} else {
+			} else if route==2 {
 				angle+=0.03; yaw=wrap_angle(yaw+0.01)
 				input={move_fwd=math.cos(angle),move_str=math.sin(angle),yaw=yaw,jump=(tick-1)%120==0}
+			} else {
+				base:f32=c.pos.x> -35 ? -0.14 : 0
+				input={move_fwd=1,sprint=true,yaw=c.wallrun.active ? base : base-0.1,jump=tick==12 || (c.wallrun.active && c.pos.x> -30)}
+				if c.wallrun.active {
+					wall_ticks+=1
+					crossed_bend=crossed_bend || (c.pos.x> -32 && c.wallrun.normal.x>0.1)
+				}
 			}
 			q:=input_quantize(input)
 			ip:=Client_Input_Packet{count=1,newest_tick=u32(tick)}; ip.inputs[0]=q
@@ -71,5 +81,6 @@ test_movement_wire_replay :: proc() {
 		expect(world.prediction.predicted_char.wallrun==c.wallrun && world.prediction.predicted_char.slide==c.slide && world.prediction.predicted_char.hop==c.hop,"full snapshot retains all movement timing state")
 		if route==0 { expect(wall_ticks>10,"wire replay exercises wall runs and jumps") }
 		if route==1 { expect(slide_ticks>10 && c.pos.x>8 && !c.slide.crouched,"wire replay exercises slide and blocked stand-up") }
+		if route==3 { expect(wall_ticks>30 && crossed_bend,"wire replay crosses the shallow joined wall with delayed snapshots") }
 	}
 }

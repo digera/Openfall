@@ -3,7 +3,7 @@
 ## Try the course
 
 From the repository in PowerShell, run `./tests/play_wallrun_course.ps1`.
-Use `-Section Tunnel`, `-Section Angle`, `-Section Short`, or `-Section Corner`
+Use `-Section Tunnel`, `-Section Angle`, `-Section Short`, `-Section Corner`, or `-Section Bend`
 to start at a specific obstacle; the default is `-Section Corridor`.
 It tests and builds the playable Vulkan course, opens a local server on 27126,
 and stops that server when you close the game. Choose a team and click to
@@ -22,8 +22,8 @@ Automated checks: `./tests/run_wallrun.ps1 -BuildGame -Autoplay`, then
 build flag; the playable launcher rebuilds with it disabled. Normal arena builds
 use `./build.ps1 -Target server -Release` and `-Target client_vk -Release`.
 Both ends need the same protocol version and matching course/arena builds.
-For live geometry checks, add `-Geometry Angle`, `-Geometry Short`, or
-`-Geometry Corner` to the autoplay build command, then run the same smoke runner.
+For live geometry checks, add `-Geometry Angle`, `-Geometry Short`,
+`-Geometry Corner`, or `-Geometry Bend` to the autoplay build command, then run the same smoke runner.
 After a normal corridor autoplay build, `./tests/run_wallrun_game.ps1 -Clients 2 -PacketLoss`
 also checks that both clients observe remote crouch/slide state and stance easing.
 Add `-RemoteGaps` to the autoplay build to withhold remote records for 20 ticks
@@ -800,3 +800,44 @@ only collision currently turns the velocity. A gently receding joined wall may
 therefore be followed briefly and then lost despite valid input. Test connected
 inside/outside bends, continuity and momentum next. Visual feel remains blocked
 by the native desktop access failure, while automated/runtime work can continue.
+
+## Pass 30 — continuous shallow wall bends and rounded player contact
+
+Issue reproduced: a joined outside bend dropped the run and reduced 12.65 m/s
+travel to about 3.13 m/s at its seam. Three causes were isolated: square horizontal
+padding made a false protruding cap, a probe normal could come from a deep
+endpoint inside the wrong overlapping box, and sustained movement did not turn
+its velocity onto a receding face unless a collision forced it.
+
+Changes: player cylinder samples use rounded horizontal solid padding and radial
+corner normals; floor containment, vertical treatment, tower collision and the
+default padding of non-player callers keep their existing paths. This adjacent
+world-query option is necessary to remove the false movement ledge, not a map or
+combat redesign. Probes refine to the first blocked point before choosing a
+normal. Valid shallow contact projects velocity onto the new tangent at unchanged
+horizontal speed; positions are never repositioned to the wall.
+
+The course now includes a west joined bend, selectable with `-Section Bend` or
+`-Geometry Bend`. Its autoplay requires one continuous attachment across the
+join, preserved speed and an outward jump after crossing. HUD/launch instructions
+include the new section.
+
+Verification: all 515 checks passed. Fifty-four bend combinations cover both
+inside/outside angles, three world orientations and 6/12/25 m/s approaches, with
+attachment, clearance, speed and position continuity checks. Rounded corner
+radius tests also confirm other callers retain their previous padding. The
+51,840-tick stress matrix remains clear, and a new 600-tick serialized bend route
+crosses with zero drift/corrections alongside the existing replay routes.
+
+Actual Vulkan bend run with 5% loss: one continuous 74-tick attachment, entry and
+minimum speed both 8.022 m/s, verified outward jump, 0.2% corrections. Two clients
+then completed the corridor with 5% loss plus repeated 20-tick remote-update
+gaps: both had six entries/four chains/five jumps/40 slide ticks, zero unsafe
+remote poses, and 0.2%/0.3% corrections. Stderr and camera checks passed. All three
+normal executables were refreshed and default package checks passed.
+
+Remaining: lockout is still based on normal/plane proximity rather than a distinct
+wall identity. Test whether jumping between separate coplanar short walls is
+incorrectly treated as re-grabbing the departed wall, while preserving lockout
+across connected shallow faces. Native visual assessment remains unavailable as
+recorded in pass 29; numerical camera and live render checks are not a substitute.

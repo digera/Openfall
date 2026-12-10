@@ -6,8 +6,8 @@ WALLRUN_COURSE :: #config(WALLRUN_COURSE, false)
 WALLRUN_DEBUG :: #config(WALLRUN_DEBUG, WALLRUN_COURSE)
 WALLRUN_TUNNEL_DEMO :: #config(WALLRUN_TUNNEL_DEMO, false)
 #assert(!WALLRUN_TUNNEL_DEMO || WALLRUN_COURSE)
-WALLRUN_GEOMETRY_DEMO :: #config(WALLRUN_GEOMETRY_DEMO, 0) // 1 angled, 2 short, 3 corner
-#assert(WALLRUN_GEOMETRY_DEMO>=0 && WALLRUN_GEOMETRY_DEMO<=3)
+WALLRUN_GEOMETRY_DEMO :: #config(WALLRUN_GEOMETRY_DEMO, 0) // 1 angled, 2 short, 3 corner, 4 bend
+#assert(WALLRUN_GEOMETRY_DEMO>=0 && WALLRUN_GEOMETRY_DEMO<=4)
 #assert(WALLRUN_GEOMETRY_DEMO==0 || (WALLRUN_COURSE && !WALLRUN_TUNNEL_DEMO))
 
 Wallrun_State :: struct {
@@ -33,8 +33,15 @@ wallrun_probe :: proc(pos, dir: vec3, reach: f32) -> (normal: vec3, ok: bool) {
 		for x in offsets {
 			from := pos + vec3{x, 0, z}
 			to := from + dir*reach
-			if world_point_free(from, CHARACTER_RADIUS_M) && !world_point_free(to, CHARACTER_RADIUS_M) {
-				n := world_surface_normal(from, to, CHARACTER_RADIUS_M)
+			if world_point_free(from, CHARACTER_RADIUS_M, true) && !world_point_free(to, CHARACTER_RADIUS_M, true) {
+				// Find the first blocked point in the union. A deep endpoint can
+				// lie inside an adjacent box's end cap and report the wrong face.
+				lo:f32=0; hi:f32=1
+				for _ in 0..<12 {
+					mid:=(lo+hi)*0.5
+					if world_point_free(lerpv3(from,to,mid),CHARACTER_RADIUS_M,true) { lo=mid } else { hi=mid }
+				}
+				n := world_surface_normal(lerpv3(from,to,lo), lerpv3(from,to,hi), CHARACTER_RADIUS_M, true)
 				if abs(n.z) <= WALLRUN.max_normal_z {
 					return norm_vec3(vec3{n.x, n.y, 0}), true
 				}
@@ -118,6 +125,11 @@ wallrun_tick :: proc(char: ^Character_State, input: Input_State, pressed: bool, 
 		}
 		w.ticks += 1
 		w.normal = n // follow shallow face changes; the camera eases separately
+		// A receding face produces no collision to turn us. Follow its tangent
+		// while contact is valid, preserving pace instead of drifting off it.
+		v:=vec3{char.vel.x,char.vel.y,0}
+		tangent:=norm_vec3(v-n*dot_vec3(v,n))*wallrun_speed(v)
+		char.vel.x=tangent.x; char.vel.y=tangent.y
 		return
 	}
 	if wallrun_try_contact(char,input,dt) { return }
@@ -151,8 +163,8 @@ wallrun_try_contact :: proc(char: ^Character_State, input: Input_State, dt: f32)
 wallrun_collision_normal :: proc(from, blocked: vec3, height: f32) -> vec3 {
 	for sample in CHARACTER_COLLISION_SAMPLES {
 		o:=character_collision_sample(sample,height)
-		if !world_point_free(blocked+o,CHARACTER_RADIUS_M) {
-			return world_surface_normal(from+o,blocked+o,CHARACTER_RADIUS_M)
+		if !world_point_free(blocked+o,CHARACTER_RADIUS_M,true) {
+			return world_surface_normal(from+o,blocked+o,CHARACTER_RADIUS_M,true)
 		}
 	}
 	return {}
@@ -230,4 +242,7 @@ wallrun_course_init :: proc() {
 	world_solid_boxes[6] = {center={72,-48,4}, half={0.5,8,4}}
 	world_solid_boxes[7] = {center={64,-40,4}, half={8,0.5,4}}
 	world_solid_boxes[8] = {center={42,-82,1.6}, half={5,2,0.3}} // low slide tunnel
+	world_solid_boxes[9] = {center={-45,-52.5,4},half={10,0.5,4}}
+	world_solid_boxes[10] = {half={10,0.5,4},yaw=-0.14}
+	world_solid_boxes[10].center=vec3{-35,-52,4}+box_unrot(&world_solid_boxes[10],{10,-0.5,0})
 }

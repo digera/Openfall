@@ -122,17 +122,25 @@ box_unrot :: proc(b: ^World_Box, v: vec3) -> vec3 {
 
 // grow > 0 expands the box (solids), grow < 0 shrinks it (floors).
 // Z is tested loosely so a foot resting exactly on the floor counts as inside.
-box_contains :: proc(b: ^World_Box, p: vec3, grow: f32) -> bool {
+// Player cylinder samples request rounded XY padding. Square padding creates
+// protruding end caps where shallow wall faces join; other callers keep their
+// existing padding and the vertical/floor treatment is unchanged.
+box_contains :: proc(b: ^World_Box, p: vec3, grow: f32, round_xy: bool = false) -> bool {
 	l := box_local(b, p)
 	if abs(l.x) > b.half.x + grow || abs(l.y) > b.half.y + grow {
 		return false
+	}
+	if round_xy && grow>0 {
+		dx:=max(abs(l.x)-b.half.x,0)
+		dy:=max(abs(l.y)-b.half.y,0)
+		if dx*dx+dy*dy>grow*grow { return false }
 	}
 	return l.z >= -b.half.z - 0.05 && l.z <= b.half.z + grow
 }
 
 // Floors and cover only. Towers are a separate stamp so the minion flow field
 // can rebuild from a handful of disks instead of re-testing every cell.
-world_map_point_free :: proc(p: vec3, pad: f32) -> bool {
+world_map_point_free :: proc(p: vec3, pad: f32, round_xy: bool = false) -> bool {
 	in_floor := false
 	for i in 0 ..< NUM_FLOOR_BOXES {
 		if box_contains(&world_floor_boxes[i], p, -pad) {
@@ -144,7 +152,7 @@ world_map_point_free :: proc(p: vec3, pad: f32) -> bool {
 		return false
 	}
 	for i in 0 ..< NUM_SOLID_BOXES {
-		if box_contains(&world_solid_boxes[i], p, pad) {
+		if box_contains(&world_solid_boxes[i], p, pad, round_xy) {
 			return false
 		}
 	}
@@ -160,8 +168,8 @@ world_map_point_free :: proc(p: vec3, pad: f32) -> bool {
 // reach -- so a tower becomes cover, stops spells and blocks sight in one move
 // instead of four. `tower_blocks_point` rejects on a bound cylinder first, so a
 // point nowhere near a tower costs seven distance compares, not a node walk.
-world_point_free :: proc(p: vec3, pad: f32) -> bool {
-	if !world_map_point_free(p, pad) {
+world_point_free :: proc(p: vec3, pad: f32, round_xy: bool = false) -> bool {
+	if !world_map_point_free(p, pad, round_xy) {
 		return false
 	}
 	if g_towers != nil && tower_blocks_point(g_towers, p, pad) {
@@ -185,7 +193,7 @@ box_exit_depth :: proc(b: ^World_Box, p: vec3, pad: f32) -> vec3 {
 
 // Outward normal of the surface something just ran into: `from` is the last
 // point that passed world_point_free, `blocked` the first one that didn't.
-world_surface_normal :: proc(from, blocked: vec3, pad: f32) -> vec3 {
+world_surface_normal :: proc(from, blocked: vec3, pad: f32, round_xy: bool = false) -> vec3 {
 	// Ore first, from the occupied cell face, so a spell that glances off a
 	// tower leaves along the rock it actually hit.
 	if g_towers != nil {
@@ -197,7 +205,7 @@ world_surface_normal :: proc(from, blocked: vec3, pad: f32) -> vec3 {
 	// Solid cover: leave through the face we are least deep into.
 	for i in 0..<NUM_SOLID_BOXES {
 		b := &world_solid_boxes[i]
-		if !box_contains(b, blocked, pad) {
+		if !box_contains(b, blocked, pad, round_xy) {
 			continue
 		}
 		l := box_local(b, blocked)
@@ -205,6 +213,15 @@ world_surface_normal :: proc(from, blocked: vec3, pad: f32) -> vec3 {
 			(b.half.x + pad) - abs(l.x),
 			(b.half.y + pad) - abs(l.y),
 			(b.half.z + pad) - abs(l.z),
+		}
+		if round_xy && pad>0 {
+			// At rounded horizontal corners, use the radial contact normal
+			// instead of selecting an artificial axis-aligned end-cap face.
+			outside:=vec3{l.x-clampf(l.x,-b.half.x,b.half.x),l.y-clampf(l.y,-b.half.y,b.half.y),0}
+			distance:=len_vec3(outside)
+			if distance>0.00001 && pad-distance<depth.z {
+				return box_unrot(b,outside/distance)
+			}
 		}
 		axis := 0
 		for k in 1..<3 {
@@ -363,6 +380,7 @@ team_spawn_position :: proc(team: Team_ID, slot: int) -> vec3 {
 	when WALLRUN_GEOMETRY_DEMO==1 { return {31.8,-72.5,WORLD_FLOOR_Z} }
 	when WALLRUN_GEOMETRY_DEMO==2 { return {39.3,-55.2,WORLD_FLOOR_Z} }
 	when WALLRUN_GEOMETRY_DEMO==3 { return {71.05,-46,WORLD_FLOOR_Z} }
+	when WALLRUN_GEOMETRY_DEMO==4 { return {-41,-51.7,WORLD_FLOOR_Z} }
 	when WALLRUN_COURSE { return {-3, -72.8, WORLD_FLOOR_Z} }
 	if team == .None || team == .Spectator {
 		return {0, 0, WORLD_FLOOR_Z}

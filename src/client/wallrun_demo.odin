@@ -24,6 +24,8 @@ demo_tunnel_ticks: int
 demo_tunnel_blocked_stand: int
 demo_tunnel_cleared: bool
 demo_geometry_exit: bool
+demo_geometry_bend: bool
+demo_bend_entry_speed, demo_bend_min_speed: f32
 demo_last_wall_ticks: u8
 demo_peer_seen, demo_peer_crouched, demo_peer_sliding, demo_peer_pose_smoothed: bool
 demo_peer_unsafe_pose: int
@@ -106,8 +108,13 @@ wallrun_demo_geometry :: proc(gc: ^Game_Client, c: Character_State) -> Input_Sta
 		demo_last_wall_ticks=c.wallrun.ticks
 		if !demo_previous {
 			demo_entries+=1
+			when WALLRUN_GEOMETRY_DEMO==4 { demo_bend_entry_speed=wallrun_speed(c.vel); demo_bend_min_speed=demo_bend_entry_speed }
 			fmt.printf("[Geometry demo] entry route=%d speed=%.2f normal=%.3f %.3f\n",WALLRUN_GEOMETRY_DEMO,wallrun_speed(c.vel),c.wallrun.normal.x,c.wallrun.normal.y)
 			when WALLRUN_GEOMETRY_DEMO==1 { assert(abs(c.wallrun.normal.x)>0.45 && abs(c.wallrun.normal.y)>0.8,"expected rotated wall normal") }
+		}
+		when WALLRUN_GEOMETRY_DEMO==4 {
+			demo_bend_min_speed=min(demo_bend_min_speed,wallrun_speed(c.vel))
+			if c.pos.x> -32 && c.wallrun.normal.x>0.1 { demo_geometry_bend=true }
 		}
 	}
 	if demo_previous && !c.wallrun.active {
@@ -115,6 +122,8 @@ wallrun_demo_geometry :: proc(gc: ^Game_Client, c: Character_State) -> Input_Sta
 			demo_geometry_exit=demo_geometry_exit || (c.vel.z>0 && dot_vec3(c.vel,demo_last_normal)>1)
 		} else when WALLRUN_GEOMETRY_DEMO==2 {
 			demo_geometry_exit=demo_geometry_exit || (!c.on_ground && c.pos.x>46.2 && c.wallrun.grace_ticks>0 && demo_last_wall_ticks<WALLRUN.max_ticks)
+		} else when WALLRUN_GEOMETRY_DEMO==4 {
+			demo_geometry_exit=demo_geometry_exit || (demo_geometry_bend && demo_entries==1 && c.vel.z>0 && dot_vec3(c.vel,demo_last_normal)>1 && demo_bend_min_speed>=demo_bend_entry_speed-0.1)
 		} else {
 			demo_geometry_exit=demo_geometry_exit || (c.pos.y> -41 && wallrun_speed(c.vel)<0.2)
 		}
@@ -122,6 +131,7 @@ wallrun_demo_geometry :: proc(gc: ^Game_Client, c: Character_State) -> Input_Sta
 	}
 	demo_previous=c.wallrun.active
 	if demo_ticks>=600 {
+		when WALLRUN_GEOMETRY_DEMO==4 { fmt.printf("[Geometry bend] crossed=%v entry_speed=%.3f min_speed=%.3f\n",demo_geometry_bend,demo_bend_entry_speed,demo_bend_min_speed) }
 		fmt.printf("[Geometry demo] ticks=%d route=%d wall_ticks=%d entries=%d exit=%v\n",demo_ticks,WALLRUN_GEOMETRY_DEMO,demo_wall_ticks,demo_entries,demo_geometry_exit)
 		wallrun_demo_report_peers()
 		client_cleanup(); os.exit(demo_wall_ticks>10 && demo_geometry_exit ? 0 : 1)
@@ -129,9 +139,11 @@ wallrun_demo_geometry :: proc(gc: ^Game_Client, c: Character_State) -> Input_Sta
 	base_yaw:f32=0
 	when WALLRUN_GEOMETRY_DEMO==1 { base_yaw=PI_F32/6 }
 	when WALLRUN_GEOMETRY_DEMO==3 { base_yaw=PI_F32/2 }
+	when WALLRUN_GEOMETRY_DEMO==4 { if c.pos.x> -35 { base_yaw= -0.14 } }
 	yaw:=c.wallrun.active ? base_yaw : base_yaw-0.1
 	jump:=demo_ticks==12
 	when WALLRUN_GEOMETRY_DEMO==1 { jump=jump || (c.wallrun.active && c.wallrun.ticks>=30) }
+	when WALLRUN_GEOMETRY_DEMO==4 { jump=jump || (c.wallrun.active && c.pos.x> -30) }
 	gc.view_yaw=yaw; gc.view_pitch=0
 	return {move_fwd=1,sprint=true,yaw=yaw,jump=jump}
 }
