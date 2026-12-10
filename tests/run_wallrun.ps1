@@ -1,4 +1,4 @@
-param([switch]$BuildGame, [switch]$Autoplay, [switch]$Tunnel, [switch]$RemoteGaps, [switch]$BendInput, [switch]$BendJump, [switch]$StaleOwner, [switch]$OwnerCorrection, [switch]$OreBreak, [switch]$OreFast, [switch]$OreSeam, [switch]$OreReverse, [switch]$OreInput, [switch]$OreChain, [switch]$OreChainBuffer,
+param([switch]$BuildGame, [switch]$Autoplay, [switch]$Tunnel, [switch]$RemoteGaps, [switch]$BendInput, [switch]$BendJump, [switch]$StaleOwner, [switch]$OwnerCorrection, [switch]$CameraClearance, [switch]$OreBreak, [switch]$OreFast, [switch]$OreSeam, [switch]$OreReverse, [switch]$OreInput, [switch]$OreChain, [switch]$OreChainBuffer,
     [ValidateSet('NextTick','LastGrace','Expired','Immediate')][string]$OreJumpTiming='NextTick',
     [ValidateSet('None','Angle','Short','Corner','Bend','Segments','Ore')][string]$Geometry='None')
 $ErrorActionPreference = 'Stop'
@@ -6,6 +6,7 @@ if ($Geometry -ne 'None' -and $Tunnel) { throw '-Geometry cannot be combined wit
 if ($RemoteGaps -and -not $Autoplay) { throw '-RemoteGaps requires -Autoplay' }
 if ($StaleOwner -and -not $Autoplay) { throw '-StaleOwner requires -Autoplay' }
 if ($OwnerCorrection -and (-not $Autoplay -or $Geometry -ne 'None' -or $Tunnel -or $StaleOwner)) { throw '-OwnerCorrection requires corridor -Autoplay and cannot combine with -StaleOwner' }
+if ($CameraClearance -and (-not $Autoplay -or $Geometry -ne 'None' -or $Tunnel)) { throw '-CameraClearance requires corridor -Autoplay' }
 if ($BendInput -and (-not $Autoplay -or $Geometry -ne 'Bend')) { throw '-BendInput requires -Autoplay -Geometry Bend' }
 if ($BendJump -and (-not $Autoplay -or $Geometry -ne 'Bend')) { throw '-BendJump requires -Autoplay -Geometry Bend' }
 if ($BendInput -and $BendJump) { throw 'Choose either -BendInput or -BendJump' }
@@ -81,6 +82,7 @@ if ($BuildGame) {
             $AutoFlags += "-define:WALLRUN_REMOTE_GAPS=$($RemoteGaps.IsPresent.ToString().ToLower())"
             $AutoFlags += "-define:WALLRUN_STALE_OWNER=$($StaleOwner.IsPresent.ToString().ToLower())"
             $AutoFlags += "-define:WALLRUN_OWNER_CORRECTION=$($OwnerCorrection.IsPresent.ToString().ToLower())"
+            $AutoFlags += "-define:WALLRUN_CAMERA_CLEARANCE=$($CameraClearance.IsPresent.ToString().ToLower())"
             $AutoFlags += "-define:WALLRUN_BEND_INPUT_DEMO=$($BendInput.IsPresent.ToString().ToLower())"
             $AutoFlags += "-define:WALLRUN_BEND_JUMP_DEMO=$($BendJump.IsPresent.ToString().ToLower())"
         }

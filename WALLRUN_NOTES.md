@@ -1836,3 +1836,43 @@ exercise those exact correction paths in the running renderer, including an
 occluded correction that necessarily shortens interpolation. Continue checking
 transition stability at the documented f32 precision limit. Native visual feel
 remains unverified because desktop activation is denied.
+
+## Pass 57 — rendered clearance and release fixtures
+
+Remaining from pass 56: grazing paths were covered by shared geometry tests,
+but their exact constrained eye positions had not been fed through the running
+renderer. Added explicit `-CameraClearance` corridor autoplay mode. It renders
+five 48-frame phases: padded box corner, exposed core, live ore sphere, floor
+gap and a two-metre correction occluded by a solid wall. Each phase starts
+across its obstruction and decays the requested offset back to the anchor.
+Camera cuts between the five separate fixtures are deliberate test setup.
+
+This is a render-only fault fixture, not a claim that these particular offsets
+came from an authoritative snapshot. It temporarily substitutes scene geometry
+and a clear camera anchor, uses the real scene builder and clearance path, and
+restores geometry/tower pointers before returning to simulation or networking.
+Both scene view and GPU camera data must receive the same constrained eye.
+The underlying networked corridor run continues; every fixture frame asserts
+that character state (including momentum and wall state) and camera easing
+history remain unchanged. Normal builds do not enable the substitution.
+
+Verification: the real Vulkan run with 5% packet loss rendered all 240 fixture
+frames. Constrained/clear counts were 19/29, 21/27, 21/27, 21/27 and 30/18.
+Maximum contact-position errors were respectively 0.054, 0.143, 0.121, 0.064
+and 0.195 mm. Every returned eye was free, and release introduced no camera
+step larger than the requested offset step plus 1 mm. The simultaneous
+corridor run completed 92 attached ticks, six entries, four chains, five jumps
+and 40 slide ticks, with 0.2% corrections and empty client/server stderr.
+
+All 771 movement checks and server input-loss checks pass. Normal server,
+Vulkan and headless builds, package checks and staged diff checks pass. The
+adjacent renderer wrapper exists solely to verify wall-running camera clearance
+through actual scene construction; movement rules and tuning are unchanged.
+
+Reproduce with `tests/run_wallrun.ps1 -BuildGame -Autoplay -CameraClearance`,
+then `tests/run_wallrun_game.ps1 -PacketLoss`.
+
+Remaining: combine an actual authoritative correction with an occluded or
+grazing wall transition, rather than independent render-offset injection.
+Continue testing precision and transition stability; native visual feel remains
+unverified because Windows desktop activation is denied.

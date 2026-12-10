@@ -122,7 +122,7 @@ pack_box :: proc(b: ^World_Box) -> (a, c: vec4) {
 }
 
 // Build this frame's scene. `aspect` is the viewport's width over its height.
-render_scene_build :: proc(scene: ^Render_Scene, sb: ^Scene_Builder, gc: ^Game_Client, aspect: f32) {
+render_scene_build_frame :: proc(scene: ^Render_Scene, sb: ^Scene_Builder, gc: ^Game_Client, aspect: f32) {
 	scene^ = {}
 	dt := f32(platform_frame_duration())
 	sb.world_t += dt
@@ -164,7 +164,11 @@ render_scene_build :: proc(scene: ^Render_Scene, sb: ^Scene_Builder, gc: ^Game_C
 	bob_r := math.sin(fx.bob_phase) * 0.018 * fx.bob_amount
 	eye_height := PLAYER_EYE_M+(SLIDE.eye_height-PLAYER_EYE_M)*fx.crouch_blend
 	eye := base_pos + vec3{0, 0, eye_height + bob_z + fx.land_dip} + right * bob_r
-	if playing { eye=camera_safe_eye(pred.predicted_char,eye) }
+	camera_character:=pred.predicted_char
+	when WALLRUN_CAMERA_CLEARANCE {
+		if demo_camera_active { camera_character=demo_camera_character; eye=demo_camera_desired; yaw=0; pitch=0 }
+	}
+	if playing { eye=camera_safe_eye(camera_character,eye) }
 	when WALLRUN_AUTOPLAY {
 		if playing { assert(world_point_free(eye,MOVEMENT_CAMERA.clearance),"rendered movement camera penetrated geometry") }
 	}
