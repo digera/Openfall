@@ -578,7 +578,13 @@ client_step_simulation :: proc(gc: ^Game_Client, dt: f32, idle := false) {
 			qinput = input_quantize(wallrun_demo_input(gc))
 		}
 		gc.client_world.client_tick += 1
-		client_prediction_step(&gc.client_world.prediction, gc.client_world.client_tick, qinput)
+		when WALLRUN_SLIDE_CYCLE_COURSE && WALLRUN_AUTOPLAY {
+			before:=gc.client_world.prediction.predicted_char
+			client_prediction_step(&gc.client_world.prediction,gc.client_world.client_tick,qinput)
+			if gc.client_world.prediction.initialized { wallrun_demo_cycle_observe(before,gc.client_world.prediction.predicted_char,qinput) }
+		} else {
+			client_prediction_step(&gc.client_world.prediction, gc.client_world.client_tick, qinput)
+		}
 		when WALLRUN_OWNER_CORRECTION { wallrun_demo_inject_owner_error(gc,qinput) }
 
 		// History shift (newest first)

@@ -1961,3 +1961,53 @@ Remaining: make the sustained loop an explicit playable/live autoplay course,
 including the buffered-hop variant, so these exact longer transitions can be
 inspected through networked rendering. Native visual feel remains unverified
 because desktop activation is denied.
+
+## Pass 60 — playable and live sustained slide cycle course
+
+Remaining from pass 59: the long wall/landing/slide routes were shared-physics
+tests rather than an explicit networked course. Added the opt-in SlideCycle
+section with a long wall and open apron, plus ordinary and buffered-hop live
+drivers. Normal arena geometry is unchanged. The driver uses real sent inputs
+and predicted movement, and checks exact capped entry/jump boosts, slide drag,
+landing-hop momentum and counts after every simulated tick. Four completed
+cycles require four wall entries/jumps, four landings/slides and three slide
+jumps; buffered mode additionally requires exactly four landing hops.
+
+The first two-client attempt exposed a harness startup bug: the course checked
+the default body at the origin before prediction received its first authority
+state. The new driver and observer now wait for prediction initialization.
+Both rerun clients logged the correct clear spawn before starting. This was
+test initialization, not a player collision or spawn-geometry change.
+
+Verification: ordinary live Vulkan autoplay with 5% loss completed four cycles
+at tick 437, with 11.712 m/s on the fourth slide. The buffered two-client run,
+with 5% loss and deliberate remote gaps, completed at tick 572 on both clients,
+with 11.846 m/s. Each buffered client recorded four landing hops, 12 attached
+ticks and 159 slide ticks before completion. Each observed remote crouch/slide
+and smoothed poses, with no unsafe pose; 100 remote samples were withheld and
+102/104 extrapolation ticks were capped. Both runs stayed at 0.1% prediction
+corrections, passed camera/hull checks and had empty client/server stderr.
+The harness observes each course through 1,200 ticks to verify its final state.
+
+All 776 movement checks and server input-loss checks pass. Normal server,
+Vulkan and headless builds, package checks, manual course builds and staged
+diff checks pass. Adjacent client hooks and runner recognition are opt-in
+course verification only; movement tuning and normal gameplay are unchanged.
+
+Manual launch: `tests/play_wallrun_course.ps1 -Section SlideCycle`.
+Buffered live verification: `tests/run_wallrun.ps1 -BuildGame -Autoplay
+-SlideCycle -CycleBuffer -RemoteGaps`, then `tests/run_wallrun_game.ps1
+-PacketLoss -Clients 2`.
+
+Retried direct visual inspection using the computer-use skill on the actual
+manual launcher. The game window was returned, but capture showed an unrelated
+dark background; activation again failed with `GetCursorPos failed: Access is
+denied. (0x80070005)`. Fresh selection and one retry failed identically. Stopped
+only the owned manual client; its launcher cleaned the server, both stderr
+files were empty, and UDP 27126 was released. The resulting deliberate client
+exit -1 is not a game regression. No manual visual-feel claim is made.
+
+Remaining: native desktop access still blocks direct feel inspection. Check
+whether opt-in engine frame capture can provide actual rendered course images
+for visual review without depending on desktop activation, then continue
+movement edge-case and feel passes.

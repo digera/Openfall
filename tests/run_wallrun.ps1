@@ -1,8 +1,10 @@
-param([switch]$BuildGame, [switch]$Autoplay, [switch]$Tunnel, [switch]$RemoteGaps, [switch]$BendInput, [switch]$BendJump, [switch]$StaleOwner, [switch]$OwnerCorrection, [switch]$OccludedCorrection, [switch]$CameraClearance, [switch]$OreBreak, [switch]$OreFast, [switch]$OreSeam, [switch]$OreReverse, [switch]$OreInput, [switch]$OreChain, [switch]$OreChainBuffer,
+param([switch]$BuildGame, [switch]$Autoplay, [switch]$Tunnel, [switch]$SlideCycle, [switch]$CycleBuffer, [switch]$RemoteGaps, [switch]$BendInput, [switch]$BendJump, [switch]$StaleOwner, [switch]$OwnerCorrection, [switch]$OccludedCorrection, [switch]$CameraClearance, [switch]$OreBreak, [switch]$OreFast, [switch]$OreSeam, [switch]$OreReverse, [switch]$OreInput, [switch]$OreChain, [switch]$OreChainBuffer,
     [ValidateSet('NextTick','LastGrace','Expired','Immediate')][string]$OreJumpTiming='NextTick',
     [ValidateSet('None','Angle','Short','Corner','Bend','Segments','Ore')][string]$Geometry='None')
 $ErrorActionPreference = 'Stop'
 if ($Geometry -ne 'None' -and $Tunnel) { throw '-Geometry cannot be combined with -Tunnel' }
+if ($SlideCycle -and ($Geometry -ne 'None' -or $Tunnel -or $OwnerCorrection -or $StaleOwner -or $CameraClearance)) { throw '-SlideCycle requires the plain course and cannot combine with other owner/camera fixtures' }
+if ($CycleBuffer -and (-not $SlideCycle -or -not $Autoplay)) { throw '-CycleBuffer requires -SlideCycle -Autoplay' }
 if ($RemoteGaps -and -not $Autoplay) { throw '-RemoteGaps requires -Autoplay' }
 if ($StaleOwner -and -not $Autoplay) { throw '-StaleOwner requires -Autoplay' }
 if ($OwnerCorrection -and (-not $Autoplay -or $Geometry -ne 'None' -or $Tunnel -or $StaleOwner)) { throw '-OwnerCorrection requires corridor -Autoplay and cannot combine with -StaleOwner' }
@@ -70,6 +72,7 @@ if ($BuildGame) {
         }
         $AutoFlags = @()
         $AutoFlags += "-define:WALLRUN_TUNNEL_DEMO=$($Tunnel.IsPresent.ToString().ToLower())"
+        $AutoFlags += "-define:WALLRUN_SLIDE_CYCLE_COURSE=$($SlideCycle.IsPresent.ToString().ToLower())"
         $AutoFlags += "-define:WALLRUN_GEOMETRY_DEMO=$GeometryId"
         $AutoFlags += "-define:WALLRUN_ORE_BREAK_DEMO=$($OreBreak.IsPresent.ToString().ToLower())"
         $AutoFlags += "-define:WALLRUN_ORE_FAST_DEMO=$($OreFast.IsPresent.ToString().ToLower())"
@@ -78,6 +81,7 @@ if ($BuildGame) {
         $AutoFlags += "-define:WALLRUN_ORE_CHAIN_DEMO=$($OreChain.IsPresent.ToString().ToLower())"
         if ($Target -eq 'client_vk') {
             $AutoFlags += "-define:WALLRUN_AUTOPLAY=$($Autoplay.IsPresent.ToString().ToLower())"
+            $AutoFlags += "-define:WALLRUN_CYCLE_BUFFER=$($CycleBuffer.IsPresent.ToString().ToLower())"
             $AutoFlags += "-define:WALLRUN_ORE_INPUT_DEMO=$($OreInput.IsPresent.ToString().ToLower())"
             $AutoFlags += "-define:WALLRUN_ORE_CHAIN_BUFFER=$($OreChainBuffer.IsPresent.ToString().ToLower())"
             $AutoFlags += "-define:WALLRUN_ORE_JUMP_TIMING=$OreJumpTimingId"

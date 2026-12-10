@@ -5,10 +5,12 @@ import "core:math"
 WALLRUN_COURSE :: #config(WALLRUN_COURSE, false)
 WALLRUN_DEBUG :: #config(WALLRUN_DEBUG, WALLRUN_COURSE)
 WALLRUN_TUNNEL_DEMO :: #config(WALLRUN_TUNNEL_DEMO, false)
+WALLRUN_SLIDE_CYCLE_COURSE :: #config(WALLRUN_SLIDE_CYCLE_COURSE,false)
 #assert(!WALLRUN_TUNNEL_DEMO || WALLRUN_COURSE)
 WALLRUN_GEOMETRY_DEMO :: #config(WALLRUN_GEOMETRY_DEMO, 0) // 1 angled, 2 short, 3 corner, 4 bend, 5 segments, 6 ore
 #assert(WALLRUN_GEOMETRY_DEMO>=0 && WALLRUN_GEOMETRY_DEMO<=6)
 #assert(WALLRUN_GEOMETRY_DEMO==0 || (WALLRUN_COURSE && !WALLRUN_TUNNEL_DEMO))
+#assert(!WALLRUN_SLIDE_CYCLE_COURSE || (WALLRUN_COURSE && WALLRUN_GEOMETRY_DEMO==0 && !WALLRUN_TUNNEL_DEMO))
 WALLRUN_ORE_SPAWN :: vec3{-61.066,-74.3,3.401} // platform top plus padded foot-sample clearance
 WALLRUN_ORE_BREAK_DEMO :: #config(WALLRUN_ORE_BREAK_DEMO,false)
 #assert(!WALLRUN_ORE_BREAK_DEMO || WALLRUN_GEOMETRY_DEMO==6)
@@ -416,6 +418,7 @@ wallrun_roll_step :: proc(current: f32, w: Wallrun_State, yaw, dt: f32) -> f32 {
 // South apron: parallel corridor; east: 30-degree wall and short segments;
 // north: a right-angle inside corner. Ordinary arena data is untouched.
 wallrun_course_init :: proc() {
+	when WALLRUN_SLIDE_CYCLE_COURSE { wallrun_slide_cycle_course_init(); return }
 	for &b in world_floor_boxes { b = {center={0,0,7}, half={120,120,7}} }
 	for &b in world_solid_boxes { b = {center={110,110,3}, half={1,1,3}} }
 	world_solid_boxes[0] = {center={12,-74,4}, half={18,0.5,4}}
@@ -435,6 +438,14 @@ wallrun_course_init :: proc() {
 	world_solid_boxes[13]={center={-61.066,-74,1.65},half={0.55,0.75,1.65}} // ore approach platform
 	when WALLRUN_ORE_REVERSE_DEMO { wallrun_ore_reverse_course_init() }
 	else when WALLRUN_ORE_SEAM_DEMO { wallrun_ore_seam_init() }
+}
+
+wallrun_slide_cycle_course_init :: proc() {
+	// Long open apron: enough travel for four wall/landing/slide loops, with
+	// no opposite wall interrupting the intentional return to the ground.
+	for &b in world_floor_boxes { b={center={0,0,7},half={600,600,7}} }
+	for &b in world_solid_boxes { b={center={590,590,4},half={1,1,4}} }
+	world_solid_boxes[0]={center={0,-74,4},half={500,0.5,4}}
 }
 
 wallrun_ore_seam_init :: proc() {
