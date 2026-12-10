@@ -132,6 +132,9 @@ render_scene_build :: proc(scene: ^Render_Scene, sb: ^Scene_Builder, gc: ^Game_C
 		remote:=&world.remote_entities[i]
 		if !remote.active { sb.stance_blends[i]=0; continue }
 		sb.stance_blends[i]=slide_camera_step(sb.stance_blends[i],remote.display_state.slide.crouched,dt)
+		when WALLRUN_AUTOPLAY {
+			if remote.display_state.slide.crouched && sb.stance_blends[i]>0.5 { demo_peer_pose_smoothed=true }
+		}
 	}
 	pred := &world.prediction
 	fx := &gc.fx

@@ -24,6 +24,8 @@ use `./build.ps1 -Target server -Release` and `-Target client_vk -Release`.
 Both ends need the same protocol version and matching course/arena builds.
 For live geometry checks, add `-Geometry Angle`, `-Geometry Short`, or
 `-Geometry Corner` to the autoplay build command, then run the same smoke runner.
+After a normal corridor autoplay build, `./tests/run_wallrun_game.ps1 -Clients 2 -PacketLoss`
+also checks that both clients observe remote crouch/slide state and stance easing.
 
 ## Pass 1 — shared movement and playable course
 
@@ -504,3 +506,29 @@ completed 1,796 predictions, 0.1% corrections and 300 tower comparisons with zer
 drift; no stderr. Remaining: live tests still mostly use one local client.
 Exercise remote crouch/slide state and movement while two clients share the
 course, and keep human visual validation marked as pending.
+
+## Pass 19 — two-client movement and remote stance verification
+
+Changes: the live runner can start two graphical clients and owns/cleans both.
+Autoplay records remote crouch/slide observation and whether render stance easing
+progressed; both clients must satisfy those checks. A second slide later in the
+route gives the peer a clear observation window after joining.
+
+The first two-client attempt failed usefully: the script always requested Alpha,
+so the normal team-balance rule kept the second client out until the first left.
+Autoplay now chooses the least-populated team from the lobby. This is a harness
+fix; production team balancing is unchanged.
+
+Verification: all 290 automated checks passed. The two Vulkan clients joined
+different teams and ran concurrently with 5% simulated packet loss. Each completed
+600 ticks, six wall entries, four uninterrupted chains, five wall jumps and
+40 slide ticks. Each observed the other's crouch/slide state and smoothed render
+stance, and each reported 0.2% corrections. Both client stderrs and the server
+stderr were empty; camera assertions passed and owned processes were cleaned up.
+Two windows sharing the GPU ran around 115-117 FPS versus the single-window
+120 Hz presentation limit. This pass changes only autoplay/verification paths.
+
+Remaining: remote stance timing while entering/leaving low cover is still
+untested. Interpolation currently takes the newer snapshot's stance immediately,
+which may unfold a remote player before its interpolated position clears a roof.
+Test that transition and run both clients through the tunnel.
