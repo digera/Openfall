@@ -293,3 +293,28 @@ Remaining: exercise vertical collision after a fast wall exit/landing, including
 thin ledges; camera/remote pose still needs human visual inspection. The
 live network can correct when inputs are repeated or dropped, even though
 identical serialized input histories now replay without movement drift.
+
+## Pass 11 — swept landings and ceiling contacts
+
+Issue: vertical movement tested only its destination. At 30 m/s a falling body
+could pass a thin ledge through the gaps between collision samples. A regression
+with a 1 cm platform failed before the fix.
+
+Change: split vertical travel using the existing collision sweep distance and
+close the first blocked contact with a binary search. Both ceilings and landings
+use this path. Horizontal speed, impact recording and buffered touchdown jumps
+retain their existing rules. This adjacent vertical-collision change is needed
+for safe fast landings after wall exits and momentum chains.
+
+Verification: 243 checks passed, including 18 fall speed/height/stance cases,
+ceiling contact at maximum upward speed, buffered jumping on the landing tick,
+and one second of stable resting contact on the thin ledge. All complete wire
+replays still have zero drift. Rebuilt and ran both graphical scenarios with
+5% packet loss. Movement: three entries/two chains/three jumps, 0.3% corrections.
+Tunnel: 51 slide ticks, 111 under-roof ticks, 70 refused stand-up ticks, successful
+exit, 0.3% corrections. Both had no stderr.
+
+Remaining: camera clearance needs its own check at the now-tighter ceiling
+contact. The standing eye sits slightly above the top collision sample, and
+the existing camera clamp only covers crouching. Also check render interpolation
+near corners and correction offsets before calling camera clipping handled.

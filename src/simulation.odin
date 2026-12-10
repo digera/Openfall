@@ -269,31 +269,31 @@ simulate_character_move_z :: proc(char: ^Character_State, input: Input_State, dt
 		if char.wallrun.active && char.vel.z > 0 { gravity = CHARACTER_GRAVITY*WALLRUN.rise_gravity }
 		char.vel.z -= gravity * dt
 		if char.wallrun.active { char.vel.z = max(char.vel.z, -WALLRUN.max_fall) }
-		try := char.pos
-		try.z += char.vel.z * dt
-
-		if try.z <= WORLD_FLOOR_Z {
-			char.pos.z = WORLD_FLOOR_Z
-			character_touchdown(char)
-		} else if simulate_character_blocked(try,character_height(char^)) {
-			// Hit something above, or came down onto a crate or a tower. A
-			// fast fall stops a whole tick's drop short of the surface, so
-			// close the gap before standing on it; otherwise the probe above
-			// would find air under the feet and drop them again.
-			if try.z < char.pos.z {
-				gap := char.pos.z - try.z
-				for _ in 0..<5 {
-					gap *= 0.5
-					down := char.pos - vec3{0, 0, gap}
-					if !simulate_character_blocked(down,character_height(char^)) {
-						char.pos = down
-					}
-				}
+		// Sweep vertical travel too: a single endpoint can skip a thin ledge
+		// between hull samples after a fast fall. Close the first contact for
+		// both landings and ceilings without discarding horizontal momentum.
+		distance:=char.vel.z*dt
+		sweeps:=max(int(math.ceil(abs(distance)/CHARACTER_SWEEP_STEP_M)),1)
+		step:=vec3{0,0,distance/f32(sweeps)}
+		height:=character_height(char^)
+		for _ in 0..<sweeps {
+			try:=char.pos+step
+			if try.z<=WORLD_FLOOR_Z {
+				char.pos.z=WORLD_FLOOR_Z
 				character_touchdown(char)
+				break
 			}
-			char.vel.z = 0
-		} else {
-			char.pos.z = try.z
+			if simulate_character_blocked(try,height) {
+				lo:f32=0; hi:f32=1
+				for _ in 0..<12 {
+					mid:=(lo+hi)*0.5
+					if simulate_character_blocked(char.pos+step*mid,height) { hi=mid } else { lo=mid }
+				}
+				char.pos+=step*lo
+				if step.z<0 { character_touchdown(char) } else { char.vel.z=0 }
+				break
+			}
+			char.pos=try
 		}
 	}
 
