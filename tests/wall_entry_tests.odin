@@ -77,4 +77,24 @@ test_wall_entry_buffer :: proc() {
 		if c.slide.active { slide_ticks+=1 }
 	}
 	expect(slide_ticks==int(SLIDE.max_ticks) && c.slide.crouched,"slide duration also counts exactly the configured number of active ticks")
+
+	test_map(); c=runner(); i={move_fwd=-1,yaw=0}
+	before:=wallrun_speed(c.vel)
+	simulate_character_step(&c,i,SIMULATION_DT)
+	expect(!c.wallrun.active && wallrun_speed(c.vel)<before && c.vel.x>0,"reverse input brakes at first wall contact instead of granting an entry boost")
+	expect(c.wallrun.lock_ticks==0 && !simulate_character_blocked(c.pos),"declined reverse entry creates no artificial face lock or penetration")
+	i.move_fwd=1
+	simulate_character_step(&c,i,SIMULATION_DT)
+	expect(c.wallrun.active,"forward input can start a run immediately after a declined reverse entry")
+
+	// At steep approach angles, inward velocity can hide a wish against the
+	// surviving tangent. Use the same post-contact direction as an active run.
+	c=runner(); c.vel={4,-10,0}; i={move_fwd=1,yaw=math.atan2(f32(-1),f32(-0.6))}
+	expect(!wallrun_enter(&c,i,{0,1,0}),"steep inward approach cannot hide reverse input along the wall")
+	components:=[2]f32{WALLRUN.reverse_dot-0.01,WALLRUN.reverse_dot+0.01}
+	for component,index in components {
+		c=runner(); i={move_fwd=1,yaw=math.atan2(-math.sqrt(1-component*component),component)}
+		entered:=wallrun_enter(&c,i,{0,1,0})
+		expect(entered==(index==1),"entry and sustain use the same reverse-input threshold along the tangent")
+	}
 }
