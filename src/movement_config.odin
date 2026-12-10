@@ -64,6 +64,10 @@ JUMP_TIMING :: struct {
 	ground_grip_ticks: u8, // landing/slide-exit grace before ground friction, 60 Hz
 }{buffer_ticks=3,ground_grip_ticks=3}
 
+MOVEMENT_REMOTE :: struct {
+	max_extrap_ticks: f64, // maximum velocity-only display prediction during snapshot gaps
+}{max_extrap_ticks=6}
+
 // Invalid tuning must fail the build, rather than divide by zero, produce a
 // non-finite jump, or make the eye clearance exceed the checked body hull.
 #assert(WALLRUN.max_ticks>0 && WALLRUN.min_speed>0)
@@ -73,4 +77,5 @@ JUMP_TIMING :: struct {
 #assert(SLIDE.max_ticks>0 && SLIDE.height>0 && SLIDE.height<CHARACTER_HEIGHT_M)
 #assert(SLIDE.eye_height>0 && SLIDE.eye_height<SLIDE.height)
 #assert(MOVEMENT_CAMERA.clearance>0 && MOVEMENT_CAMERA.clearance<=CHARACTER_RADIUS_M)
+#assert(MOVEMENT_REMOTE.max_extrap_ticks>=0)
 

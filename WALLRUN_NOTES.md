@@ -584,3 +584,30 @@ The optional legacy backend was not built; its dependencies are not installed.
 Remaining: remote extrapolation during longer snapshot gaps still moves straight
 by velocity. Test collision clearance when a missing snapshot would otherwise
 hide a wall contact; human visual feel validation remains pending.
+
+## Pass 22 — remote extrapolation respects movement geometry
+
+Issue reproduced: after two valid serialized snapshots, a remote moving at the
+30 m/s cap extrapolated completely through a thin wall when its contact update
+was missing. Constant-velocity display also skipped thin landing surfaces and
+could send the upper hull through a ceiling.
+
+Change: short remote extrapolation sweeps the current stance hull to its desired
+position and closes the first obstruction. It does not guess remote inputs,
+trigger movement abilities, or change the stored authoritative position/velocity.
+The existing six-tick display horizon now lives in MOVEMENT_REMOTE in the tuning
+file. Dead bodies remain still; the next authoritative snapshot resumes updates.
+
+Verification: the pre-fix thin-wall assertion failed; all 303 checks now pass.
+New cases cover thin wall crossing, standing/crouched falls, ceilings, horizon
+freezing, update recovery, unchanged stored snapshots, unobstructed flight and
+dead bodies. Actual two-client Vulkan course also passed with 5% packet loss plus
+explicit 20-tick remote-update gaps every 120 ticks (`-RemoteGaps` on the build
+harness). Both clients reached the capped extrapolation horizon and had zero
+sampled unsafe remote poses, four airborne chains and 40 slide ticks. Client/server
+stderr and camera checks passed. This test-only entity-record filter leaves owner
+reconciliation and other snapshot data intact; normal builds compile it out.
+
+Remaining: between two valid remote snapshots, linear interpolation can still
+cut across an outside corner even though both endpoints are clear. Reproduce and
+constrain that path next. Human visual feel validation is still pending.
