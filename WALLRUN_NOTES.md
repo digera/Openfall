@@ -53,6 +53,9 @@ seeds the cap on the initial flat face, then preserves it through the curved run
 Add `-OreInput` with `-Autoplay -Geometry Ore` to steer away during a curved
 substep and jump on the next tick. It supports normal sprint speed or `-OreFast`,
 and cannot combine with the seam or destruction variants.
+With `-OreInput`, select `-OreJumpTiming LastGrace`, `Expired`, or `Immediate`
+to test the last valid grace tick, the first expired tick, or jump priority over
+the planned departure. The default timing is `NextTick`.
 The ordinary test runner also runs `./tests/run_server_movement_inputs.ps1`,
 which checks the real server queue against redundant missing input packets.
 `./tests/check_movement_tuning.ps1` runs the behavioral suite and checks that
@@ -1475,3 +1478,37 @@ protocol, or unrelated gameplay changed.
 Remaining: check simultaneous jump priority over a mid-sweep departure and the
 last valid/first expired grace ticks after this new release path. Native visual
 feel remains unverified due the documented Windows desktop access failure.
+
+## Pass 48 — curved jump priority and grace boundaries
+
+Remaining from pass 47: only the next-tick grace jump had explicit curved-exit
+coverage. Added simultaneous-press, held-press and every-grace-tick tests to all
+96 outward/reverse fixtures. A fresh press must jump from the opening face before
+the sweep can reject input; holding Space must never create a second press.
+Each of the seven grace ticks launches once with the departed face and retained
+pace. The eighth tick continues the exact no-jump trajectory, while retaining
+the ordinary short input buffer for a future valid contact.
+
+All 768 delayed boundary scenarios also serialize the release and jump/expired
+press, deliver them late with a duplicate and reordered release, and require
+exact position, velocity, movement state and jump buffer. The suite passes 713
+checks. No controller changes were needed: pass 46's exit path uses the existing
+jump timing correctly.
+
+The OreInput live harness now accepts OreJumpTiming NextTick, LastGrace,
+Expired or Immediate. Timings derive from WALLRUN.grace_ticks rather than a
+second hard-coded grace duration. While waiting, it releases steering to isolate
+timing from air-control effects and checks the grace counter on every tick.
+Invalid combinations fail before building.
+
+Actual Vulkan runs at 30 m/s with 5% loss passed all three added modes: delay 7
+launched, delay 8 did not launch or boost, and delay 0 jumped before departure
+without incrementing wall time. Each finished 600 ticks with 0.2% corrections,
+clear camera/hull checks and empty stderr. The ordinary suite, fast-course and
+server input-loss checks passed; normal server, Vulkan and headless builds,
+package checks and diff checks passed. Changes are confined to test fixtures,
+the explicit autoplay harness and these notes.
+
+Remaining: physical airborne chains between separate curved cores, beyond the
+existing direct-contact identity checks. Native visual feel remains unverified
+due the documented Windows desktop access failure.
