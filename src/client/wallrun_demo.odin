@@ -40,6 +40,7 @@ demo_tunnel_cleared: bool
 demo_geometry_exit: bool
 demo_geometry_bend: bool
 demo_segment_early: bool
+demo_ore_entry_speed: f32
 demo_bend_entry_speed, demo_bend_min_speed: f32
 demo_last_wall_ticks: u8
 demo_peer_seen, demo_peer_crouched, demo_peer_sliding, demo_peer_pose_smoothed: bool
@@ -149,6 +150,11 @@ wallrun_demo_geometry :: proc(gc: ^Game_Client, c: Character_State) -> Input_Sta
 			when WALLRUN_GEOMETRY_DEMO==5 {
 				if demo_entries==2 { demo_segment_early=c.wallrun.lock_ticks>0 && c.wallrun.surface==13 }
 			}
+			when WALLRUN_GEOMETRY_DEMO==6 {
+				assert(c.wallrun.surface==0 && g_towers!=nil && tower_core_exposed(&g_towers.towers[0]),"ore demo must attach to the exposed core")
+				assert(len_vec3(vec3{c.pos.x+62,c.pos.y+72,0})<2,"ore demo contact must be beside the course core")
+				demo_ore_entry_speed=wallrun_speed(c.vel)
+			}
 			fmt.printf("[Geometry demo] entry route=%d speed=%.2f normal=%.3f %.3f\n",WALLRUN_GEOMETRY_DEMO,wallrun_speed(c.vel),c.wallrun.normal.x,c.wallrun.normal.y)
 			when WALLRUN_GEOMETRY_DEMO==1 { assert(abs(c.wallrun.normal.x)>0.45 && abs(c.wallrun.normal.y)>0.8,"expected rotated wall normal") }
 		}
@@ -168,6 +174,8 @@ wallrun_demo_geometry :: proc(gc: ^Game_Client, c: Character_State) -> Input_Sta
 			}
 		} else when WALLRUN_GEOMETRY_DEMO==5 {
 			demo_geometry_exit=demo_geometry_exit || (demo_segment_early && demo_entries==2 && c.vel.z>0 && dot_vec3(c.vel,demo_last_normal)>1)
+		} else when WALLRUN_GEOMETRY_DEMO==6 {
+			demo_geometry_exit=demo_geometry_exit || (demo_entries==1 && demo_wall_ticks>=3 && c.vel.z>0 && dot_vec3(c.vel,demo_last_normal)>1 && wallrun_speed(c.vel)>=demo_ore_entry_speed+WALLRUN.jump_boost-0.01)
 		} else {
 			demo_geometry_exit=demo_geometry_exit || (c.pos.y> -41 && wallrun_speed(c.vel)<0.2)
 		}
@@ -179,7 +187,8 @@ wallrun_demo_geometry :: proc(gc: ^Game_Client, c: Character_State) -> Input_Sta
 		when WALLRUN_GEOMETRY_DEMO==5 { fmt.printf("[Geometry segments] second_during_lock=%v entries=%d\n",demo_segment_early,demo_entries) }
 		fmt.printf("[Geometry demo] ticks=%d route=%d wall_ticks=%d entries=%d exit=%v\n",demo_ticks,WALLRUN_GEOMETRY_DEMO,demo_wall_ticks,demo_entries,demo_geometry_exit)
 		wallrun_demo_report_peers()
-		client_cleanup(); os.exit(demo_wall_ticks>10 && demo_geometry_exit ? 0 : 1)
+		minimum_wall_ticks:=WALLRUN_GEOMETRY_DEMO==6 ? 3 : 11
+		client_cleanup(); os.exit(demo_wall_ticks>=minimum_wall_ticks && demo_geometry_exit ? 0 : 1)
 	}
 	base_yaw:f32=0
 	when WALLRUN_GEOMETRY_DEMO==1 { base_yaw=PI_F32/6 }
@@ -190,6 +199,10 @@ wallrun_demo_geometry :: proc(gc: ^Game_Client, c: Character_State) -> Input_Sta
 	when WALLRUN_GEOMETRY_DEMO==1 { jump=jump || (c.wallrun.active && c.wallrun.ticks>=30) }
 	when WALLRUN_GEOMETRY_DEMO==4 && !WALLRUN_BEND_INPUT_DEMO && !WALLRUN_BEND_JUMP_DEMO { jump=jump || (c.wallrun.active && c.pos.x> -30) }
 	when WALLRUN_GEOMETRY_DEMO==5 { jump=jump || (c.wallrun.active && demo_entries==2 && c.wallrun.ticks>=18) }
+	when WALLRUN_GEOMETRY_DEMO==6 {
+		yaw=c.wallrun.active ? PI_F32/2 : PI_F32/2+0.1
+		jump=c.wallrun.active && c.wallrun.ticks>=3
+	}
 	when WALLRUN_BEND_INPUT_DEMO || WALLRUN_BEND_JUMP_DEMO {
 		if c.wallrun.active && demo_bend_action_tick==0 {
 			n,id,found:=wallrun_probe(c.pos,-c.wallrun.normal,WALLRUN.probe)

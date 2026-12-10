@@ -205,6 +205,7 @@ tower_world_init :: proc(world: ^Tower_World) {
 		tower_build_full(t)
 		world.dirty[i] = true
 	}
+	when WALLRUN_GEOMETRY_DEMO==6 { wallrun_ore_course_init(world) }
 	g_towers = world
 	tower_selftest()
 	fmt.printf("[Tower] %d shield-node towers (gold %d, near %d, far %d)\n",
@@ -219,6 +220,7 @@ tower_world_reset :: proc(world: ^Tower_World) {
 		t.ore_debt = 0
 		world.dirty[i] = true
 	}
+	when WALLRUN_GEOMETRY_DEMO==6 { wallrun_ore_course_init(world) }
 }
 
 @(private = "file")

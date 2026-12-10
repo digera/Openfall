@@ -6,9 +6,10 @@ WALLRUN_COURSE :: #config(WALLRUN_COURSE, false)
 WALLRUN_DEBUG :: #config(WALLRUN_DEBUG, WALLRUN_COURSE)
 WALLRUN_TUNNEL_DEMO :: #config(WALLRUN_TUNNEL_DEMO, false)
 #assert(!WALLRUN_TUNNEL_DEMO || WALLRUN_COURSE)
-WALLRUN_GEOMETRY_DEMO :: #config(WALLRUN_GEOMETRY_DEMO, 0) // 1 angled, 2 short, 3 corner, 4 bend, 5 segments
-#assert(WALLRUN_GEOMETRY_DEMO>=0 && WALLRUN_GEOMETRY_DEMO<=5)
+WALLRUN_GEOMETRY_DEMO :: #config(WALLRUN_GEOMETRY_DEMO, 0) // 1 angled, 2 short, 3 corner, 4 bend, 5 segments, 6 ore
+#assert(WALLRUN_GEOMETRY_DEMO>=0 && WALLRUN_GEOMETRY_DEMO<=6)
 #assert(WALLRUN_GEOMETRY_DEMO==0 || (WALLRUN_COURSE && !WALLRUN_TUNNEL_DEMO))
+WALLRUN_ORE_SPAWN :: vec3{-61.066,-74.3,3.401} // platform top plus padded foot-sample clearance
 
 Wallrun_State :: struct {
 	active: bool,
@@ -207,6 +208,7 @@ wallrun_tick :: proc(char: ^Character_State, input: Input_State, pressed: bool, 
 	if w.lock_ticks > 0 { w.lock_ticks -= 1 }
 	wish := wallrun_wish(input)
 	if w.active {
+		previous_normal,previous_surface:=w.normal,w.surface
 		n, surface, contact := wallrun_probe(char.pos, -w.normal, WALLRUN.probe)
 		n=wallrun_face_normal(char.pos,n,wish,surface)
 		valid:=contact && wallrun_contact_matches(w^,n,surface,wish)
@@ -231,6 +233,13 @@ wallrun_tick :: proc(char: ^Character_State, input: Input_State, pressed: bool, 
 		w.ticks += 1
 		// A receding face produces no collision to turn us. Follow its tangent
 		// while contact is valid, preserving pace instead of drifting off it.
+		if surface==0 && previous_surface==0 {
+			// A straight tangent step drifts outward on a curved ore surface.
+			// Lead the observed turn by half a tick, changing velocity only;
+			// actual contact normals still govern input, jumps and camera roll.
+			lead:=norm_vec3(n+(n-previous_normal)*WALLRUN.curve_lead)
+			heading=norm_vec3(v-lead*dot_vec3(v,lead))
+		}
 		tangent:=heading*wallrun_speed(v)
 		char.vel.x=tangent.x; char.vel.y=tangent.y
 		return
@@ -353,4 +362,18 @@ wallrun_course_init :: proc() {
 	world_solid_boxes[10].center=vec3{-35,-52,4}+box_unrot(&world_solid_boxes[10],{10,-0.5,0})
 	world_solid_boxes[11]={center={-46,-64.5,4},half={2,0.5,4}}
 	world_solid_boxes[12]={center={-40,-64.5,4},half={2,0.5,4}}
+	world_solid_boxes[13]={center={-61.066,-74,1.65},half={0.55,0.75,1.65}} // ore approach platform
+}
+
+// Opt-in ore section: a surviving crown exposes the real cylindrical core.
+// Use the normal tower representation so collision, rendering and snapshots
+// exercise the same path as arena ore. Both endpoints rebuild it on reset.
+wallrun_ore_course_init :: proc(world: ^Tower_World) {
+	t:=&world.towers[0]
+	t^={pylon_id=0,base={-62,-72,0},owner=.None,ore=.Gold,tough=1,
+		max_count=3,node_radius=0.5,stack_step=2,design_height=5,design_radius=0.8}
+	tower_build_full(t)
+	for index in 0..<2 { t.nodes[index].alive=false; t.nodes[index].hp=0 }
+	tower_resort_nodes(t); tower_recompute(t)
+	world.dirty[0]=true
 }
