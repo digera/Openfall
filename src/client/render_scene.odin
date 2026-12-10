@@ -171,6 +171,9 @@ render_scene_build :: proc(scene: ^Render_Scene, sb: ^Scene_Builder, gc: ^Game_C
 	pitch = clampf(pitch - fx.cast_kick + math.sin(fx.bob_phase * 2.0) * 0.003 * fx.bob_amount, -CAM_PITCH_MAX - 0.1, CAM_PITCH_MAX + 0.1)
 
 	view_right, up, fwd := camera_view_basis(yaw,pitch,fx.roll+fx.wall_roll)
+	when WALLRUN_AUTOPLAY {
+		assert(abs(dot_vec3(view_right,up))<1e-6 && abs(dot_vec3(up,fwd))<1e-6 && abs(len_vec3(up)-1)<1e-6 && len_vec3(fwd-camera_forward(yaw,pitch))<1e-6,"live combined camera bank must preserve the rendered view basis and aim direction")
+	}
 	right = view_right
 
 	fov := CAM_FOV_DEG + fx.fov_kick * 9.0 + fx.sprint_blend * 5.0

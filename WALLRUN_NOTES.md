@@ -18,6 +18,7 @@ Space after a ground jump does not automatically jump off the wall.
 Releasing movement or pressing against
 travel exits a run. The east section has angled and short walls; the north end
 has corners. Debug lines show movement state, horizontal speed, normal and timers.
+They also show total camera bank and its wall/strafe components in degrees.
 The Ore section starts on a raised platform: sprint north off its end, aim
 slightly toward the core on your left, then press Space while attached.
 OreSeam adds a tangent flat wall beyond the core. Follow the curve onto that
@@ -1632,3 +1633,47 @@ confined to behavioral tests, opt-in autoplay and these notes.
 Remaining: retry native visual inspection of the extended course and examine
 camera easing across near-instant buffered transfers. Native visual feel is
 still unverified due the previously documented Windows desktop access failure.
+
+## Pass 52 — consistent combined camera easing
+
+Retried native inspection with the computer-use skill on a fresh playable
+OreChain build. Windows returned the Nexus Arena window, but capture showed
+only an unusable dark background and activation failed with `GetCursorPos
+failed: Access is denied. (0x80070005)`. Refreshing selection and retrying once
+produced the same error. Stopped only that owned client; the launcher cleaned
+its server, the deliberate stop produced exit -1, and both stderr files were
+empty. No native visual-feel verification is claimed.
+
+The camera review found a concrete issue despite that access failure. The
+renderer adds ordinary strafe lean to wall tilt, but strafe lean used a linear
+frame-sized step clamped to one while wall tilt used exponential easing. A
+125 ms hitch instantly cleared residual strafe lean during wall entry. For
+identical state and elapsed time, the regression differed by 0.065099 radians
+(about 3.7 degrees) from split frames.
+
+Moved the existing strafe gain (0.006 radians per m/s) and nominal easing rate
+(8 per second) into MOVEMENT_CAMERA with comments and validation. The shared
+strafe helper now uses exponential easing, matching the wall-tilt time model;
+non-positive dt leaves it unchanged. Targets and normal movement physics are
+unchanged. This adjacent camera change is necessary because both components
+form the wall-running view. The debug overlay now shows total, wall and strafe
+bank in degrees for later manual tuning.
+
+Verification: 740 checks pass. Combined entry, departure, opposite-wall and
+instant-jump phases agree within 0.000002 radians across frame partitions;
+component bounds, unchanged aim direction, neutral settling and zero/negative
+time are checked. All 17 invalid-tuning configurations fail as intended. The
+live harness now checks component easing bounds and the rendered view basis
+every frame.
+
+Actual Vulkan runs with 5% loss passed the buffered three-core route and the
+two-client corridor/slide route. The buffered jump retained 11.932 m/s. Each
+corridor client completed 92 attached ticks, six entries, four airborne chains,
+five jumps and 40 slide ticks, with visible remote crouch/slide state, smoothed
+poses and zero unsafe poses. All runs reported 0.2% corrections, clear camera/
+hull checks and empty stderr. Normal server, Vulkan and headless builds,
+package checks and diff checks passed. No protocol or collision behavior changed.
+
+Remaining: camera/movement transitions under a real authoritative correction,
+rather than only exact deterministic replay, and continued edge-case checks.
+Native visual feel remains unverified because desktop activation is denied.

@@ -2,6 +2,13 @@ package main
 
 import "core:math"
 
+camera_strafe_roll_step :: proc(current: f32, velocity: vec3, wall_active: bool, yaw,dt: f32) -> f32 {
+	target:=wall_active ? 0 : -dot_vec3(velocity,camera_right(yaw))*MOVEMENT_CAMERA.strafe_roll_per_speed
+	// The rendered bank adds this to the wall tilt. Match its exponential
+	// easing so a hitch cannot snap away residual lean on entry or departure.
+	return current+(target-current)*(1-math.exp(-max(dt,0)*MOVEMENT_CAMERA.strafe_roll_rate))
+}
+
 camera_landing_step :: proc(dip,velocity,dt: f32) -> (f32,f32) {
 	if dt<=0 { return dip,velocity }
 	// Exact damped-spring evolution. Frame-sized Euler steps inject energy
