@@ -254,7 +254,7 @@ test_client_fight_input :: proc(client: ^Test_Client) -> Input_State {
 		move_yaw = wrap_angle(client.view_yaw + client.detour)
 	}
 
-	eye := me.pos + vec3{0, 0, PLAYER_EYE_M}
+	eye := character_eye_position(me)
 	chest := aim_at + vec3{0, 0, CHARACTER_HEIGHT_M * 0.5}
 	dz := chest.z - eye.z
 	flat := math.sqrt(to.x * to.x + to.y * to.y)

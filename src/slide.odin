@@ -10,6 +10,12 @@ Slide_State :: struct {
 character_height :: proc(c: Character_State) -> f32 { return c.slide.crouched ? SLIDE.height : CHARACTER_HEIGHT_M }
 character_eye_height :: proc(c: Character_State) -> f32 { return c.slide.crouched ? SLIDE.eye_height : CHARACTER_EYE_HEIGHT_M }
 
+// Gameplay eye excludes view bob and interpolation but shares geometric
+// clearance with the camera, including tight overhead contacts.
+character_eye_position :: proc(c: Character_State) -> vec3 {
+	return camera_safe_eye(c,c.pos+vec3{0,0,character_eye_height(c)})
+}
+
 slide_tick :: proc(c: ^Character_State, input: Input_State) {
 	s:=&c.slide
 	if c.dead { s^={}; return }

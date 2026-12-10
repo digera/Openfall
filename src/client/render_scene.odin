@@ -455,7 +455,7 @@ render_scene_build :: proc(scene: ^Render_Scene, sb: ^Scene_Builder, gc: ^Game_C
 				// Leaves the hand orb and lands where the crosshair says, traced
 				// this frame the way the server will trace it.
 				from = {scene.hand_pos.x, scene.hand_pos.y, scene.hand_pos.z}
-				trace_eye := base_pos + vec3{0, 0, character_eye_height(pred.predicted_char)}
+				trace_eye := character_eye_position(pred.predicted_char)
 				look := camera_forward(gc.view_yaw, gc.view_pitch)
 				to, on_body = client_world_beam_end(world, def, trace_eye, look)
 			} else {

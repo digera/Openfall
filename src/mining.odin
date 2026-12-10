@@ -75,7 +75,7 @@ mining_beams_tick :: proc(
 
 		def := &SPELL_DEFS[ss.channel_spell]
 		char := world.characters[i]
-		origin := vec3{char.pos.x, char.pos.y, char.pos.z + character_eye_height(char)}
+		origin := character_eye_position(char)
 		dir := camera_forward(char.yaw, char.pitch)
 
 		t, tower_id, _, hit := tower_raycast(towers, origin, dir, def.range)

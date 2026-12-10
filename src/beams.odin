@@ -22,7 +22,7 @@ beams_tick :: proc(world: ^Entity_World, dt: f32, allowed: bool) {
 		def := &SPELL_DEFS[state.channel_spell]
 		char := world.characters[i]
 
-		origin := vec3{char.pos.x, char.pos.y, char.pos.z + character_eye_height(char)}
+		origin := character_eye_position(char)
 		dir := camera_forward(char.yaw, char.pitch)
 
 		// Running dry ends the beam and rests it. Without the rest, holding

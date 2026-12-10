@@ -1268,7 +1268,7 @@ server_handle_spell_cast :: proc(
 		return false
 	}
 
-	origin := vec3{char.pos.x, char.pos.y, char.pos.z + character_eye_height(char)}
+	origin := character_eye_position(char)
 	direction := camera_forward(char.yaw, char.pitch)
 
 	// A bolt with nobody under the release crosshair is refused before the
