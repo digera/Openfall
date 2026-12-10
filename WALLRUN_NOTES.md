@@ -611,3 +611,32 @@ reconciliation and other snapshot data intact; normal builds compile it out.
 Remaining: between two valid remote snapshots, linear interpolation can still
 cut across an outside corner even though both endpoints are clear. Reproduce and
 constrain that path next. Human visual feel validation is still pending.
+
+## Pass 23 — remote corner interpolation uses verified clear bends
+
+Issue reproduced: two clear serialized snapshots on adjacent sides of a box
+produced an intersecting remote hull at intermediate render times. The same
+failure occurred on rotated geometry.
+
+Change: when the straight segment is obstructed, remote presentation tests a
+short two-leg path using the received headings, plus cardinal alternatives for
+stopped endpoints. Both entire legs must be clear with the interpolated stance;
+the shortest acceptable route is traversed by distance, without a position step
+at the bend or endpoint. The maximum inferred detour ratio is centralized in
+MOVEMENT_REMOTE. Clear straight paths retain their original interpolation.
+
+Verification: pre-fix corner regression failed. All 315 checks now pass, including
+61 render samples each at three wall angles, continuity/exact endpoint checks,
+stopped headings, an unexplained through-wall crossing, and unchanged clear
+linear interpolation. Two real Vulkan clients completed the tunnel with 5% loss
+and repeated 20-tick remote record gaps. Both crouched/slid, refused to stand
+under cover, cleared the tunnel and observed remote stance smoothing with zero
+unsafe peer poses. Both reached the extrapolation horizon; stderr and camera
+checks passed. The outside-corner paths have automated geometric verification;
+they have not yet received human visual assessment.
+
+Limit: when no short clear bend exists (teleport, respawn, multiple obstacles),
+the fallback holds at the first obstruction until the newer endpoint is due;
+it cannot reconstruct unknown input. It can therefore jump to that endpoint.
+Next separate actual respawns/large discontinuities from ordinary interpolation
+so a newly spawned body is not drawn traversing its old movement history.

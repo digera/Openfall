@@ -425,7 +425,7 @@ lerp_angle :: proc(a, b, t: f32) -> f32 {
 @(private = "file")
 lerp_state :: proc(older, newer: Character_State, t: f32) -> Character_State {
 	out := newer
-	out.pos = lerpv3(older.pos, newer.pos, t)
+	out.pos = remote_interpolation_position(older,newer,t)
 	out.vel = lerpv3(older.vel, newer.vel, t)
 	out.yaw = lerp_angle(older.yaw, newer.yaw, t)
 	out.pitch = lerpf(older.pitch, newer.pitch, t)
@@ -459,6 +459,56 @@ remote_movement_position :: proc(s: Character_State, desired: vec3) -> vec3 {
 		from=next
 	}
 	return from
+}
+
+// Missing intermediate snapshots can put two clear endpoints on opposite sides
+// of a corner. Infer a short two-leg route from their headings (or cardinal
+// legs if either body stopped), checking both complete legs before using it.
+// Arc-length timing keeps the position continuous through the bend/endpoints.
+remote_interpolation_position :: proc(older,newer: Character_State,t: f32) -> vec3 {
+	if t<=0 { return older.pos }
+	if t>=1 { return newer.pos }
+	s:=older; s.slide.crouched=older.slide.crouched || newer.slide.crouched
+	direct:=lerpv3(older.pos,newer.pos,t)
+	end:=remote_movement_position(s,newer.pos)
+	if len2_vec3(end-newer.pos)<1e-8 { return direct }
+	if older.dead || newer.dead { return remote_movement_position(s,direct) }
+	d:=newer.pos-older.pos
+	z:=(older.pos.z+newer.pos.z)*0.5
+	candidates:=[3]vec3{{older.pos.x,newer.pos.y,z},{newer.pos.x,older.pos.y,z},older.pos}
+	count:=2
+	u:=norm_vec3(vec3{older.vel.x,older.vel.y,0})
+	v:=norm_vec3(vec3{newer.vel.x,newer.vel.y,0})
+	det:=u.x*v.y-u.y*v.x
+	if abs(det)>0.001 {
+		a:=(d.x*v.y-d.y*v.x)/det
+		b:=(u.x*d.y-u.y*d.x)/det
+		if a>=0 && b>=0 && a+b>0.001 {
+			candidates[2]=older.pos+u*a
+			candidates[2].z=lerpf(older.pos.z,newer.pos.z,a/(a+b))
+			count=3
+		}
+	}
+	best:=len_vec3(d)*MOVEMENT_REMOTE.max_corner_ratio
+	corner:=vec3{}; found:=false
+	for i in 0..<count {
+		via:=candidates[i]
+		length:=len_vec3(via-older.pos)+len_vec3(newer.pos-via)
+		if length>best || length<0.001 { continue }
+		if len2_vec3(remote_movement_position(s,via)-via)>1e-8 { continue }
+		leg:=s; leg.pos=via
+		if len2_vec3(remote_movement_position(leg,newer.pos)-newer.pos)>1e-8 { continue }
+		corner=via; best=length; found=true
+	}
+	if found {
+		first:=len_vec3(corner-older.pos)
+		travel:=t*best
+		if travel<first { return lerpv3(older.pos,corner,travel/first) }
+		return lerpv3(corner,newer.pos,(travel-first)/max(best-first,0.00001))
+	}
+	// No justified path (e.g. teleport or multiple obstacles). Do not draw
+	// through solid geometry while waiting for the authoritative endpoint.
+	return remote_movement_position(s,direct)
 }
 
 // Compute display_state for the estimated server render tick.
