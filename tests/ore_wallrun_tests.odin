@@ -88,8 +88,54 @@ test_ore_wallrun :: proc() {
 	expect(dot_vec3(n,normal)>0.999 && n.z>WALLRUN.max_normal_z,"actual sloped ore contact keeps its sphere normal and wall-run slope rejection")
 	test_ore_course()
 	test_ore_curve_matrix()
+	test_ore_swept_entry()
 	test_ore_snapshot_destruction()
 	test_ore_wall_identity()
+}
+
+test_ore_swept_entry :: proc() {
+	test_map(); wallrun_course_init()
+	movement_ore_world={count=1}; wallrun_ore_course_init(&movement_ore_world)
+	g_towers=&movement_ore_world
+	speeds:=[3]f32{18,24,30}
+	gaps:=[3]f32{0.15,0.18,0.22}
+	approaches:=[3]f32{0.65,0.8,0.9}
+	directions:=[2]f32{1,-1}
+	cases,failures,buffered_failures:int
+	for speed in speeds { for gap in gaps { for approach in approaches { for direction in directions { for angle_index in 0..<16 {
+		angle:=f32(angle_index)*math.PI/8
+		n:=vec3{math.cos(angle),math.sin(angle),0}
+		tangent:=vec3{-n.y,n.x,0}*direction
+		offset_x:f32=abs(n.x)>0.001 ? (n.x>0 ? 1 : -1)*CHARACTER_RADIUS_M*0.7 : 0
+		c:=runner(); c.pos=movement_ore_world.towers[0].base+n*(CORE_RADIUS+CHARACTER_RADIUS_M+gap)+vec3{offset_x,0,3.19}
+		c.vel=(tangent*math.sqrt(1-approach*approach)-n*approach)*speed
+		if !simulate_character_blocked(c.pos+c.vel*SIMULATION_DT) { continue }
+		input:=input_quantize(Input_State{move_fwd=1,yaw=math.atan2(c.vel.y,c.vel.x)})
+		probe:=c
+		assert(!simulate_character_blocked(c.pos) && !wallrun_try_contact(&probe,input,SIMULATION_DT),"swept ore fixture must start clear and outside ordinary attachment reach")
+		buffered:=c; buffered.hop.buffer_ticks=2
+		simulate_character_step(&buffered,input,SIMULATION_DT)
+		if buffered.wallrun.active || buffered.wallrun.lock_ticks==0 || buffered.wallrun.grace_ticks!=0 || buffered.hop.buffer_ticks!=0 || buffered.vel.z<=0 || dot_vec3(buffered.vel,buffered.wallrun.locked_normal)<wallrun_speed(buffered.vel)*0.5 || wallrun_speed(buffered.vel)<speed-0.005 || simulate_character_blocked(buffered.pos) || wallrun_speed(buffered.pos-c.pos)>CHARACTER_MAX_SPEED*SIMULATION_DT+0.002 {
+			buffered_failures+=1
+		}
+		failed:=false
+		expected_vz:f32=0
+		for tick in 0..<24 {
+			before:=c.pos
+			simulate_character_step(&c,input,SIMULATION_DT)
+			expected_vz=max(expected_vz-wallrun_gravity(c.wallrun)*SIMULATION_DT,-WALLRUN.max_fall)
+			if !c.wallrun.active || c.wallrun.ticks!=u8(tick+1) || abs(c.vel.z-expected_vz)>0.00001 || simulate_character_blocked(c.pos) || wallrun_speed(c.vel)<speed-0.005 || wallrun_speed(c.pos-before)>CHARACTER_MAX_SPEED*SIMULATION_DT+0.002 {
+				if failures<16 { fmt.printf("[Ore swept failure] speed=%.1f gap=%.2f approach=%.2f direction=%.0f angle=%d tick=%d active=%v\n",speed,gap,approach,direction,angle_index,tick,c.wallrun.active) }
+				failed=true; break
+			}
+			input.yaw=math.atan2(c.vel.y,c.vel.x); input=input_quantize(input)
+		}
+		cases+=1
+		if failed { failures+=1 }
+	} } } } }
+	fmt.printf("[Ore swept entry] cases=%d failures=%d buffered_failures=%d\n",cases,failures,buffered_failures)
+	expect(cases==748 && failures==0,"curved wall entry during collision subdivides the remaining travel and retains contact at high speed")
+	expect(buffered_failures==0,"buffered jumps on swept ore entry launch once without following the curve or spending extra movement time")
 }
 
 test_ore_curve_matrix :: proc() {

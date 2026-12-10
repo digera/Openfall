@@ -1279,3 +1279,39 @@ rather than before it, and ore-to-static transitions. Packet gaps longer than
 the existing redundancy/reserve can still require authoritative corrections;
 this pass verifies recoverable two-packet gaps, not arbitrary network outages.
 Native visual feel remains unverified for the access limitation in pass 41.
+
+## Pass 43 — curved attachment inside a collision sweep
+
+Reproduced: 180 of 748 eligible airborne approaches lost contact on the tick
+after collision-driven ore entry. All fixtures start beyond the 0.14 m attach
+probe, with an endpoint inside the swept collision hull. The ordinary sweep had
+selected its longer step size before attachment and kept that schedule after
+entering the curved wall, bypassing pass 41's shorter-step handling.
+
+When collision starts an ore run, the solver now resumes only the unspent
+portion of the tick with the curved step limit. The resumed call already has
+that limit, so recursion cannot repeat. It does not reposition the player or
+reapply timers/gravity. Buffered jumps that immediately leave remain on the
+ordinary outward launch path. Static movement and protocol 24 are unchanged;
+no unrelated systems changed.
+
+Verification: 669 checks pass. All 748 approaches now stay attached for 24 ticks
+at 18, 24 or 30 m/s across gaps, angles and both travel directions. Tests assert
+clear hulls, preserved speed, bounded displacement, exact attached-tick count
+and one gravity update per tick. A buffered-jump variant of every case verifies
+one outward launch, consumed buffer/grace, departure lock and clear geometry.
+The earlier 672 full-duration curve cases still pass. Ten serialized 600-tick
+routes replay exactly, including a new 30 m/s collision-entry route; the real
+server input-loss test still recovers all six missing datagrams exactly.
+
+Actual Vulkan fast course with 5% packet loss passes at 30.000 m/s: 24 wall ticks,
+12.203 radians of normal rotation, outward jump, clear camera/hull, empty stderr
+and 0.2% corrections. This is the existing live curved-route regression; the
+outside-probe collision-entry variants are verified by simulation and serialized
+replay. Normal server, Vulkan and headless binaries rebuilt; package and diff
+checks pass.
+
+Remaining: ore-to-static transitions during a short sweep. The new mid-step
+follow path currently demands the same ore identity, while the per-tick path
+accepts a compatible neighboring face; verify that transition timing cannot
+cause an avoidable detach/re-entry. Native visual feel remains unverified.

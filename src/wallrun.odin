@@ -334,7 +334,19 @@ character_sweep_xy :: proc(char: ^Character_State, input: Input_State, velocity:
 			if char.wallrun.active && !wallrun_contact_matches(char.wallrun,n,surface,wallrun_wish(input)) {
 				wallrun_leave(char,true)
 			}
-			if !char.wallrun.active && wallrun_enter(char,input,n,surface) { continue }
+			if !char.wallrun.active && wallrun_enter(char,input,n,surface) {
+				if char.wallrun.active && int(surface)>NUM_SOLID_BOXES && step_limit>WALLRUN.curve_step {
+					// Attachment happened inside an ordinary collision sweep.
+					// Subdivide all unspent time using the newly active curved
+					// step limit, rather than finishing the old long steps.
+					// The resumed sweep already has the short limit, so it
+					// cannot recurse again. Timers/gravity stay with the caller.
+					time_left:=remaining+dt*f32(sweeps-sweep-1)/f32(sweeps)
+					character_sweep_xy(char,input,char.vel,time_left)
+					return
+				}
+				continue
+			}
 			slide:=v-n*min(dot_vec3(v,n),0)
 			if char.wallrun.active && len2_vec3(slide)>1e-6 {
 				slide=norm_vec3(slide)*wallrun_speed(v)
