@@ -291,8 +291,23 @@ wallrun_collision_normal :: proc(from, blocked: vec3, height: f32, surface: ^u8 
 character_sweep_xy :: proc(char: ^Character_State, input: Input_State, velocity: vec3, dt: f32) {
 	char.vel.x=velocity.x; char.vel.y=velocity.y
 	height:=character_height(char^)
-	sweeps:=max(int(math.ceil(wallrun_speed(velocity)*dt/CHARACTER_SWEEP_STEP_M)),1)
-	for _ in 0..<sweeps {
+	step_limit:=char.wallrun.active && int(char.wallrun.surface)>NUM_SOLID_BOXES ? WALLRUN.curve_step : CHARACTER_SWEEP_STEP_M
+	sweeps:=max(int(math.ceil(wallrun_speed(velocity)*dt/step_limit)),1)
+	for sweep in 0..<sweeps {
+		if sweep>0 && char.wallrun.active && int(char.wallrun.surface)>NUM_SOLID_BOXES {
+			// Follow curvature between short swept steps. A fast full tick can
+			// rotate past the continuity limit or drift beyond contact reach.
+			// Timers and gravity still advance once; no position is corrected.
+			w:=&char.wallrun
+			n,surface,contact:=wallrun_probe(char.pos,-w.normal,WALLRUN.probe)
+			if contact && surface==w.surface && wallrun_contact_matches(w^,n,surface) {
+				v:=vec3{char.vel.x,char.vel.y,0}
+				lead:=norm_vec3(n+(n-w.normal)*WALLRUN.curve_lead)
+				tangent:=norm_vec3(v-lead*dot_vec3(v,lead))*wallrun_speed(v)
+				char.vel.x=tangent.x; char.vel.y=tangent.y
+				w.normal=n
+			} else { wallrun_leave(char,true) }
+		}
 		remaining:=dt/f32(sweeps)
 		for _ in 0..<3 {
 			v:=vec3{char.vel.x,char.vel.y,0}
