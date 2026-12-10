@@ -54,7 +54,7 @@ client_hud_draw :: proc(gc: ^Game_Client, cols, rows: f32) {
 		w := c.wallrun
 		state := c.on_ground ? "GROUND" : (w.active ? "WALL RUN" : (w.grace_ticks > 0 ? "GRACE" : "AIR"))
 		hud_color3f(0.35, 0.95, 0.85)
-		hud_printf("%s  speed %.2f m/s  normal (%.2f %.2f)  wall %.2fs  lock %d  grace %d\n",
+		hud_printf("%s  XY speed %.2f m/s  normal (%.2f %.2f)  wall %.2fs  lock %d  grace %d\n",
 		           state, wallrun_speed(c.vel), w.normal.x, w.normal.y, f32(w.ticks)*SIMULATION_DT, w.lock_ticks, w.grace_ticks)
 		when WALLRUN_COURSE { hud_puts("COURSE: south parallel / east angled + short walls / north corner\n") }
 	}

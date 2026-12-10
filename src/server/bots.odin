@@ -135,7 +135,7 @@ bots_rebalance :: proc(server: ^Server) {
 				break
 			}
 			spawn := team_spawn_position(team, 5 + current[ti])
-			yaw := wrap_angle(team_angle(team) + f32(math.PI))
+			yaw := team_spawn_yaw(team)
 			id := entity_spawn(&server.world, spawn, team, yaw)
 			if id == INVALID_ENTITY {
 				break

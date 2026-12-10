@@ -222,5 +222,13 @@ main :: proc() {
 	expect(abs(wallrun_speed(c.vel)-CHARACTER_MAX_SPEED)<0.001,"entry respects existing horizontal speed ceiling")
 	i.jump=true; simulate_character_step(&c,i,SIMULATION_DT)
 	expect(abs(wallrun_speed(c.vel)-CHARACTER_MAX_SPEED)<0.001,"wall jump at speed ceiling retains capped momentum")
+	test_map(); c=runner(); i={move_fwd=1,yaw=-0.1}; simulate_character_step(&c,i,SIMULATION_DT)
+	i.move_fwd=-1
+	simulate_character_step(&c,i,SIMULATION_DT)
+	expect(!c.wallrun.active && c.vel.x>0,"reverse input detaches and brakes without instant reversal")
+	c=runner(); i={move_fwd=1,yaw=-0.1}; simulate_character_step(&c,i,SIMULATION_DT)
+	before=wallrun_speed(c.vel); i.move_fwd=0
+	simulate_character_step(&c,i,SIMULATION_DT)
+	expect(!c.wallrun.active && abs(wallrun_speed(c.vel)-before)<0.001,"releasing movement detaches without killing speed")
 	fmt.printf("WALLRUN: %d checks passed\n",checks)
 }

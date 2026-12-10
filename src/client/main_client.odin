@@ -349,7 +349,7 @@ client_poll_network :: proc(gc: ^Game_Client) {
 				gc.client_world.local_entity_id = packet.welcome.your_entity_id
 				gc.client_world.local_team = packet.welcome.team
 				if packet.welcome.team != .Spectator {
-					gc.view_yaw = wrap_angle(team_angle(packet.welcome.team) + f32(math.PI))
+					gc.view_yaw = team_spawn_yaw(packet.welcome.team)
 					gc.view_pitch = 0
 				}
 				gc.is_spectating = packet.welcome.team == .Spectator
@@ -370,7 +370,7 @@ client_poll_network :: proc(gc: ^Game_Client) {
 				gc.client_world.local_entity_id = packet.welcome.your_entity_id
 				gc.client_world.local_team = packet.welcome.team
 				if packet.welcome.team != .Spectator {
-					gc.view_yaw = wrap_angle(team_angle(packet.welcome.team) + f32(math.PI))
+					gc.view_yaw = team_spawn_yaw(packet.welcome.team)
 				} else {
 					gc.view_yaw = 0
 				}
