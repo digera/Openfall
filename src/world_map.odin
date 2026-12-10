@@ -98,7 +98,11 @@ world_map_init :: proc "contextless" () {
 		world_solid_boxes[s] = {center = d * 85.0 - side * 2.2 + vec3{0, 0, 1.15}, half = {1.0, 0.9, 1.15}, yaw = a}; s += 1
 	}
 	// s == NUM_SOLID_BOXES (3 pillars + 3 * 4 crates)
-	world_last_free_selftest()
+	when WALLRUN_COURSE {
+		wallrun_course_init()
+	} else {
+		world_last_free_selftest() // assertions are specific to arena coordinates
+	}
 }
 
 // Transform a world point into a box's local frame.
@@ -348,6 +352,7 @@ world_ray_hit :: proc(origin, dir: vec3, max_dist: f32, step: f32 = 0.25) -> f32
 
 // Spawn point inside a team base. Slots fan out laterally then backwards.
 team_spawn_position :: proc(team: Team_ID, slot: int) -> vec3 {
+	when WALLRUN_COURSE { return {-3, -72.8, WORLD_FLOOR_Z} }
 	if team == .None || team == .Spectator {
 		return {0, 0, WORLD_FLOOR_Z}
 	}

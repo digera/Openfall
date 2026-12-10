@@ -1,0 +1,30 @@
+param([switch]$BuildGame, [switch]$Autoplay)
+$ErrorActionPreference = 'Stop'
+$Root = Split-Path -Parent $PSScriptRoot
+$OdinRoot = if ($env:ODIN_ROOT) { $env:ODIN_ROOT } else { [Environment]::GetEnvironmentVariable('ODIN_ROOT','User') }
+$Odin = Join-Path $OdinRoot 'odin.exe'
+$Stage = Join-Path $Root 'bin\wallrun-tests'
+New-Item -ItemType Directory -Force -Path $Stage | Out-Null
+Copy-Item (Join-Path $Root 'src\*.odin') $Stage -Force
+Copy-Item (Join-Path $PSScriptRoot 'wallrun_tests.odin') $Stage -Force
+& $Odin run $Stage "-out:$Root\bin\wallrun-tests.exe" -o:minimal
+if ($LASTEXITCODE -ne 0) { throw 'Wall-run behavioral tests failed' }
+if ($BuildGame) {
+    $env:ODIN_ROOT = $OdinRoot
+    if (-not $env:GLSLANG) { $env:GLSLANG = [Environment]::GetEnvironmentVariable('GLSLANG','User') }
+    foreach ($Target in @('server','client_vk')) {
+        $Dest = Join-Path $Root "bin\wallrun-$Target-src"
+        New-Item -ItemType Directory -Force -Path $Dest | Out-Null
+        Copy-Item (Join-Path $Root 'src\*.odin') $Dest -Force
+        if ($Target -eq 'server') { Copy-Item (Join-Path $Root 'src\server\*.odin') $Dest -Force }
+        else {
+            Copy-Item (Join-Path $Root 'src\client\*.odin') $Dest -Force
+            Copy-Item (Join-Path $Root 'src\client\vk\*.odin') $Dest -Force
+            & (Join-Path $Root 'shaders\vk\compile.ps1') -OutDir (Join-Path $Dest 'spv')
+        }
+        $AutoFlag = if ($Autoplay) { '-define:WALLRUN_AUTOPLAY=true' } else { '-define:WALLRUN_AUTOPLAY=false' }
+        & $Odin build $Dest "-out:$Root\bin\wallrun-$Target.exe" "-collection:game=$Root" -define:WALLRUN_COURSE=true -define:WALLRUN_DEBUG=true $AutoFlag -o:speed
+        if ($LASTEXITCODE -ne 0) { throw "$Target course build failed" }
+    }
+    Copy-Item (Join-Path $OdinRoot 'vendor\sdl3\SDL3.dll') (Join-Path $Root 'bin') -Force
+}

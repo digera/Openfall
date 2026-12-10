@@ -148,6 +148,12 @@ client_frame :: proc() {
 		}
 
 	case .Team_Select:
+		when WALLRUN_AUTOPLAY {
+			gc.chosen_team = .Alpha
+			network_client_send_join(&gc.network, .Alpha, gc.player_name)
+			gc.join_timer = JOIN_INTERVAL
+			gc.phase = .Joining
+		}
 		client_release_mouse()
 		gc.hello_timer -= dt
 		if gc.hello_timer <= 0 {
@@ -559,6 +565,9 @@ client_step_simulation :: proc(gc: ^Game_Client, dt: f32, idle := false) {
 		}
 
 		qinput := input_quantize(input)
+		when WALLRUN_AUTOPLAY {
+			qinput = input_quantize(wallrun_demo_input(gc))
+		}
 		gc.client_world.client_tick += 1
 		client_prediction_step(&gc.client_world.prediction, gc.client_world.client_tick, qinput)
 

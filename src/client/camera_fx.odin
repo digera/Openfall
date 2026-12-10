@@ -17,6 +17,7 @@ Camera_FX :: struct {
 	fov_kick:    f32,
 	cast_kick:   f32,
 	roll:        f32,
+	wall_roll:   f32,
 	sprint_blend: f32,
 	prev_on_ground: bool,
 	prev_vel_z:  f32,
@@ -101,6 +102,9 @@ camera_fx_update :: proc(fx: ^Camera_FX, gc: ^Game_Client, dt: f32) {
 	right := camera_right(gc.view_yaw)
 	lateral := char.vel.x * right.x + char.vel.y * right.y
 	target_roll := -lateral * 0.006
+	wall_target := wallrun_roll_target(char.wallrun, gc.view_yaw)
+	fx.wall_roll += (wall_target - fx.wall_roll) * (1-math.exp(-dt*WALLRUN.tilt_rate))
+	if char.wallrun.active { target_roll = 0 }
 	fx.roll += (target_roll - fx.roll) * min(dt * 8.0, 1.0)
 
 	sprinting := gc.move_input.sprint && speed > CHARACTER_WALK_SPEED * 1.1 && char.on_ground

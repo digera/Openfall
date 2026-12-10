@@ -597,6 +597,7 @@ client_world_apply_snapshot :: proc(world: ^Client_World, snapshot: ^Server_Snap
 		if entity.id == world.local_entity_id {
 			world.local_team = entity.team
 			state.hop = snapshot.local_hop
+			state.wallrun = snapshot.local_wallrun
 			client_prediction_reconcile(&world.prediction, snapshot.ack_input_tick, state)
 			continue
 		}
