@@ -230,5 +230,6 @@ main :: proc() {
 	before=wallrun_speed(c.vel); i.move_fwd=0
 	simulate_character_step(&c,i,SIMULATION_DT)
 	expect(!c.wallrun.active && abs(wallrun_speed(c.vel)-before)<0.001,"releasing movement detaches without killing speed")
-	fmt.printf("WALLRUN: %d checks passed\n",checks)
+	test_sliding()
+	fmt.printf("MOVEMENT: %d checks passed\n",checks)
 }

@@ -34,7 +34,7 @@ import "core:strconv"
 // two towers that changed this tick so cover you are standing in does not
 // wait on the HUD packet.
 
-PROTOCOL_VERSION :: u8(21)  // Owner wall-run prediction state
+PROTOCOL_VERSION :: u8(22)  // Crouch input, stance flags and owner slide state
 MAX_PACKET_SIZE  :: 1400
 
 Packet_Type :: enum u8 {
@@ -107,6 +107,7 @@ Server_Welcome_Packet :: struct {
 }
 
 Snapshot_Entity :: struct {
+	crouched, sliding: bool,
 	id:            Entity_ID,
 	pos:           vec3,
 	vel:           vec3,
@@ -229,6 +230,7 @@ Server_Snapshot_Packet :: struct {
 	// cheaper than one on every body.
 	local_hop:        Hop_State,
 	local_wallrun:    Wallrun_State,
+	local_slide:      Slide_State,
 	entity_count:     u8,
 	entities:         [MAX_SNAPSHOT_ENTITIES]Snapshot_Entity,
 	minion_count:     u8,
@@ -353,6 +355,18 @@ bw_wallrun :: proc(w: ^Byte_Writer, v: Wallrun_State) {
 	bw_f32(w, v.normal.x); bw_f32(w, v.normal.y)
 	bw_f32(w, v.locked_normal.x); bw_f32(w, v.locked_normal.y)
 	bw_f32(w, v.locked_plane)
+}
+
+bw_slide :: proc(w: ^Byte_Writer, s: Slide_State) {
+	flags:u8=0
+	if s.active { flags|=1 }; if s.crouched { flags|=2 }
+	if s.held { flags|=4 }; if s.was_grounded { flags|=8 }
+	bw_u8(w,flags); bw_u8(w,s.ticks); bw_u8(w,s.cooldown)
+}
+
+br_slide :: proc(r: ^Byte_Reader) -> Slide_State {
+	flags:=br_u8(r)
+	return {active=flags&1!=0,crouched=flags&2!=0,held=flags&4!=0,was_grounded=flags&8!=0,ticks=br_u8(r),cooldown=br_u8(r)}
 }
 
 br_wallrun :: proc(r: ^Byte_Reader) -> (v: Wallrun_State) {
@@ -691,6 +705,7 @@ input_flags :: proc(input: Input_State) -> u8 {
 	if input.sprint   { f |= 2 }
 	if input.aim_lock { f |= 4 }
 	if input.drop     { f |= 8 }
+	if input.crouch   { f |= 16 }
 	return f
 }
 
@@ -731,6 +746,7 @@ deserialize_client_input :: proc(buffer: []u8) -> (packet: Client_Input_Packet, 
 		in_.sprint = flags & 2 != 0
 		in_.aim_lock = flags & 4 != 0
 		in_.drop = flags & 8 != 0
+		in_.crouch = flags & 16 != 0
 		in_.yaw = dequant_angle(br_i16(&r))
 		in_.pitch = dequant_angle(br_i16(&r))
 		in_.charge_spell = spell_id_from_wire(br_u8(&r))
@@ -790,7 +806,8 @@ deserialize_server_welcome :: proc(buffer: []u8) -> (packet: Server_Welcome_Pack
 // rather than a comment means adding a field to a snapshot record breaks the
 // build here instead of breaking the game at sixteen players.
 WALLRUN_WIRE_BYTES :: 24 // active, three timers, two XY normals and locked plane
-SNAPSHOT_HEADER_BYTES :: 2 + 4 + 4 + 1 + WALLRUN_WIRE_BYTES + 9
+SLIDE_WIRE_BYTES :: 3 // stance/edge flags, duration and boost cooldown
+SNAPSHOT_HEADER_BYTES :: 2 + 4 + 4 + 1 + WALLRUN_WIRE_BYTES + SLIDE_WIRE_BYTES + 9
 SNAPSHOT_ENTITY_BYTES :: 1 + 12 + 12 + 2 + 2 + 1 + 2 + 2 + 2 + 1 + 1 + 2 + 4
                                           // id, pos, vel, yaw, pitch, flags, hp u16, mana u16, stam u16, team, slow, cast, carry[4] u8
 // Projectiles used to carry full f32 position and velocity, which they never
@@ -856,6 +873,7 @@ serialize_server_snapshot :: proc(packet: ^Server_Snapshot_Packet, buffer: []u8)
 	bw_u32(&w, packet.ack_input_tick)
 	bw_u8(&w, hop_pack(packet.local_hop))
 	bw_wallrun(&w, packet.local_wallrun)
+	bw_slide(&w, packet.local_slide)
 
 	ecount := min(int(packet.entity_count), MAX_SNAPSHOT_ENTITIES)
 	bw_u8(&w, u8(ecount))
@@ -871,6 +889,8 @@ serialize_server_snapshot :: proc(packet: ^Server_Snapshot_Packet, buffer: []u8)
 		if e.dead          { flags |= 2 }
 		if e.is_bot        { flags |= 4 }
 		if e.sprint_active { flags |= 8 }
+		if e.crouched      { flags |= 16 }
+		if e.sliding       { flags |= 32 }
 		bw_u8(&w, flags)
 		bw_u16(&w, quant_u16(e.health, 1))
 		bw_u16(&w, quant_u16(e.mana, 1))
@@ -1002,6 +1022,7 @@ deserialize_server_snapshot :: proc(buffer: []u8) -> (packet: Server_Snapshot_Pa
 	packet.ack_input_tick = br_u32(&r)
 	packet.local_hop = hop_unpack(br_u8(&r))
 	packet.local_wallrun = br_wallrun(&r)
+	packet.local_slide = br_slide(&r)
 
 	ecount := min(int(br_u8(&r)), MAX_SNAPSHOT_ENTITIES)
 	for i in 0..<ecount {
@@ -1016,6 +1037,8 @@ deserialize_server_snapshot :: proc(buffer: []u8) -> (packet: Server_Snapshot_Pa
 		e.dead = flags & 2 != 0
 		e.is_bot = flags & 4 != 0
 		e.sprint_active = flags & 8 != 0
+		e.crouched = flags & 16 != 0
+		e.sliding = flags & 32 != 0
 		e.health = f32(br_u16(&r))
 		e.mana = f32(br_u16(&r))
 		e.stamina = f32(br_u16(&r)) / STAMINA_WIRE_SCALE

@@ -96,6 +96,7 @@ entity_respawn :: proc(char: ^Character_State, team: Team_ID, slot: int) {
 	char.pos = team_spawn_position(team, slot)
 	char.vel = {}
 	char.wallrun = {}
+	char.slide = {}
 	char.hop = {}
 	char.on_ground = true
 	char.health = HEALTH_MAX

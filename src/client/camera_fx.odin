@@ -18,6 +18,7 @@ Camera_FX :: struct {
 	cast_kick:   f32,
 	roll:        f32,
 	wall_roll:   f32,
+	crouch_blend: f32,
 	sprint_blend: f32,
 	prev_on_ground: bool,
 	prev_vel_z:  f32,
@@ -42,6 +43,7 @@ camera_fx_on_cast :: proc(fx: ^Camera_FX, spell: Spell_ID) {
 camera_fx_update :: proc(fx: ^Camera_FX, gc: ^Game_Client, dt: f32) {
 	pred := &gc.client_world.prediction
 	char := pred.predicted_char
+	fx.crouch_blend=slide_camera_step(fx.crouch_blend,char.slide.crouched,dt)
 
 	// Head bob scales with horizontal speed, only on the ground
 	speed := math.sqrt(char.vel.x * char.vel.x + char.vel.y * char.vel.y)
@@ -49,6 +51,7 @@ camera_fx_update :: proc(fx: ^Camera_FX, gc: ^Game_Client, dt: f32) {
 	if char.on_ground && !char.dead && pred.initialized {
 		target_bob = clampf(speed / CHARACTER_WALK_SPEED, 0, 1.3)
 	}
+	if char.slide.crouched { target_bob = 0 }
 	fx.bob_amount += (target_bob - fx.bob_amount) * min(dt * 9.0, 1.0)
 	fx.bob_phase += dt * (6.8 + speed * 0.45) * (char.on_ground ? 1.0 : 0.25)
 

@@ -7,7 +7,9 @@ It tests and builds the playable Vulkan course, opens a local server on 27126,
 and stops that server when you close the game. Choose a team and click to
 capture the mouse. You face east down the parallel-wall corridor. Shift+W
 sprints; jump toward a wall, then release and press Space to jump outward.
-Aim toward the opposite wall to chain. Releasing movement or pressing against
+Aim toward the opposite wall to chain. Ctrl crouches or slides at speed; jump
+out of the slide to carry momentum. A low tunnel lies southeast of the corridor.
+Releasing movement or pressing against
 travel exits a run. The east section has angled and short walls; the north end
 has corners. Debug lines show movement state, horizontal speed, normal and timers.
 
@@ -23,7 +25,8 @@ Goal: shared, predicted wall running with momentum-preserving entry, curved
 gravity, outward/forward jumps, same-face lockout, opposite-wall chains,
 coyote jumps and an eased camera bank.
 
-All tuning lives in `src/wallrun.odin` in `WALLRUN`. The opt-in course uses
+All new movement tuning lives in `src/movement_config.odin` (`WALLRUN` and
+`SLIDE`). The opt-in course uses
 `WALLRUN_COURSE` and the diagnostic HUD uses `WALLRUN_DEBUG`. Run
 `tests/run_wallrun.ps1 -BuildGame` to test and build both course executables.
 
@@ -155,3 +158,32 @@ released by its cleanup. Manual client recorded 1,085 ticks with zero correction
 Remaining / expanded user scope: add sliding, crouch clearance and slide-jump
 momentum, then verify transitions into walls. Preserve current wall-run tests
 and repeat both isolated and graphical checks for that larger movement change.
+
+## Pass 6 — sliding, crouch and slide-jump momentum
+
+Expanded scope: add sliding as part of Titanfall-style movement. Ctrl now lowers
+the physical hull, enters a slide above 6 m/s with a 1.2 m/s additive boost, then
+applies gentle drag and limited steering. Boost has a cooldown; holding crouch
+does not repeatedly boost. Jumping preserves XY momentum; release grants the
+existing short ground-friction grace. Landing with crouch held can enter a slide.
+Standing is refused under low geometry and resumes once clear. Camera height
+eases, with a geometry clamp to keep the eye out of overhead obstacles.
+
+Required adjacent changes: protocol 22 adds crouch input, remote stance flags and
+three owner slide-state bytes. Firing origins, direct cylinder/projectile hits,
+target picking and lag-compensated height now follow stance; otherwise a low
+camera would shoot from above its cover or retain a standing hitbox. Remote wisps
+are positioned lower when crouched. Both input backends map Ctrl. New tuning is
+centralized in `src/movement_config.odin`; added a low tunnel to the course.
+
+Verification: 174 assertions passed, including slide entry/drag, boost-spam
+rejection, clearance through a tunnel, stand-up safety, landing-slide,
+slide-jump-to-wall-run, wire state/input, exact prediction replay, historical
+stance and projectile height. Release server/client built. Live Vulkan test:
+10 slide ticks, three wall entries at 9.33/10.78/12.23 m/s, two uninterrupted
+chains, three wall jumps and 0.0% prediction corrections; no stderr.
+
+Remaining: visually inspect the low tunnel and slide camera, smooth remote
+stance changes, verify low-ceiling jumping and collision at ledges, and test
+slide transitions under packet loss. The Sokol key mapping was updated but this
+machine's runtime validation uses the Vulkan backend.

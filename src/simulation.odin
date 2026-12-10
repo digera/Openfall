@@ -128,6 +128,7 @@ simulate_character_step :: proc(char: ^Character_State, input: Input_State, dt: 
 
 	if char.dead {
 		char.wallrun = {}
+		char.slide = {}
 		char.vel = {}
 		char.sprint_active = false
 		char.hop.buffer_ticks = 0
@@ -135,9 +136,11 @@ simulate_character_step :: proc(char: ^Character_State, input: Input_State, dt: 
 		return
 	}
 
+	slide_tick(char,input)
 	wallrun_tick(char, input, pressed, dt)
 	simulate_character_move_xy(char, input, dt)
 	simulate_character_move_z(char, input, dt)
+	slide_stance(char,input)
 }
 
 @(private)
@@ -153,7 +156,7 @@ simulate_character_move_xy :: proc(char: ^Character_State, input: Input_State, d
 	// A sprint already running may drain the bar to empty. Starting one takes
 	// a real reserve: one tick of regen at 0 is enough to satisfy `> 0`, and
 	// holding Shift would otherwise sprint forever on an empty bar.
-	wants_sprint := input.sprint && moving && char.on_ground && !aim_locking
+	wants_sprint := input.sprint && moving && char.on_ground && !aim_locking && !char.slide.crouched
 	sprinting := false
 	if wants_sprint {
 		if char.sprint_active {
@@ -173,6 +176,7 @@ simulate_character_move_xy :: proc(char: ^Character_State, input: Input_State, d
 	}
 
 	speed := CHARACTER_WALK_SPEED
+	if char.slide.crouched { speed = SLIDE.walk_speed }
 	if sprinting {
 		speed *= CHARACTER_SPRINT_MULT
 	}
@@ -201,7 +205,9 @@ simulate_character_move_xy :: proc(char: ^Character_State, input: Input_State, d
 	// preserving momentum.
 	vel_xy := vec3{char.vel.x, char.vel.y, 0}
 	pace := len_vec3(vel_xy)
-	if char.on_ground {
+	if char.slide.active {
+		vel_xy = slide_velocity(char,input,dt)
+	} else if char.on_ground {
 		// The feet only grip once they have settled. Until then the body
 		// slides on whatever it landed with, and that gap is the hop.
 		if char.hop.ground_ticks >= HOP_SETTLE_TICKS {
@@ -227,7 +233,7 @@ simulate_character_move_xy :: proc(char: ^Character_State, input: Input_State, d
 		}
 	}
 	vel_xy = clamp_horizontal(vel_xy, CHARACTER_MAX_SPEED)
-	if !char.on_ground {
+	if !char.on_ground || char.slide.active {
 		wallrun_sweep_xy(char, input, vel_xy, dt)
 		return
 	}
@@ -242,13 +248,13 @@ simulate_character_move_xy :: proc(char: ^Character_State, input: Input_State, d
 			break
 		}
 		try := char.pos + sub
-		if !simulate_character_blocked(try) {
+		if !simulate_character_blocked(try,character_height(char^)) {
 			char.pos = try
 			continue
 		}
 		try = char.pos
 		try.x += sub.x
-		if !simulate_character_blocked(try) {
+		if !simulate_character_blocked(try,character_height(char^)) {
 			char.pos.x = try.x
 		} else {
 			vel_xy.x = 0
@@ -256,7 +262,7 @@ simulate_character_move_xy :: proc(char: ^Character_State, input: Input_State, d
 		}
 		try = char.pos
 		try.y += sub.y
-		if !simulate_character_blocked(try) {
+		if !simulate_character_blocked(try,character_height(char^)) {
 			char.pos.y = try.y
 		} else {
 			vel_xy.y = 0
@@ -283,7 +289,7 @@ simulate_character_move_z :: proc(char: ^Character_State, input: Input_State, dt
 	// Walked off a crate or a tower: nothing under the feet any more.
 	if char.on_ground && char.pos.z > WORLD_FLOOR_Z + 0.001 {
 		below := char.pos - vec3{0, 0, CHARACTER_GROUND_PROBE_M}
-		if !simulate_character_blocked(below) {
+		if !simulate_character_blocked(below,character_height(char^)) {
 			char.on_ground = false
 		}
 	}
@@ -305,7 +311,7 @@ simulate_character_move_z :: proc(char: ^Character_State, input: Input_State, dt
 		if try.z <= WORLD_FLOOR_Z {
 			char.pos.z = WORLD_FLOOR_Z
 			character_touchdown(char)
-		} else if simulate_character_blocked(try) {
+		} else if simulate_character_blocked(try,character_height(char^)) {
 			// Hit something above, or came down onto a crate or a tower. A
 			// fast fall stops a whole tick's drop short of the surface, so
 			// close the gap before standing on it; otherwise the probe above
@@ -315,7 +321,7 @@ simulate_character_move_z :: proc(char: ^Character_State, input: Input_State, dt
 				for _ in 0..<5 {
 					gap *= 0.5
 					down := char.pos - vec3{0, 0, gap}
-					if !simulate_character_blocked(down) {
+					if !simulate_character_blocked(down,character_height(char^)) {
 						char.pos = down
 					}
 				}
@@ -356,13 +362,17 @@ character_touchdown :: proc(char: ^Character_State) {
 
 // Cylinder collision against the world. Samples points on the character cylinder.
 @(private)
-simulate_character_blocked :: proc(pos: vec3) -> bool {
+simulate_character_blocked :: proc(pos: vec3, height: f32 = CHARACTER_HEIGHT_M) -> bool {
 	for o in CHARACTER_COLLISION_SAMPLES {
-		if !world_point_free(pos + o, CHARACTER_RADIUS_M) {
+		if !world_point_free(pos + character_collision_sample(o,height), CHARACTER_RADIUS_M) {
 			return true
 		}
 	}
 	return false
+}
+
+character_collision_sample :: proc(o: vec3, height: f32) -> vec3 {
+	return {o.x,o.y,o.z*height/CHARACTER_HEIGHT_M}
 }
 
 CHARACTER_COLLISION_SAMPLES :: [6]vec3{
