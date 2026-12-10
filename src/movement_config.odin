@@ -83,6 +83,11 @@ JUMP_TIMING :: struct {
 	ground_grip_ticks: u8, // landing/slide-exit grace before ground friction, 60 Hz
 }{buffer_ticks=3,ground_grip_ticks=3}
 
+AIR_JUMP :: struct {
+	max_jumps: u8, // extra jumps per airtime; landing and new wall entry recharge them
+	up_speed: f32, // minimum upward speed; stronger upward momentum is preserved
+}{max_jumps=#config(AIR_JUMP_COUNT,u8(1)),up_speed=CHARACTER_JUMP_VELOCITY}
+
 MOVEMENT_REMOTE :: struct {
 	max_extrap_ticks: f64, // maximum velocity-only display prediction during snapshot gaps
 	max_corner_ratio: f32, // longest inferred clear corner route / straight distance
@@ -121,4 +126,5 @@ MOVEMENT_REMOTE :: struct {
 #assert(MOVEMENT_REMOTE.max_extrap_ticks>=0)
 #assert(MOVEMENT_REMOTE.max_corner_ratio>=1)
 #assert(MOVEMENT_REMOTE.discontinuity_margin>=0)
+#assert(AIR_JUMP.up_speed>0 && AIR_JUMP.up_speed<=CHARACTER_MAX_RISE)
 

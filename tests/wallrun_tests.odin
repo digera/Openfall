@@ -22,6 +22,11 @@ runner :: proc() -> Character_State {
 }
 
 main :: proc() {
+	when AIR_JUMP_TESTS {
+		test_air_jumps()
+		fmt.printf("AIR JUMP: %d checks passed\n",checks)
+		return
+	}
 	when WALLRUN_ORE_FAST_DEMO {
 		when WALLRUN_ORE_REVERSE_DEMO { test_ore_seam_course(true) }
 		else when WALLRUN_ORE_SEAM_DEMO { test_ore_seam_course() }

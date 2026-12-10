@@ -1,7 +1,11 @@
 param([switch]$BuildGame, [switch]$Autoplay, [switch]$Tunnel, [switch]$SlideCycle, [switch]$CycleBuffer, [switch]$RemoteGaps, [switch]$BendInput, [switch]$BendJump, [switch]$StaleOwner, [switch]$OwnerCorrection, [switch]$OccludedCorrection, [switch]$CameraClearance, [switch]$OreBreak, [switch]$OreFast, [switch]$OreSeam, [switch]$OreReverse, [switch]$OreInput, [switch]$OreChain, [switch]$OreChainBuffer,
+    [switch]$AirJumpOnly, [ValidateRange(0,255)][int]$AirJumps=1,
     [ValidateSet('NextTick','LastGrace','Expired','Immediate')][string]$OreJumpTiming='NextTick',
     [ValidateSet('None','Angle','Short','Corner','Bend','Segments','Ore')][string]$Geometry='None')
 $ErrorActionPreference = 'Stop'
+# Existing autoplay routes isolate wall/ground buffering. Manual courses and
+# the focused air-jump run use the production one-extra-jump profile.
+if ($Autoplay -and -not $AirJumpOnly -and -not $PSBoundParameters.ContainsKey('AirJumps')) { $AirJumps=0 }
 if ($Geometry -ne 'None' -and $Tunnel) { throw '-Geometry cannot be combined with -Tunnel' }
 if ($SlideCycle -and ($Geometry -ne 'None' -or $Tunnel -or $OwnerCorrection -or $StaleOwner -or $CameraClearance)) { throw '-SlideCycle requires the plain course and cannot combine with other owner/camera fixtures' }
 if ($CycleBuffer -and (-not $SlideCycle -or -not $Autoplay)) { throw '-CycleBuffer requires -SlideCycle -Autoplay' }
@@ -49,13 +53,22 @@ Copy-Item (Join-Path $PSScriptRoot 'camera_corner_tests.odin') $Stage -Force
 Copy-Item (Join-Path $PSScriptRoot 'camera_ore_tests.odin') $Stage -Force
 Copy-Item (Join-Path $PSScriptRoot 'camera_floor_tests.odin') $Stage -Force
 Copy-Item (Join-Path $PSScriptRoot 'movement_cycle_tests.odin') $Stage -Force
-& $Odin run $Stage "-out:$Root\bin\wallrun-tests.exe" -o:minimal
+Copy-Item (Join-Path $PSScriptRoot 'air_jump_tests.odin') $Stage -Force
+if ($AirJumpOnly) {
+    & $Odin run $Stage "-out:$Root\bin\air-jump-tests.exe" -define:AIR_JUMP_TESTS=true -o:minimal
+} else {
+    & $Odin run $Stage "-out:$Root\bin\wallrun-tests.exe" -define:AIR_JUMP_COUNT=0 -o:minimal
+}
 if ($LASTEXITCODE -ne 0) { throw 'Wall-run behavioral tests failed' }
-if ($OreFast) {
-    & $Odin run $Stage "-out:$Root\bin\wallrun-fast-tests.exe" -define:WALLRUN_COURSE=true -define:WALLRUN_GEOMETRY_DEMO=6 -define:WALLRUN_ORE_FAST_DEMO=true "-define:WALLRUN_ORE_SEAM_DEMO=$($OreSeam.IsPresent.ToString().ToLower())" "-define:WALLRUN_ORE_REVERSE_DEMO=$($OreReverse.IsPresent.ToString().ToLower())" -o:minimal
+if (-not $AirJumpOnly) {
+    & $Odin run $Stage "-out:$Root\bin\air-jump-tests.exe" -define:AIR_JUMP_TESTS=true -o:minimal
+    if ($LASTEXITCODE -ne 0) { throw 'Air-jump behavioral tests failed' }
+}
+if ($OreFast -and -not $AirJumpOnly) {
+    & $Odin run $Stage "-out:$Root\bin\wallrun-fast-tests.exe" -define:AIR_JUMP_COUNT=0 -define:WALLRUN_COURSE=true -define:WALLRUN_GEOMETRY_DEMO=6 -define:WALLRUN_ORE_FAST_DEMO=true "-define:WALLRUN_ORE_SEAM_DEMO=$($OreSeam.IsPresent.ToString().ToLower())" "-define:WALLRUN_ORE_REVERSE_DEMO=$($OreReverse.IsPresent.ToString().ToLower())" -o:minimal
     if ($LASTEXITCODE -ne 0) { throw 'Fast ore course behavioral test failed' }
 }
-& (Join-Path $PSScriptRoot 'run_server_movement_inputs.ps1')
+if (-not $AirJumpOnly) { & (Join-Path $PSScriptRoot 'run_server_movement_inputs.ps1') }
 if ($BuildGame) {
     $env:ODIN_ROOT = $OdinRoot
     if (-not $env:GLSLANG) { $env:GLSLANG = [Environment]::GetEnvironmentVariable('GLSLANG','User') }
@@ -71,6 +84,7 @@ if ($BuildGame) {
             & (Join-Path $Root 'shaders\vk\compile.ps1') -OutDir (Join-Path $Dest 'spv')
         }
         $AutoFlags = @()
+        $AutoFlags += "-define:AIR_JUMP_COUNT=$AirJumps"
         $AutoFlags += "-define:WALLRUN_TUNNEL_DEMO=$($Tunnel.IsPresent.ToString().ToLower())"
         $AutoFlags += "-define:WALLRUN_SLIDE_CYCLE_COURSE=$($SlideCycle.IsPresent.ToString().ToLower())"
         $AutoFlags += "-define:WALLRUN_GEOMETRY_DEMO=$GeometryId"

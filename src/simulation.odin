@@ -39,7 +39,7 @@ CHARACTER_JUMP_VELOCITY :: f32(6.6)
 // late costs a little, a lot late costs most of it.
 //
 // Jumping takes a press, not a held key, so holding Space jumps once and then
-// lands and grips like anyone else. Layered on top is one piece of grace: a
+// lands and grips like anyone else. After the air-jump budget is spent, a
 // press up to HOP_GRACE_TICKS before touchdown is held over and fires the
 // moment the feet arrive, so an early press is not a lost one.
 //
@@ -68,12 +68,12 @@ FALL_DAMAGE_PER_MPS :: f32(6.0)   // health per m/s past it
 HOP_SAFE_SPEED      :: f32(8.0)   // m/s horizontal: sprint pace lands free
 HOP_DAMAGE_PER_MPS  :: f32(1.2)   // health per m/s past it
 
-// Bunny-hop bookkeeping. Small on purpose: it rides the snapshot to its owner
-// as one byte.
+// Jump timing and spent air jumps are replayed from the owner's snapshot.
 Hop_State :: struct {
 	jump_held:    bool, // jump was down last tick, so a press is the edge
 	buffer_ticks: u8,   // counts down from HOP_GRACE_TICKS + 1 after a press
 	ground_ticks: u8,   // ticks since touchdown, saturating; 0 while airborne
+	air_jumps_used: u8, // reset on landing or a new wall run; holding jump cannot spend it
 }
 
 HOP_GROUND_TICKS_MAX :: 15
@@ -116,8 +116,8 @@ simulate_character_step :: proc(char: ^Character_State, input: Input_State, dt: 
 	}
 	char.landing = {}
 
-	// A press is the edge, not the key being down. It waits in the buffer
-	// for up to HOP_GRACE_TICKS for ground or wall contact to jump from.
+	// A press is the edge, not the held key. Contacts resolve before air jumps;
+	// an unspent press can wait for ground/wall contact for HOP_GRACE_TICKS.
 	pressed := input.jump && !char.hop.jump_held
 	char.hop.jump_held = input.jump
 	if pressed {
@@ -133,14 +133,29 @@ simulate_character_step :: proc(char: ^Character_State, input: Input_State, dt: 
 		char.sprint_active = false
 		char.hop.buffer_ticks = 0
 		char.hop.ground_ticks = 0
+		char.hop.air_jumps_used = 0
 		return
 	}
 
+	if char.on_ground { char.hop.air_jumps_used=0 }
 	slide_tick(char,input)
 	wallrun_tick(char, input, pressed, dt)
 	simulate_character_move_xy(char, input, dt)
 	simulate_character_move_z(char, input, dt)
+	// Resolve ground/wall contact first. Those jumps consume the press buffer,
+	// so one press cannot launch twice. With no contact, a fresh press spends
+	// an air jump immediately; an exhausted budget keeps normal buffering.
+	character_air_jump(char,pressed)
 	slide_stance(char,input)
+}
+
+character_air_jump :: proc(char:^Character_State, pressed:bool) {
+	if !pressed || char.dead || char.on_ground || char.wallrun.active ||
+	   char.hop.buffer_ticks==0 || char.hop.air_jumps_used>=AIR_JUMP.max_jumps { return }
+	char.vel.z=max(char.vel.z,AIR_JUMP.up_speed)
+	char.hop.air_jumps_used+=1
+	char.hop.buffer_ticks=0
+	char.hop.ground_ticks=0
 }
 
 @(private)
@@ -315,6 +330,7 @@ simulate_character_move_z :: proc(char: ^Character_State, input: Input_State, dt
 @(private)
 character_touchdown :: proc(char: ^Character_State) {
 	char.wallrun = {}
+	char.hop.air_jumps_used=0
 	char.landing = Landing{
 		fall_speed = max(-char.vel.z, 0),
 		run_speed  = math.sqrt(char.vel.x * char.vel.x + char.vel.y * char.vel.y),

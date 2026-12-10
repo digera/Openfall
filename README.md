@@ -103,7 +103,7 @@ $env:BOTS_PER_TEAM = "3"
 | WASD | Walk |
 | Shift | Sprint (drains stamina) |
 | Ctrl | Crouch; at speed, enter a slide. Jump out to keep momentum. |
-| Space | Jump. Press it again as your feet touch down to bunny-hop and keep your speed (see Movement) |
+| Space | Jump; release and press again for one extra air jump. Wall contact takes priority. |
 | E | Gust: drop a wind rune a stride ahead that throws whoever steps on it |
 | 1–5 | Select spell (Missile / Orb / Lance / Bolt / Thunder) |
 | Z / X / C | Stamina to mana / health to stamina / hold to wind Friendly Heal |
@@ -124,19 +124,27 @@ Opening the menu lets go of every control: movement, aim lock, the current charg
 
 ## Movement
 
-Wall running and sliding share tuning in `src/movement_config.odin`. Approach a
+Wall running, air jumps and sliding share tuning in `src/movement_config.odin`. Approach a
 wall at an angle while airborne to run along it; Space pushes outward and forward.
 The departed wall briefly locks out, while the opposite wall is immediately
 eligible. Ctrl enters a slide at speed or crouches when slow; standing requires
 clearance. A slide jump retains horizontal speed.
 
+One extra air jump is available by default. Release and press Space in midair;
+landing or entering a new wall run refreshes it. Ground jumps, wall jumps and
+wall grace take priority. Air jumps keep horizontal speed and preserve stronger
+upward launches. Once the extra jump is spent, early presses still buffer for
+ground or wall contact. The debug overlay shows the remaining air jumps.
+
 For the dedicated parallel/angled/short-wall, corner and low-tunnel course, run
 `./tests/play_wallrun_course.ps1`. Behavioral and graphical verification commands
-and pass-by-pass results are in [WALLRUN_NOTES.md](WALLRUN_NOTES.md).
+and pass-by-pass results are in [WALLRUN_NOTES.md](WALLRUN_NOTES.md). See
+[the movement implementation guide](docs/MOVEMENT.md) for the PR review map
+and focused checks.
 
-Speed is something you pick up and then fight to keep. Nothing on the ground makes you faster than a sprint (7.8 m/s). A Gust rune, an Arcane Orb blast or a knockback throws you faster, and the rules below decide how much of that you keep. The cap is 30 m/s.
+Speed comes from movement boosts and external impulses. Wall entries, wall jumps and slides add small capped boosts; Gust runes, Arcane Orb blasts and knockbacks can add more. Air jumps preserve horizontal momentum. The horizontal cap is 30 m/s.
 
-**Bunny hopping.** There is no bunny-hop rule; the hop falls out of when your feet grip. You count as landed the moment you touch down: you can jump, and the landing is charged. But friction only takes hold after 50 ms (three ticks) of contact. Jump inside that gap and friction never runs, so all of your speed carries into the next jump. Jump after it and you keep whatever the grip has not taken yet: one tick of grip keeps about three quarters of your speed above a walk, three ticks keeps under half, and much later you are at a walk. Jumping takes a fresh press, so holding Space jumps once and then lands and grips like anyone else. On top of that sits one piece of grace: a press up to 50 ms *before* touchdown waits and fires the moment your feet arrive, so an early press is not a lost one. The two windows are `HOP_SETTLE_TICKS` and `HOP_GRACE_TICKS` in `src/simulation.odin`.
+**Bunny hopping.** There is no bunny-hop rule; the hop falls out of when your feet grip. You count as landed the moment you touch down: you can jump, and the landing is charged. But friction only takes hold after 50 ms (three ticks) of contact. Jump inside that gap and friction never runs, so all of your speed carries into the next jump. Jump after it and you keep whatever the grip has not taken yet: one tick of grip keeps about three quarters of your speed above a walk, three ticks keeps under half, and much later you are at a walk. Jumping takes a fresh press, so holding Space jumps once and then lands and grips like anyone else. Once the extra air jump has been spent, a press up to 50 ms *before* touchdown waits and fires the moment your feet arrive, so an early press is not a lost one. The two windows are `HOP_SETTLE_TICKS` and `HOP_GRACE_TICKS` in `src/simulation.odin`.
 
 **Air control.** Below run speed the air works as it always did. Above it, strafing bends your heading without bleeding speed, so a hop chain can be steered round a corner. Pulling straight back against your momentum is the only way to shed it in the air.
 
@@ -146,7 +154,7 @@ Speed is something you pick up and then fight to keep. Nothing on the ground mak
 
 **Rocket jumping.** An Arcane Orb blast throws everyone it reaches in three dimensions, you included. Enemies take the full blast and the throw: 20 m/s at the centre, falling off with distance, so an orb at someone's feet puts them several metres away and airborne. You take 30% of the splash damage and 75% of the throw. An orb aimed at your own feet costs about 12 HP, lifts you about 4.6 m (onto a crate, or with a jump first, onto a pillar at 7.4 m), and lands hard enough to cost another 20 HP or so. Allies are never touched.
 
-The hop timing is simulated identically on both ends. Your own hop state rides the snapshot back to you as one byte, so a correction replays your hops exactly as the server ran them.
+The hop timing is simulated identically on both ends. Your own jump timing and spent air jumps ride the snapshot back to you as two bytes, so a correction replays your hops exactly as the server ran them.
 
 ## Combat
 
