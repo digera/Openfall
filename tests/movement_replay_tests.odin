@@ -1,0 +1,75 @@
+package main
+
+import "core:math"
+import "core:fmt"
+
+// Client_World contains large tower buffers, so keep the fixture off the stack.
+movement_wire_world: Client_World
+
+movement_test_snapshot :: proc(c: Character_State, tick: u32) -> Server_Snapshot_Packet {
+	p:=Server_Snapshot_Packet{tick_id=tick,ack_input_tick=tick,entity_count=1,
+		local_hop=c.hop,local_wallrun=c.wallrun,local_slide=c.slide}
+	p.entities[0]={id=1,team=.Alpha,pos=c.pos,vel=c.vel,yaw=c.yaw,pitch=c.pitch,
+		on_ground=c.on_ground,health=c.health,mana=c.mana,stamina=c.stamina,
+		sprint_active=c.sprint_active,slow_ticks=c.slow_ticks,dead=c.dead,
+		carrying_ore=c.carrying_ore,crouched=c.slide.crouched,sliding=c.slide.active}
+	return p
+}
+
+test_movement_wire_replay :: proc() {
+	for route in 0..<3 {
+		c:=runner()
+		if route==0 {
+			test_map(); world_solid_boxes[1]={center={0,2,10},half={100,0.5,10}}
+		} else if route==1 {
+			test_map(); world_solid_boxes[0]={center={5,0,1.6},half={2,2,0.3}}
+			c.pos={0,0,0}; c.on_ground=true; c.vel={12,0,0}
+		} else {
+			world_map_init(); c.pos=team_spawn_position(.Alpha,0); c.vel={}; c.on_ground=true
+		}
+		world:=&movement_wire_world; world^={}; world.local_entity_id=1
+		client_prediction_reconcile(&world.prediction,0,c)
+		history:[32]Character_State
+		history[0]=c
+		buf:[MAX_PACKET_SIZE]u8
+		last_normal:=vec3{0,1,0}
+		max_error:f32=0
+		wall_ticks,slide_ticks:int
+		angle:f32=0; yaw:=team_spawn_yaw(.Alpha)
+		for tick in 1..=600 {
+			input:Input_State
+			if route==0 {
+				if c.wallrun.active { last_normal=c.wallrun.normal; wall_ticks+=1 }
+				input={move_fwd=1,yaw=c.wallrun.active ? 0 : (last_normal.y>0 ? 0.6 : -0.6),jump=c.wallrun.active && c.wallrun.ticks>=18}
+				if tick==1 { input.yaw=-0.1 }
+			} else if route==1 {
+				input={move_fwd=1,crouch=tick<30,yaw=0}
+				if c.slide.active { slide_ticks+=1 }
+			} else {
+				angle+=0.03; yaw=wrap_angle(yaw+0.01)
+				input={move_fwd=math.cos(angle),move_str=math.sin(angle),yaw=yaw,jump=(tick-1)%120==0}
+			}
+			q:=input_quantize(input)
+			ip:=Client_Input_Packet{count=1,newest_tick=u32(tick)}; ip.inputs[0]=q
+			n:=serialize_client_input(&ip,buf[:]); decoded_input,input_ok:=deserialize_client_input(buf[:n])
+			assert(input_ok && decoded_input.inputs[0]==q,"predicted input must equal actual wire input")
+			simulate_character_step(&c,decoded_input.inputs[0],SIMULATION_DT)
+			history[tick%32]=c
+			client_prediction_step(&world.prediction,u32(tick),q)
+			if tick>6 && tick%3==0 {
+				ack:=tick-6
+				p:=movement_test_snapshot(history[ack%32],u32(ack))
+				n=serialize_server_snapshot(&p,buf[:]); decoded,ok:=deserialize_server_snapshot(buf[:n])
+				assert(ok,"full movement snapshot must decode")
+				world.local_time=f64(tick)/60
+				client_world_apply_snapshot(world,&decoded)
+			}
+			max_error=max(max_error,len_vec3(world.prediction.predicted_char.pos-c.pos))
+		}
+		fmt.printf("[Replay] route=%d max_error=%.8f corrections=%d walls=%d slides=%d\n",route,max_error,world.prediction.mispredict_count,wall_ticks,slide_ticks)
+		expect(max_error<0.00001 && world.prediction.mispredict_count==0,"full serialized movement snapshot replays without positional drift")
+		expect(world.prediction.predicted_char.wallrun==c.wallrun && world.prediction.predicted_char.slide==c.slide && world.prediction.predicted_char.hop==c.hop,"full snapshot retains all movement timing state")
+		if route==0 { expect(wall_ticks>10,"wire replay exercises wall runs and jumps") }
+		if route==1 { expect(slide_ticks>10 && c.pos.x>8 && !c.slide.crouched,"wire replay exercises slide and blocked stand-up") }
+	}
+}
