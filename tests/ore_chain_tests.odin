@@ -8,6 +8,7 @@ test_ore_physical_chains :: proc() {
 	g_towers=&movement_ore_world
 	speeds:=[3]f32{8,18,30}; directions:=[2]f32{1,-1}; flights:=[3]int{6,10,14}
 	cases,failures,replay_failures:int
+	buffer_cases,buffer_failures,buffer_replay_failures:int
 	for speed in speeds { for direction in directions { for flight in flights { for angle_index in 0..<16 {
 		movement_ore_world={count=1}
 		t:=&movement_ore_world.towers[0]
@@ -44,7 +45,7 @@ test_ore_physical_chains :: proc() {
 		history[2]=c; client_prediction_step(&world.prediction,2,jump_input)
 		assert(len_vec3(c.pos-planned.pos)<0.00001 && len_vec3(c.vel-planned.vel)<0.00001,"target core must not alter the launch")
 		pace:=wallrun_speed(c.vel); launch_yaw:=math.atan2(c.vel.y,c.vel.x)
-		attached_ticks,air_ticks:int; chained,jumped_again,clear,locked,kept_speed:=false,false,true,false,true
+		attached_ticks,air_ticks,arrival_tick:int; chained,jumped_again,clear,locked,kept_speed:=false,false,true,false,true
 		for tick in 1..=32 {
 			was_attached:=c.wallrun.active
 			depart_normal:=c.wallrun.normal
@@ -73,6 +74,7 @@ test_ore_physical_chains :: proc() {
 			clear=clear && !simulate_character_blocked(c.pos) && !c.on_ground
 			if c.wallrun.active {
 				if !chained {
+					arrival_tick=tick
 					chained=c.wallrun.surface==u8(NUM_SOLID_BOXES+2)
 					locked=c.wallrun.lock_ticks>0 && c.wallrun.locked_surfaces==(u32(1)<<NUM_SOLID_BOXES)
 					kept_speed=wallrun_speed(c.vel)>=min(pace+WALLRUN.entry_boost,CHARACTER_MAX_SPEED)-0.01
@@ -90,12 +92,66 @@ test_ore_physical_chains :: proc() {
 			failures+=1
 		}
 		if !replay_exact || delivered==0 || skipped==0 { replay_failures+=1 }
+		if flight>=10 {
+			n,bad,replay_bad:=test_ore_buffered_transfer(planned,arrival_tick)
+			buffer_cases+=n; buffer_failures+=bad; buffer_replay_failures+=replay_bad
+		}
 		cases+=1
 	} } } }
 	fmt.printf("[Ore physical chains] cases=%d failures=%d replay_failures=%d\n",cases,failures,replay_failures)
 	expect(cases==288 && failures==0,"airborne travel chains onto a separate curved core during lockout, preserves momentum and jumps again")
 	expect(replay_failures==0,"physical curved chains replay exact movement through delayed duplicated and reordered snapshots")
+	fmt.printf("[Ore buffered transfers] cases=%d failures=%d replay_failures=%d\n",buffer_cases,buffer_failures,buffer_replay_failures)
+	expect(buffer_cases==960 && buffer_failures==0,"fresh early presses jump once on chained curved contact; expired held presses remain attached without another jump")
+	expect(buffer_replay_failures==0,"buffered curved transfers replay exact buffered input and replacement locks after delayed reordered snapshots")
 	test_ore_chain_course()
+}
+
+test_ore_buffered_transfer :: proc(launch: Character_State, arrival: int) -> (cases,failures,replay_failures: int) {
+	assert(arrival>int(HOP_GRACE_TICKS)+2,"buffer fixture must release the first jump before pressing again")
+	for early in 0..=int(HOP_GRACE_TICKS)+1 {
+		press:=arrival-early
+		c:=launch; launch_yaw:=math.atan2(c.vel.y,c.vel.x); pace:=wallrun_speed(c.vel)
+		world:=&movement_wire_world; world^={}; world.local_entity_id=1
+		client_prediction_reconcile(&world.prediction,0,c)
+		history:[64]Character_State; history[0]=c
+		valid:=early<=int(HOP_GRACE_TICKS); correct:=true
+		for tick in 1..=arrival+3 {
+			input:=input_quantize(Input_State{move_fwd=1,yaw=(c.wallrun.active || tick>arrival) ? math.atan2(c.vel.y,c.vel.x) : launch_yaw,jump=tick>=press})
+			simulate_character_step(&c,input,SIMULATION_DT)
+			client_prediction_step(&world.prediction,u32(tick),input); history[tick]=c
+			correct=correct && !simulate_character_blocked(c.pos) && !c.on_ground
+			if tick<arrival {
+				correct=correct && !c.wallrun.active && c.wallrun.locked_surfaces==(u32(1)<<NUM_SOLID_BOXES)
+			}
+			if tick==press { correct=correct && c.hop.jump_held && (tick==arrival || c.hop.buffer_ticks==HOP_GRACE_TICKS+1) }
+			if tick==arrival {
+				correct=correct && c.wallrun.surface==u8(NUM_SOLID_BOXES+2) && c.wallrun.ticks==1 && c.hop.buffer_ticks==0
+				if valid {
+					correct=correct && !c.wallrun.active && c.wallrun.grace_ticks==0 && c.wallrun.lock_ticks==WALLRUN.lock_ticks && c.vel.z>0 && c.wallrun.locked_surfaces==(u32(1)<<uint(NUM_SOLID_BOXES+1)) && dot_vec3(c.vel,c.wallrun.locked_normal)>wallrun_speed(c.vel)*0.5 && abs(wallrun_speed(c.vel)-min(pace+WALLRUN.entry_boost+WALLRUN.jump_boost,CHARACTER_MAX_SPEED))<0.01
+				} else { correct=correct && c.wallrun.active && c.wallrun.lock_ticks>0 && c.wallrun.locked_surfaces==(u32(1)<<NUM_SOLID_BOXES) && abs(wallrun_speed(c.vel)-min(pace+WALLRUN.entry_boost,CHARACTER_MAX_SPEED))<0.01 }
+			}
+			if tick>arrival {
+				correct=correct && c.hop.jump_held && c.hop.buffer_ticks==0 && c.wallrun.active== !valid
+				if valid { correct=correct && c.wallrun.ticks==1 && c.wallrun.lock_ticks==WALLRUN.lock_ticks-u8(tick-arrival) }
+			}
+		}
+		if !correct {
+			if failures==0 { fmt.printf("[Ore buffered failure] pace=%.2f early=%d arrival=%d active=%v ticks=%d lock=%d speed=%.3f\n",pace,early,arrival,c.wallrun.active,c.wallrun.ticks,c.wallrun.lock_ticks,wallrun_speed(c.vel)) }
+			failures+=1
+		}
+		world.local_time=f64(arrival+3)*f64(SIMULATION_DT)
+		buf:[MAX_PACKET_SIZE]u8; acks:=[4]int{press,arrival,press,arrival}
+		for ack in acks {
+			snapshot:=movement_test_snapshot(history[ack],u32(ack))
+			n:=serialize_server_snapshot(&snapshot,buf[:]); decoded,ok:=deserialize_server_snapshot(buf[:n]); assert(ok)
+			client_world_apply_snapshot(world,&decoded)
+			p:=world.prediction.predicted_char
+			if len_vec3(p.pos-c.pos)>0.00001 || len_vec3(p.vel-c.vel)>0.00001 || p.wallrun!=c.wallrun || p.hop!=c.hop || world.prediction.mispredict_count!=0 { replay_failures+=1; break }
+		}
+		cases+=1
+	}
+	return
 }
 
 test_ore_chain_course :: proc() {

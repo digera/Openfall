@@ -63,6 +63,8 @@ the planned departure. The default timing is `NextTick`.
 Use `-OreChain` with `-Geometry Ore` for the three-core course, adding `-Autoplay`
 for the live chain check. This course uses ordinary sprint momentum and cannot
 combine with the other ore variants.
+Add `-OreChainBuffer` to an autoplay OreChain build to press jump three ticks
+before the final contact and verify a same-tick entry/jump while Space stays held.
 The ordinary test runner also runs `./tests/run_server_movement_inputs.ps1`,
 which checks the real server queue against redundant missing input packets.
 `./tests/check_movement_tuning.ps1` runs the behavioral suite and checks that
@@ -1595,3 +1597,38 @@ Remaining: buffered jump presses just before the second/third curved contact,
 where attachment and departure can occur inside the same swept tick while the
 previous core's lock is still active. Native visual feel remains unverified due
 the documented Windows desktop access failure.
+
+## Pass 51 — buffered presses on chained curved contact
+
+Remaining from pass 50: the chain only jumped after spending three ticks on
+each core. Added 960 buffered-transfer cases across 8/18/30 m/s, 16 orientations,
+both directions and two physical gap lengths. They press on arrival, one/two/
+three ticks before it, or four ticks before it (expired), after releasing the
+previous jump. Every valid press must enter and jump in the same tick, consume
+the buffer, retain momentum plus the one-time entry/jump boosts, and replace the
+preceding core's active lock. An expired held press must attach without jumping.
+Keeping Space held for three more ticks cannot jump again or restart lockout.
+
+Each buffered/expired scenario also delivers the actual press and contact
+snapshots late, followed by an older press and duplicate contact. Replayed
+position, velocity, wall state and hop timing remain exact without corrections.
+All cases pass with the existing controller; no movement changes were needed.
+
+Added the explicit OreChainBuffer live variant. It selects the early press by
+forecasting ordinary contact on a copied character, leaving actual movement to
+the normal input/prediction/server path. The live test checks the buffer and old
+lock each intervening tick, same-tick entry/jump on the third core, new lock,
+outward velocity, speed and the subsequent held press. Normal manual controls
+and gameplay do not run this fixture code.
+
+Verification: 719 checks pass, including all 960 cases and the server input-loss
+test. The actual Vulkan client with 5% packet loss pressed three ticks early and
+reported same_tick_launch=true and replaced_lock=true at 11.932 m/s. It completed
+all three jumps with 20 airborne transfer ticks, six observed attached ticks,
+0.2% corrections, clear camera/hull checks and empty stderr. Normal server,
+Vulkan and headless builds, package checks and diff checks passed. Changes are
+confined to behavioral tests, opt-in autoplay and these notes.
+
+Remaining: retry native visual inspection of the extended course and examine
+camera easing across near-instant buffered transfers. Native visual feel is
+still unverified due the previously documented Windows desktop access failure.
