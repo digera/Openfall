@@ -188,7 +188,9 @@ wallrun_interrupt :: proc(char: ^Character_State) {
 }
 
 wallrun_roll_target :: proc(w: Wallrun_State, yaw: f32) -> f32 {
-	return w.active ? dot_vec3(w.normal, camera_right(yaw))*WALLRUN.tilt_radians : 0
+	// camera_view_basis tilts up toward -right for positive roll. The camera's
+	// up vector must lean along the outward normal, away from the contacted wall.
+	return w.active ? -dot_vec3(w.normal, camera_right(yaw))*WALLRUN.tilt_radians : 0
 }
 
 wallrun_roll_step :: proc(current: f32, w: Wallrun_State, yaw, dt: f32) -> f32 {

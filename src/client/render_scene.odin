@@ -167,18 +167,8 @@ render_scene_build :: proc(scene: ^Render_Scene, sb: ^Scene_Builder, gc: ^Game_C
 	}
 	pitch = clampf(pitch - fx.cast_kick + math.sin(fx.bob_phase * 2.0) * 0.003 * fx.bob_amount, -CAM_PITCH_MAX - 0.1, CAM_PITCH_MAX + 0.1)
 
-	fwd := camera_forward(yaw, pitch)
-	up := norm_vec3(cross_vec3(right, fwd))
-	// Roll
-	roll := fx.roll + fx.wall_roll
-	if abs(roll) > 1e-5 {
-		c := math.cos(roll)
-		s := math.sin(roll)
-		nr := right * c + up * s
-		nu := up * c - right * s
-		right = nr
-		up = nu
-	}
+	view_right, up, fwd := camera_view_basis(yaw,pitch,fx.roll+fx.wall_roll)
+	right = view_right
 
 	fov := CAM_FOV_DEG + fx.fov_kick * 9.0 + fx.sprint_blend * 5.0
 	half_h := math.tan(fov * math.PI / 360.0)
