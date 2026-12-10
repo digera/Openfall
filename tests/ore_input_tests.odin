@@ -8,7 +8,7 @@ test_ore_substep_input :: proc(reverse: bool = false) {
 	movement_ore_world={count=1}; wallrun_ore_course_init(&movement_ore_world)
 	movement_ore_world.towers[0].base={}; g_towers=&movement_ore_world
 	speeds:=[3]f32{8,18,30}; directions:=[2]f32{1,-1}
-	cases,release_failures,jump_failures:int
+	cases,release_failures,jump_failures,replay_failures:int
 	for speed in speeds { for direction in directions { for angle_index in 0..<16 {
 		angle:=f32(angle_index)*math.PI/8
 		n:=vec3{math.cos(angle),math.sin(angle),0}; tangent:=vec3{-n.y,n.x,0}*direction
@@ -48,13 +48,42 @@ test_ore_substep_input :: proc(reverse: bool = false) {
 		before:=c
 		simulate_character_step(&c,input,SIMULATION_DT)
 		if c.wallrun.active || c.wallrun.grace_ticks!=WALLRUN.grace_ticks || c.wallrun.lock_ticks!=WALLRUN.lock_ticks || c.wallrun.ticks!=before.wallrun.ticks+1 || dot_vec3(c.wallrun.normal,next_n)<0.9999 || wallrun_speed(c.vel-before.vel)>0.002 || wallrun_speed(c.pos-(before.pos+before.vel*SIMULATION_DT))>0.002 || simulate_character_blocked(c.pos) { release_failures+=1 }
+		released:=c; release_input:=input
 		input.jump=true
 		if reverse { input.yaw=entry_input.yaw }
 		simulate_character_step(&c,input,SIMULATION_DT)
 		if c.wallrun.active || c.wallrun.grace_ticks!=0 || c.hop.buffer_ticks!=0 || c.vel.z<=0 || dot_vec3(c.wallrun.locked_normal,next_n)<0.9999 || dot_vec3(c.vel,next_n)<wallrun_speed(c.vel)*0.5 || wallrun_speed(c.vel)<min(pace+WALLRUN.jump_boost,CHARACTER_MAX_SPEED)-0.01 || simulate_character_blocked(c.pos) { jump_failures+=1 }
+		if !ore_input_replay(before,released,c,release_input,input) { replay_failures+=1 }
 		cases+=1
 	} } }
-	fmt.printf("[Ore substep input] reverse=%v cases=%d release_failures=%d jump_failures=%d\n",reverse,cases,release_failures,jump_failures)
+	fmt.printf("[Ore substep input] reverse=%v cases=%d release_failures=%d jump_failures=%d replay_failures=%d\n",reverse,cases,release_failures,jump_failures,replay_failures)
 	expect(cases==(reverse ? 8 : 88) && release_failures==0,"new outward or reverse input during a curved sweep releases before steering and preserves free travel")
 	expect(jump_failures==0,"substep input release supplies the actual departure normal to the following grace jump")
+	expect(replay_failures==0,"delayed serialized release and grace-jump snapshots replay exact movement, including duplicate and reordered delivery")
+}
+
+ore_input_replay :: proc(before,released,jumped: Character_State, release_input,jump_input: Input_State) -> bool {
+	world:=&movement_wire_world; world^={}; world.local_entity_id=1
+	client_prediction_reconcile(&world.prediction,0,before)
+	client_prediction_step(&world.prediction,1,release_input)
+	client_prediction_step(&world.prediction,2,jump_input)
+	c:=jumped
+	for tick in 3..=12 {
+		simulate_character_step(&c,{},SIMULATION_DT)
+		client_prediction_step(&world.prediction,u32(tick),{})
+	}
+	world.local_time=12*f64(SIMULATION_DT)
+	buffer:[MAX_PACKET_SIZE]u8
+	// Release arrives ten ticks late, then the jump, a duplicate and the
+	// older release. Both acknowledged states must replay the same outcome.
+	acks:=[4]u32{1,2,2,1}
+	for ack in acks {
+		snapshot:=movement_test_snapshot(ack==1 ? released : jumped,ack)
+		n:=serialize_server_snapshot(&snapshot,buffer[:]); decoded,ok:=deserialize_server_snapshot(buffer[:n])
+		assert(ok)
+		client_world_apply_snapshot(world,&decoded)
+		p:=world.prediction.predicted_char
+		if len_vec3(p.pos-c.pos)>0.00001 || len_vec3(p.vel-c.vel)>0.00001 || p.wallrun!=c.wallrun || p.hop!=c.hop || p.slide!=c.slide || world.prediction.mispredict_count!=0 { return false }
+	}
+	return true
 }
