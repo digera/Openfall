@@ -58,6 +58,7 @@ client_hud_draw :: proc(gc: ^Game_Client, cols, rows: f32) {
 		           state, wallrun_speed(c.vel), w.normal.x, w.normal.y, f32(w.ticks)*SIMULATION_DT, w.lock_ticks, w.grace_ticks)
 		hud_printf("slide %.2fs  boost cooldown %.2fs  jump buffer %d  Z speed %.2f m/s  Ctrl crouch/slide, Space jump\n",
 		           f32(c.slide.ticks)*SIMULATION_DT,f32(c.slide.cooldown)*SIMULATION_DT,c.hop.buffer_ticks,c.vel.z)
+		hud_printf("camera bank %.2f deg  (wall %.2f / strafe %.2f)\n",(gc.fx.roll+gc.fx.wall_roll)*180/PI_F32,gc.fx.wall_roll*180/PI_F32,gc.fx.roll*180/PI_F32)
 		when WALLRUN_COURSE { hud_puts("COURSE: south parallel / east angled + short / north corner / west bend + segments\n") }
 		when WALLRUN_GEOMETRY_DEMO==6 {
 			when WALLRUN_ORE_CHAIN_DEMO { hud_puts("ORE CHAIN: sprint north onto the first core, then chain jumps across all three cores\n") }
