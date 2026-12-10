@@ -221,7 +221,7 @@ simulate_character_move_xy :: proc(char: ^Character_State, input: Input_State, d
 		wish_pace := len_vec3(wish)
 		heading := pace > 1e-3 ? vel_xy * (1.0 / pace) : vec3{}
 		wish_dir := wish_pace > 1e-3 ? wish * (1.0 / wish_pace) : vec3{}
-		if pace > wish_pace && dot_vec3(heading, wish_dir) > -0.25 {
+		if pace > wish_pace && dot_vec3(heading, wish_dir) >= WALLRUN.reverse_dot {
 			// Faster than legs could go: the air steers the heading and
 			// keeps the pace. Straight back is the only way to shed it.
 			k := min(CHARACTER_AIR_TURN * dt, 1.0)
