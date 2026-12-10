@@ -1759,3 +1759,42 @@ Remaining: grazing clearance on curved ore and floor-union boundaries still
 uses the sampled sweep. An occluded correction may necessarily shorten visual
 interpolation to retain collision safety. Native visual feel remains unverified
 because Windows desktop activation is denied, as rechecked in pass 52.
+
+## Pass 55 — camera correction clearance on curved ore
+
+Remaining from pass 54: the fixed-distance camera sweep could still skip a
+shallow curved clearance intersection. The initial 768-path core/sphere matrix
+reproduced 256 such misses. Added analytic intervals for exposed padded cores
+and live padded node spheres, clipped to the same tower bound as point
+occupancy. Sphere intersection arithmetic uses f64 to reduce cancellation;
+positions remain f32. The camera chooses the earliest static-box or ore
+intersection before its normal occupancy sweep and bisection. This adjacent
+camera work protects wall-running interpolation around curved cover without
+changing physical collision, tower damage or network state.
+
+Expanded coverage to 2,304 grazing paths: both core and sphere shapes, 16
+directions, both travel signs, four depths, three offsets and three translated/
+rotated tower poses. Clear-path and destroyed-tower controls retain their exact
+desired eye positions. Additional tests cover vertical core caps, tower-bound
+clipping of nodes, hidden cores, dead node holes and static-wall/ore ordering.
+
+Precision limit: a 0.02 mm-deep graze at x=130 m is only about one f32 world
+coordinate ULP deep. Actual point occupancy toggles across neighbouring grid
+cells; its first blocked sample can differ from the bisected clear eye by
+3.0212 mm along the tangent. The test retains these cases with an explicit
+4 mm contact-position tolerance and requires the returned eye to be free.
+Every other case must agree within 1 mm. The boundary oracle densely samples
+actual occupancy at 0.025 mm spacing around the ideal chord, independently of
+the production interval calculation. This is a clearance-margin precision
+limit, not evidence of crossing the unpadded rendered core or sphere.
+
+Verification: all 765 movement checks and server input-loss checks pass. The
+actual Vulkan buffered three-core course passed with 5% loss: three entries,
+three jumps, two transfers during lockout, 20 airborne transit ticks and
+11.932 m/s after the final buffered launch. Camera/hull assertions remained
+clear, corrections were 0.2%, and client/server stderr was empty. Normal server,
+Vulkan and headless builds, package checks and staged diff checks passed.
+
+Remaining: the walkable floor union still relies on spaced camera samples;
+short gaps or concave boundaries may need interval coverage too. Native visual
+feel remains unverified because desktop activation is denied.
