@@ -26,6 +26,10 @@ For live geometry checks, add `-Geometry Angle`, `-Geometry Short`, or
 `-Geometry Corner` to the autoplay build command, then run the same smoke runner.
 After a normal corridor autoplay build, `./tests/run_wallrun_game.ps1 -Clients 2 -PacketLoss`
 also checks that both clients observe remote crouch/slide state and stance easing.
+Add `-RemoteGaps` to the autoplay build to withhold remote records for 20 ticks
+every two seconds; run with two clients to verify capped extrapolation/recovery.
+`./tests/check_movement_tuning.ps1` runs the behavioral suite and checks that
+invalid movement tuning fails compilation, restoring its staging copy afterward.
 
 ## Pass 1 — shared movement and playable course
 
@@ -768,3 +772,31 @@ and rendered course have not had a successful recent visual inspection because
 native desktop capture/input previously failed. Retry that explicit validation
 path and keep any limitation visible rather than calling automated state checks
 a visual playtest.
+
+## Pass 29 — tuning safeguards and a repeated visual-access check
+
+Visual attempt: the playable course rebuilt after all 348 checks and reached
+its Vulkan lobby. Native activation failed twice, including refreshed window
+selection, with `GetCursorPos failed: Access is denied (0x80070005)`. No visual
+movement claim is made. The owned client was deliberately terminated after the
+failure; its launcher reported exit -1 and cleaned up its server/port. That was
+controlled cleanup, not a spontaneous game crash. No desktop permissions changed.
+
+Independent improvement: tuning could still admit head-on/floor contacts, remove
+entry/jump speed, disable face matching accidentally, or make camera/slide easing
+diverge. Added compile-time validity checks for those domains without changing
+any default value. The reusable `tests/check_movement_tuning.ps1` first runs the
+behavior suite, then mutates only its ignored staging copy and verifies ten
+invalid configurations fail specifically on a compile-time assertion. A finally
+block restores the staged configuration even on failure.
+
+Verification: all 348 checks and ten invalid-config checks passed. A real Vulkan
+inside-corner route with 5% loss completed 30 attached ticks and a safe exit,
+0.2% corrections, clean stderr and camera-clearance assertions. The updated notes
+also document the remote-gap and invalid-tuning runners.
+
+Remaining: sustained contact updates the normal on shallow face changes, but
+only collision currently turns the velocity. A gently receding joined wall may
+therefore be followed briefly and then lost despite valid input. Test connected
+inside/outside bends, continuity and momentum next. Visual feel remains blocked
+by the native desktop access failure, while automated/runtime work can continue.
