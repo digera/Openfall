@@ -119,6 +119,30 @@ wallrun_locked :: proc(char: ^Character_State, n: vec3, surface: u8 = 0) -> bool
 	return dot_vec3(n,w.locked_normal)>WALLRUN.normal_match && abs(dot_vec3(char.pos, w.locked_normal) - w.locked_plane) < WALLRUN.plane_match
 }
 
+// Rounded padding is the player's collision envelope, not a curved wall.
+// At a grazing end cap, use the adjacent real face only when the entire hull
+// already clears its plane and remains inside the ordinary contact reach.
+// This changes the run tangent, never position or collision response.
+wallrun_face_normal :: proc(pos,n,wish: vec3,surface: u8) -> vec3 {
+	if surface==0 || int(surface)>NUM_SOLID_BOXES || abs(n.z)>WALLRUN.max_normal_z { return n }
+	b:=&world_solid_boxes[int(surface)-1]
+	ax:=vec3{math.cos(b.yaw),math.sin(b.yaw),0}; ay:=vec3{-ax.y,ax.x,0}
+	lx,ly:=dot_vec3(n,ax),dot_vec3(n,ay)
+	if abs(lx)<1e-4 || abs(ly)<1e-4 { return n }
+	axes:=[2]vec3{lx>0 ? ax : -ax,ly>0 ? ay : -ay}
+	halves:=[2]f32{b.half.x,b.half.y}
+	best:=n; best_alignment:=abs(dot_vec3(wish,n))
+	for axis,i in axes {
+		support:=CHARACTER_RADIUS_M+abs(axis.x)*CHARACTER_RADIUS_M*0.7
+		gap:=dot_vec3(pos-b.center,axis)-halves[i]-support
+		alignment:=abs(dot_vec3(wish,axis))
+		if gap>= -1e-4 && gap<=WALLRUN.probe && dot_vec3(n,axis)>=WALLRUN.corner_normal_match && alignment<best_alignment {
+			best=axis; best_alignment=alignment
+		}
+	}
+	return best
+}
+
 wallrun_contact_matches :: proc(w: Wallrun_State,n: vec3,surface: u8,wish: vec3 = {}) -> bool {
 	// A rounded cap and its flat side are one solid surface. Different solids
 	// still use the shallow-bend tolerance, and sharp turns remain rejected.
@@ -150,10 +174,11 @@ wallrun_jump :: proc(char: ^Character_State) {
 	char.hop.buffer_ticks = 0
 }
 
-wallrun_enter :: proc(char: ^Character_State, input: Input_State, n: vec3, surface: u8 = 0) -> bool {
+wallrun_enter :: proc(char: ^Character_State, input: Input_State, contact_normal: vec3, surface: u8 = 0) -> bool {
 	w := &char.wallrun
 	pace := wallrun_speed(char.vel)
 	wish := wallrun_wish(input)
+	n:=wallrun_face_normal(char.pos,contact_normal,wish,surface)
 	if char.on_ground || char.dead || char.slide.crouched || pace < WALLRUN.min_speed || len2_vec3(wish) < 0.5 ||
 	   abs(n.z) > WALLRUN.max_normal_z || wallrun_locked(char,n,surface) { return false }
 	heading := vec3{char.vel.x,char.vel.y,0}/pace
@@ -184,6 +209,7 @@ wallrun_tick :: proc(char: ^Character_State, input: Input_State, pressed: bool, 
 	wish := wallrun_wish(input)
 	if w.active {
 		n, surface, contact := wallrun_probe(char.pos, -w.normal, WALLRUN.probe)
+		n=wallrun_face_normal(char.pos,n,wish,surface)
 		heading := norm_vec3(vec3{char.vel.x,char.vel.y,0})
 		if !contact || !wallrun_contact_matches(w^,n,surface,wish) ||
 		   w.ticks >= WALLRUN.max_ticks || len2_vec3(wish) < 0.5 ||
