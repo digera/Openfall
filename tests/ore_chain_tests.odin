@@ -99,29 +99,60 @@ test_ore_physical_chains :: proc() {
 }
 
 test_ore_chain_course :: proc() {
-	test_map(); wallrun_course_init(); movement_ore_world={count=2}; wallrun_ore_chain_init(&movement_ore_world); g_towers=&movement_ore_world
+	test_map(); wallrun_course_init(); movement_ore_world={}; wallrun_ore_chain_init(&movement_ore_world); g_towers=&movement_ore_world
 	c:=runner(); c.pos=WALLRUN_ORE_SPAWN; c.vel={}; c.on_ground=true
-	entries,jumps,air_ticks:int; previous,locked:bool
+	entries,jumps,air_ticks,locked_entries:int; previous:bool
+	world:=&movement_wire_world; world^={}; world.local_entity_id=1
+	client_prediction_reconcile(&world.prediction,0,c)
+	history:[181]Character_State; history[0]=c
+	packet_buffer:[MAX_PACKET_SIZE]u8; delays:=[3]int{6,12,3}
+	replay_exact:=true; delivered,dropped,last_tick:int
 	for tick in 1..=180 {
 		input:=input_quantize(Input_State{move_fwd=1,sprint=true,yaw=(c.wallrun.active || jumps>0) ? math.atan2(c.vel.y,c.vel.x) : math.PI/2+0.1,jump=c.wallrun.active && c.wallrun.ticks>=3})
 		before:=c; normal:=c.wallrun.normal
 		if input.jump { normal,_,_=wallrun_probe(c.pos,-c.wallrun.normal,WALLRUN.probe) }
 		simulate_character_step(&c,input,SIMULATION_DT)
+		history[tick]=c; last_tick=tick
+		client_prediction_step(&world.prediction,u32(tick),input)
+		world.local_time=f64(tick)*f64(SIMULATION_DT)
+		if tick>12 && tick%3==0 {
+			if tick%12==0 { dropped+=1 } else {
+				ack:=tick-delays[(tick/3)%len(delays)]
+				snapshot:=movement_test_snapshot(history[ack],u32(ack))
+				nbytes:=serialize_server_snapshot(&snapshot,packet_buffer[:]); decoded,ok:=deserialize_server_snapshot(packet_buffer[:nbytes]); assert(ok)
+				client_world_apply_snapshot(world,&decoded); delivered+=1
+				client_world_apply_snapshot(world,&decoded)
+			}
+		}
+		predicted:=world.prediction.predicted_char
+		replay_exact=replay_exact && len_vec3(predicted.pos-c.pos)<0.00001 && len_vec3(predicted.vel-c.vel)<0.00001 && predicted.wallrun==c.wallrun && predicted.hop==c.hop && predicted.slide==c.slide && world.prediction.mispredict_count==0
 		assert(!simulate_character_blocked(c.pos) && (entries==0 || !c.on_ground),"playable chain must stay clear and airborne after entry")
 		if c.wallrun.active && !previous {
 			entries+=1
 			assert(c.wallrun.surface==u8(NUM_SOLID_BOXES+entries),"playable chain must visit each core in order")
 			assert(wallrun_speed(c.vel)>=min(wallrun_speed(before.vel)+WALLRUN.entry_boost,CHARACTER_MAX_SPEED)-0.01,"each chained entry must retain and boost speed")
-			if entries==2 { locked=c.wallrun.lock_ticks>0 && c.wallrun.locked_surfaces==(u32(1)<<NUM_SOLID_BOXES) }
+			if entries>1 {
+				assert(c.wallrun.lock_ticks>0 && c.wallrun.locked_surfaces==(u32(1)<<uint(NUM_SOLID_BOXES+entries-2)),"each transfer must retain the immediately preceding core's lock")
+				locked_entries+=1
+			}
 		}
-		if jumps==1 && !c.wallrun.active { air_ticks+=1 }
+		if jumps>0 && jumps<len(WALLRUN_ORE_CHAIN_BASES) && !c.wallrun.active { air_ticks+=1 }
 		if input.jump {
 			assert(!c.wallrun.active && c.vel.z>0 && dot_vec3(c.vel,normal)>wallrun_speed(c.vel)*0.5 && dot_vec3(c.wallrun.locked_normal,normal)>0.9999,"playable chain jump must launch from the present face")
 			jumps+=1
-			if jumps==2 { break }
+			if jumps==len(WALLRUN_ORE_CHAIN_BASES) { break }
 		}
 		previous=c.wallrun.active
 	}
-	fmt.printf("[Ore chain course] entries=%d jumps=%d air_ticks=%d locked=%v speed=%.3f\n",entries,jumps,air_ticks,locked,wallrun_speed(c.vel))
-	expect(entries==2 && jumps==2 && air_ticks>0 && locked,"playable course physically chains both curved cores before lockout expires")
+	fmt.printf("[Ore chain course] entries=%d jumps=%d air_ticks=%d locked_transfers=%d speed=%.3f height=%.3f\n",entries,jumps,air_ticks,locked_entries,wallrun_speed(c.vel),c.pos.z)
+	expect(entries==len(WALLRUN_ORE_CHAIN_BASES) && jumps==entries && air_ticks>0 && locked_entries==entries-1,"playable course sustains airborne curved chains with a fresh departure lock at every transfer")
+	// Deliver an actual attached state from the final core after its jump,
+	// forcing the third departure and replacement lock through replay too.
+	ack:=last_tick-1; assert(history[ack].wallrun.active)
+	snapshot:=movement_test_snapshot(history[ack],u32(ack))
+	nbytes:=serialize_server_snapshot(&snapshot,packet_buffer[:]); decoded,ok:=deserialize_server_snapshot(packet_buffer[:nbytes]); assert(ok)
+	client_world_apply_snapshot(world,&decoded)
+	predicted:=world.prediction.predicted_char
+	replay_exact=replay_exact && len_vec3(predicted.pos-c.pos)<0.00001 && len_vec3(predicted.vel-c.vel)<0.00001 && predicted.wallrun==c.wallrun && predicted.hop==c.hop && world.prediction.mispredict_count==0
+	expect(replay_exact && delivered>0 && dropped>0,"the sustained playable chain replays every transfer and final jump exactly after delayed missing duplicated and reordered snapshots")
 }

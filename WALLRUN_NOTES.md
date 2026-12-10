@@ -24,9 +24,9 @@ OreSeam adds a tangent flat wall beyond the core. Follow the curve onto that
 wall without jumping, then jump outward after the transition.
 OreReverse starts north of the core facing south: sprint off the platform along
 the flat wall, follow it around the core, then jump outward.
-OreChain adds a second tall exposed core east of the first. Sprint north onto
-the first core, jump outward shortly after entry, carry that heading across
-the gap, and jump again after catching the second core.
+OreChain uses three tall exposed cores. Sprint north onto the first core, jump
+outward shortly after entry, carry that heading to the second core to the east,
+then jump onward to the third core to the north and jump again.
 
 Automated checks: `./tests/run_wallrun.ps1 -BuildGame -Autoplay`, then
 `./tests/run_wallrun_game.ps1` (optionally `-PacketLoss`). Autoplay is an explicit
@@ -60,7 +60,7 @@ and cannot combine with the seam or destruction variants.
 With `-OreInput`, select `-OreJumpTiming LastGrace`, `Expired`, or `Immediate`
 to test the last valid grace tick, the first expired tick, or jump priority over
 the planned departure. The default timing is `NextTick`.
-Use `-OreChain` with `-Geometry Ore` for the two-core course, adding `-Autoplay`
+Use `-OreChain` with `-Geometry Ore` for the three-core course, adding `-Autoplay`
 for the live chain check. This course uses ordinary sprint momentum and cannot
 combine with the other ore variants.
 The ordinary test runner also runs `./tests/run_server_movement_inputs.ps1`,
@@ -1558,3 +1558,40 @@ Remaining: extend the playable route to a sustained third curved attachment,
 so repeated lock replacement and increasing altitude are tested beyond a single
 transfer. Native visual feel remains unverified due the documented Windows
 desktop access failure.
+
+## Pass 50 — sustained three-core airborne chain
+
+Remaining from pass 49: one transfer did not exercise replacement of the
+previous departure lock across another curved attachment at increasing height.
+Extended the playable OreChain route with a third exposed core north of the
+second. Its positions now live in one course array, with a capacity assertion;
+initialization, tests and autoplay derive the expected route length from it.
+The normal arena remains unchanged.
+
+The course test and live harness now require every core in order, three outward
+jumps, no intervening landing, speed preserved through each curved run, and each
+new attachment while the immediately preceding core's lock is still active.
+Each jump must replace the lock with its own real tower identity and use the
+current compatible contact normal. The HUD and manual course instructions now
+describe all three cores.
+
+Added serialized replay of the complete platform-to-third-jump route, including
+missing delivery opportunities, delays, duplicates and out-of-order packets.
+An additional attached snapshot from the third core is delivered after the final
+jump so that departure and its replacement lock must actually replay. Movement,
+velocity, wall state and jump timing remain exact with no corrections.
+
+Verification: 717 checks pass, including all 288 two-core orientation/speed/gap
+cases and the new full route. Simulation completes three jumps at 11.932 m/s
+and 6.471 m above the floor. The actual Vulkan run with 5% packet loss matched:
+three entries, three jumps, 20 airborne travel ticks, and both new attachments
+with 14 lockout ticks remaining. Entry/jump speeds rose through 8.232, 9.032,
+9.682, 10.482, 11.132 and 11.932 m/s. It completed 600 ticks with 0.2%
+corrections, clear camera/hull checks and empty stderr. Normal server, Vulkan
+and headless builds, package checks and diff checks passed. No movement tuning,
+protocol or unrelated gameplay changed.
+
+Remaining: buffered jump presses just before the second/third curved contact,
+where attachment and departure can occur inside the same swept tick while the
+previous core's lock is still active. Native visual feel remains unverified due
+the documented Windows desktop access failure.
