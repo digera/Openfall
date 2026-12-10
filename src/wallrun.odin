@@ -30,7 +30,7 @@ WALLRUN :: struct {
 	probe = 0.14, max_normal_z = 0.15,
 	gravity_start = 0.035, gravity_end = 0.22, entry_fall = 1.0, max_fall = 3.5,
 	max_ticks = 120, lock_ticks = 24, grace_ticks = 7,
-	jump_out = 0.48, jump_boost = 0.8, jump_up = 6.8,
+	jump_out = 0.58, jump_boost = 0.8, jump_up = 8.5,
 	leave_input = 0.65, normal_match = 0.96, plane_match = 0.55,
 	tilt_radians = 0.085, tilt_rate = 10.0,
 }
@@ -209,6 +209,10 @@ wallrun_gravity :: proc(w: Wallrun_State) -> f32 {
 
 wallrun_roll_target :: proc(w: Wallrun_State, yaw: f32) -> f32 {
 	return w.active ? dot_vec3(w.normal, camera_right(yaw))*WALLRUN.tilt_radians : 0
+}
+
+wallrun_roll_step :: proc(current: f32, w: Wallrun_State, yaw, dt: f32) -> f32 {
+	return current + (wallrun_roll_target(w,yaw)-current)*(1-math.exp(-max(dt,0)*WALLRUN.tilt_rate))
 }
 
 // Opt-in course uses the existing box renderer and collision representation.

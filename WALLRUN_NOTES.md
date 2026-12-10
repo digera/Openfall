@@ -59,3 +59,32 @@ Remaining: the debug HUD overlaps the normal objective HUD (visible in capture).
 Need exact replay coverage, a full-capacity packet test, tighter grace/lockout
 boundary tests, and more evidence of camera easing. Inside corners currently
 terminate a head-on path safely rather than forcing an impossible 90-degree turn.
+
+## Pass 3 — replay, timing boundaries and live chaining
+
+Issues: debug lines overlapped objectives; the smoke test did not distinguish
+separate runs from an uninterrupted chain. Timing edges and packet capacity
+needed executable evidence.
+
+Changes: moved diagnostics below the objective strip, extracted shared camera
+easing for tests, added exact grace/cooldown boundaries, full packet capacity and
+delayed prediction replay tests. Autoplay now jumps from wall state rather than
+fixed timestamps and requires a chain without landing to pass.
+
+The stronger runtime check initially failed: the old 6.8 m/s upward / 0.48
+outward launch landed before crossing the corridor at sprint speed. Tuning is
+now 8.5 m/s upward and 0.58 outward fraction; horizontal total speed still grows
+by only 0.8 m/s and respects the existing 30 m/s cap.
+
+Verification: 136 assertions passed; full-capacity snapshot decoded within the
+1400-byte ceiling; delayed replay matched position, velocity and wall state
+exactly with zero smoothing correction. Camera easing tested at 30/60/144 Hz.
+Release binaries rebuilt and the actual Vulkan client ran 600 ticks: four wall
+entries, three uninterrupted chains, three wall jumps, entry speeds 8.48, 9.93,
+11.38 and 12.83 m/s; 0.0% prediction corrections. Graphical smoke test passed,
+stderr empty. Window capture confirmed the debug HUD no longer overlaps scores.
+
+Remaining: upward motion on a long uninterrupted run may float too much;
+external launch/teleport transitions, shallow corners, very short walls, packet
+loss and reproducible course launching need another pass. Camera tilt direction
+is unit-tested but still merits an active-run visual inspection.

@@ -22,8 +22,9 @@ if ($BuildGame) {
             Copy-Item (Join-Path $Root 'src\client\vk\*.odin') $Dest -Force
             & (Join-Path $Root 'shaders\vk\compile.ps1') -OutDir (Join-Path $Dest 'spv')
         }
-        $AutoFlag = if ($Autoplay) { '-define:WALLRUN_AUTOPLAY=true' } else { '-define:WALLRUN_AUTOPLAY=false' }
-        & $Odin build $Dest "-out:$Root\bin\wallrun-$Target.exe" "-collection:game=$Root" -define:WALLRUN_COURSE=true -define:WALLRUN_DEBUG=true $AutoFlag -o:speed
+        $AutoFlags = @()
+        if ($Target -eq 'client_vk') { $AutoFlags += "-define:WALLRUN_AUTOPLAY=$($Autoplay.IsPresent.ToString().ToLower())" }
+        & $Odin build $Dest "-out:$Root\bin\wallrun-$Target.exe" "-collection:game=$Root" -define:WALLRUN_COURSE=true -define:WALLRUN_DEBUG=true @AutoFlags -o:speed
         if ($LASTEXITCODE -ne 0) { throw "$Target course build failed" }
     }
     Copy-Item (Join-Path $OdinRoot 'vendor\sdl3\SDL3.dll') (Join-Path $Root 'bin') -Force
