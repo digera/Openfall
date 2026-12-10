@@ -85,7 +85,7 @@ main :: proc() {
 	expect(c.wallrun == Wallrun_State{}, "death clears wall state")
 	c=runner(); simulate_character_step(&c,i,SIMULATION_DT); character_touchdown(&c)
 	expect(c.wallrun == Wallrun_State{}, "landing clears wall state")
-	w:=Wallrun_State{active=true,normal={0,1,0},locked_normal={-1,0,0},locked_plane=32.5,ticks=45,lock_ticks=18,grace_ticks=4}
+	w:=Wallrun_State{active=true,normal={0,1,0},locked_normal={-1,0,0},locked_plane=32.5,ticks=45,lock_ticks=18,grace_ticks=4,surface=15,locked_surfaces=0x4003}
 	p:=Server_Snapshot_Packet{local_wallrun=w}
 	buf:[MAX_PACKET_SIZE]u8
 	size:=serialize_server_snapshot(&p,buf[:])
@@ -253,5 +253,6 @@ main :: proc() {
 	test_movement_camera()
 	test_movement_stress()
 	test_wall_bends()
+	test_wall_identity()
 	fmt.printf("MOVEMENT: %d checks passed\n",checks)
 }

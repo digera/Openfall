@@ -24,7 +24,9 @@ WALLRUN :: struct {
 	leave_input: f32,           // deliberate wish direction away from the wall
 	reverse_dot: f32,           // below this wish cosine: air/slide brake, wall entry/exit reject
 	normal_match: f32,          // cosine tolerance for face continuity/lockout
+	corner_normal_match: f32,   // same-solid rounded corner continuity; connected lockout cosine
 	plane_match: f32,           // tolerance between parallel face planes, metres
+	surface_join_tolerance: f32, // gap tolerated when identifying touching solid wall pieces, metres
 	tilt_radians: f32,          // camera bank away from wall, radians
 	tilt_rate: f32,             // exponential camera easing rate, 1/s
 }{
@@ -35,6 +37,8 @@ WALLRUN :: struct {
 	max_ticks = 120, lock_ticks = 24, grace_ticks = 7,
 	jump_out = 0.58, jump_boost = 0.8, jump_up = 9.5,
 	leave_input = 0.65, reverse_dot = -0.25, normal_match = 0.96, plane_match = 0.55,
+	corner_normal_match = 0.5,
+	surface_join_tolerance = 0.005,
 	tilt_radians = 0.085, tilt_rate = 10.0,
 }
 
@@ -85,6 +89,8 @@ MOVEMENT_REMOTE :: struct {
 #assert(WALLRUN.approach_dot>= -1 && WALLRUN.approach_dot<=1)
 #assert(WALLRUN.leave_input>= -1 && WALLRUN.leave_input<=1)
 #assert(WALLRUN.normal_match>0 && WALLRUN.normal_match<1 && WALLRUN.plane_match>0)
+#assert(WALLRUN.corner_normal_match>0 && WALLRUN.corner_normal_match<=WALLRUN.normal_match)
+#assert(WALLRUN.surface_join_tolerance>=0 && WALLRUN.surface_join_tolerance<WALLRUN.probe)
 #assert(WALLRUN.entry_fall>=0 && WALLRUN.tilt_radians>=0 && WALLRUN.tilt_rate>=0)
 #assert(WALLRUN.jump_out>=0 && WALLRUN.jump_out<=1)
 #assert(WALLRUN.reverse_dot>= -1 && WALLRUN.reverse_dot<=0)
