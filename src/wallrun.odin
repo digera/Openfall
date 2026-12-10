@@ -86,7 +86,7 @@ wallrun_enter :: proc(char: ^Character_State, input: Input_State, n: vec3) -> bo
 	tangent := heading-n*dot_vec3(heading,n)
 	if dot_vec3(heading,n) > WALLRUN.approach_dot || len_vec3(tangent) < WALLRUN.min_tangent ||
 	   dot_vec3(wish,n) > WALLRUN.leave_input { return false }
-	w.active=true; w.normal=n; w.ticks=0; w.grace_ticks=0
+	w.active=true; w.normal=n; w.ticks=1; w.grace_ticks=0 // entry is the first attached tick
 	tangent=norm_vec3(tangent)*min(pace+WALLRUN.entry_boost,CHARACTER_MAX_SPEED)
 	char.vel.x=tangent.x; char.vel.y=tangent.y
 	char.vel.z=max(char.vel.z,-WALLRUN.entry_fall)
