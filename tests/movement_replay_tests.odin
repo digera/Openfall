@@ -17,7 +17,7 @@ movement_test_snapshot :: proc(c: Character_State, tick: u32) -> Server_Snapshot
 }
 
 test_movement_wire_replay :: proc() {
-	for route in 0..<9 {
+	for route in 0..<10 {
 		c:=runner()
 		if route==0 {
 			test_map(); world_solid_boxes[1]={center={0,2,10},half={100,0.5,10}}
@@ -31,6 +31,7 @@ test_movement_wire_replay :: proc() {
 			wallrun_ore_course_init(&movement_ore_world); g_towers=&movement_ore_world
 			c.pos=WALLRUN_ORE_SPAWN; c.vel={}; c.on_ground=true
 			if route==8 { c.pos={-61.066,-72.1,3.19}; c.vel={-0.2,30,0}; c.on_ground=false }
+			if route==9 { c.pos={-60.926,-72,3.19}; c.vel={-19.5,30*math.sqrt(f32(1-0.65*0.65)),0}; c.on_ground=false }
 		} else if route==3 || route>=5 {
 			test_map(); wallrun_course_init(); c.pos={-41,-51.7,0}; c.vel={}; c.on_ground=true
 		} else {
@@ -72,7 +73,7 @@ test_movement_wire_replay :: proc() {
 				if was_attached && !c.wallrun.active { ore_launched=ore_launched || (c.vel.z>0 && dot_vec3(c.vel,last_normal)>1) }
 				was_attached=c.wallrun.active
 				input={move_fwd=1,sprint=true,yaw=c.wallrun.active ? math.PI/2 : math.PI/2+0.1,jump=c.wallrun.active && c.wallrun.ticks>=3}
-				if route==8 { input.yaw=math.atan2(c.vel.y,c.vel.x); input.jump=c.wallrun.active && c.wallrun.ticks>=24 }
+				if route>=8 { input.yaw=math.atan2(c.vel.y,c.vel.x); input.jump=c.wallrun.active && c.wallrun.ticks>=24 }
 			} else if route==3 || route>=5 {
 				base:f32=c.pos.x> -35 ? -0.14 : 0
 				input={move_fwd=1,sprint=true,yaw=c.wallrun.active ? base : base-0.1,jump=tick==12 || (route==3 && c.wallrun.active && c.pos.x> -30)}
@@ -148,7 +149,7 @@ test_movement_wire_replay :: proc() {
 		if route==3 { expect(wall_ticks>30 && crossed_bend,"wire replay crosses the shallow joined wall with delayed snapshots") }
 		if route==4 { expect(segment_entries==2 && second_segment_locked && wall_ticks>30,"wire replay chains disconnected coplanar segments while the old lock remains active") }
 		if route>=7 {
-			expect(segment_entries==1 && wall_ticks>=(route==8 ? 24 : 3) && ore_launched,"wire replay reaches the exposed ore core and jumps outward")
+			expect(segment_entries==1 && wall_ticks>=(route>=8 ? 24 : 3) && ore_launched,"wire replay reaches the exposed ore core and jumps outward")
 			expect(delivered>0 && reordered>0 && dropped>0 && duplicates>0,"ore replay exercises delayed reordered missing and duplicate snapshots")
 		}
 		if route==5 || route==6 {
