@@ -56,8 +56,10 @@ wallrun_leave :: proc(char: ^Character_State, grace: bool) {
 
 wallrun_locked :: proc(char: ^Character_State, n: vec3) -> bool {
 	w := &char.wallrun
+	// The plane was recorded in locked_normal's basis. Testing it with a new
+	// normal makes a shallow face change depend on distance from world origin.
 	return w.lock_ticks > 0 && dot_vec3(n, w.locked_normal) > WALLRUN.normal_match &&
-	       abs(dot_vec3(char.pos, n) - w.locked_plane) < WALLRUN.plane_match
+	       abs(dot_vec3(char.pos, w.locked_normal) - w.locked_plane) < WALLRUN.plane_match
 }
 
 wallrun_jump :: proc(char: ^Character_State) {
@@ -82,7 +84,7 @@ wallrun_enter :: proc(char: ^Character_State, input: Input_State, n: vec3) -> bo
 	   abs(n.z) > WALLRUN.max_normal_z || wallrun_locked(char,n) { return false }
 	heading := vec3{char.vel.x,char.vel.y,0}/pace
 	tangent := heading-n*dot_vec3(heading,n)
-	if dot_vec3(heading,n) > 0.05 || len_vec3(tangent) < WALLRUN.min_tangent ||
+	if dot_vec3(heading,n) > WALLRUN.approach_dot || len_vec3(tangent) < WALLRUN.min_tangent ||
 	   dot_vec3(wish,n) > WALLRUN.leave_input { return false }
 	w.active=true; w.normal=n; w.ticks=0; w.grace_ticks=0
 	tangent=norm_vec3(tangent)*min(pace+WALLRUN.entry_boost,CHARACTER_MAX_SPEED)
@@ -130,7 +132,7 @@ wallrun_try_contact :: proc(char: ^Character_State, input: Input_State, dt: f32)
 	dirs := [3]vec3{heading, camera_right(input.yaw), -camera_right(input.yaw)}
 	for dir in dirs {
 		n, found := wallrun_probe(char.pos, dir, WALLRUN.probe + pace*dt)
-		if !found || wallrun_locked(char, n) || dot_vec3(heading, n) > 0.05 { continue }
+		if !found || wallrun_locked(char, n) || dot_vec3(heading, n) > WALLRUN.approach_dot { continue }
 		tangent := heading - n*dot_vec3(heading, n)
 		if len_vec3(tangent) < WALLRUN.min_tangent || dot_vec3(wish, n) > WALLRUN.leave_input { continue }
 		// Only attach within the short contact probe, never magnetize across a gap.

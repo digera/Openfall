@@ -1,5 +1,7 @@
 package main
 
+import "core:math"
+
 test_wall_entry_buffer :: proc() {
 	test_map()
 	c:=runner(); i:=Input_State{move_fwd=1,yaw=-0.1,jump=true}
@@ -42,4 +44,21 @@ test_wall_entry_buffer :: proc() {
 	i={move_fwd=1,yaw=0.1,jump=true}
 	simulate_character_step(&c,i,SIMULATION_DT)
 	expect(!c.wallrun.active && c.vel.y<0 && c.vel.z>0 && c.wallrun.locked_normal.y<0,"new opposite contact takes priority over old-wall grace in narrow corridors")
+	// Translating a wall and player together must not change face lockout.
+	angles:=[4]f32{0,0.7,1.57,-1}
+	translations:=[3]vec3{{0,0,0},{100,100,0},{-100,50,0}}
+	for angle in angles {
+		old_normal:=vec3{math.cos(angle),math.sin(angle),0}
+		new_normal:=vec3{math.cos(angle+0.08),math.sin(angle+0.08),0}
+		for translation in translations {
+			base:=vec3{-3,4,6}+translation
+			c=runner(); c.pos=base+old_normal*0.1
+			c.vel=vec3{-new_normal.y,new_normal.x,0}*10-new_normal*0.1
+			c.wallrun={locked_normal=old_normal,locked_plane=dot_vec3(base,old_normal),lock_ticks=20}
+			i={move_fwd=1,yaw=angle+0.08+math.PI/2}
+			expect(!wallrun_enter(&c,i,new_normal),"nearby shallow face cannot bypass re-grab lock when translated across the map")
+			c.pos+=old_normal
+			expect(wallrun_enter(&c,i,new_normal),"separate parallel face remains eligible after translating the same setup")
+		}
+	}
 }

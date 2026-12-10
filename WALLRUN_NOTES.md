@@ -454,3 +454,28 @@ Remaining: inspect face-lock identity when normals change slightly. Comparing
 a new normal against a plane stored in the old normal's basis may make re-grab
 behavior depend on map position. Also continue runtime/feel checks and keep
 normal executables current as mechanics change.
+
+## Pass 17 — translation-invariant re-grab lockout
+
+Issue: shallow face changes compared the current position in the new normal's
+basis with a plane stored in the departed normal's basis. Moving the same setup
+across the map could therefore bypass the lockout. The translated regression
+failed before the fix.
+
+Change: measure distance to the departed plane using its stored normal. The
+normal-similarity check still distinguishes opposite/new faces. Move the existing
+outward entry tolerance into `WALLRUN.approach_dot` without changing its value.
+The debug overlay now includes buffered jump ticks and vertical speed to help
+inspect input timing and the gravity curve during playtesting.
+
+Verification: 287 checks passed, including four face orientations at three map
+translations. Nearby shallow faces stay locked, while a separate parallel face
+remains eligible in every case. Live angled-wall run with 5% loss retained the
+8.02 to 8.82 m/s entry/jump behavior; live parallel-wall run completed three
+entries/two chains/three jumps. Both reported 0.2% corrections, no stderr and no
+camera-clearance failure.
+
+Remaining: measure actual run duration from first attachment through timeout,
+rather than only setting a timer to its limit in a fixture. Review tick counting
+against slide duration, lockout and jump-buffer boundaries. Refresh normal
+executables again after the next mechanics pass.
