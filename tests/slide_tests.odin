@@ -1,5 +1,7 @@
 package main
 
+import "core:math"
+
 test_sliding :: proc() {
 	test_map(); world_solid_boxes[0].center.y=-20
 	c:=runner(); c.pos={0,0,0}; c.on_ground=true; c.vel={10,0,0}; c.hop.ground_ticks=10
@@ -113,4 +115,33 @@ test_sliding :: proc() {
 	hit_crouched,_,_:=hitscan_check(&lag,&entities,shooter,{0,0,1.4},{1,0,0},20,11)
 	hit_low,_,_:=hitscan_check(&lag,&entities,shooter,{0,0,0.5},{1,0,0},20,11)
 	expect(hit_standing && !hit_crouched && hit_low,"historical hitscan sees standing head then crouched body")
+	// Releasing slide must not switch to an axis collision that drops a whole
+	// component of velocity when touching a rotated wall.
+	wall_angles:=[4]f32{-0.7,-0.3,0.3,0.7}
+	for angle in wall_angles {
+		test_map(); world_solid_boxes[0]={center={0,0,10},half={100,0.5,10},yaw=angle}
+		tangent:=vec3{math.cos(angle),math.sin(angle),0}
+		normal:=vec3{-tangent.y,tangent.x,0}
+		c=runner(); c.pos=normal*(0.5+CHARACTER_RADIUS_M+abs(normal.x)*CHARACTER_RADIUS_M*0.7+0.005)
+		c.on_ground=true; c.vel=tangent*12-normal*2
+		c.slide={active=true,crouched=true,held=true,was_grounded=true,ticks=20,cooldown=52}
+		i={move_fwd=1,yaw=angle}
+		simulate_character_step(&c,i,SIMULATION_DT)
+		expect(!c.slide.active && !simulate_character_blocked(c.pos) && dot_vec3(c.vel,tangent)>11.99,"slide release preserves tangential motion on rotated walls")
+		start:=c.pos; i.yaw=angle-0.2
+		for _ in 0..<90 {
+			simulate_character_step(&c,i,SIMULATION_DT)
+			assert(!simulate_character_blocked(c.pos),"ground sweep penetrated rotated wall")
+		}
+		expect(c.on_ground && !c.wallrun.active && dot_vec3(c.pos-start,tangent)>7,"ordinary walking follows rotated face after slide release")
+	}
+	test_map(); world_solid_boxes[0].center.y=-20
+	c=runner(); c.pos={0,0,0}; c.on_ground=true; c.vel={12,0,0}; i={move_fwd=1,crouch=true}
+	simulate_character_step(&c,i,SIMULATION_DT)
+	before=wallrun_speed(c.vel); i.yaw=0.7
+	for _ in 0..<30 { simulate_character_step(&c,i,SIMULATION_DT) }
+	expect(c.slide.active && c.vel.y>2 && abs(wallrun_speed(c.vel)-(before-SLIDE.drag*0.5))<0.002,"slide steering bends heading without extra speed loss")
+	before=wallrun_speed(c.vel); i.yaw=-2.4
+	for _ in 0..<10 { simulate_character_step(&c,i,SIMULATION_DT) }
+	expect(wallrun_speed(c.vel)<before-1.9,"reverse slide input deliberately brakes momentum")
 }

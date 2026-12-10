@@ -233,45 +233,9 @@ simulate_character_move_xy :: proc(char: ^Character_State, input: Input_State, d
 		}
 	}
 	vel_xy = clamp_horizontal(vel_xy, CHARACTER_MAX_SPEED)
-	if !char.on_ground || char.slide.active {
-		wallrun_sweep_xy(char, input, vel_xy, dt)
-		return
-	}
-
-	// Move with axis-separated sliding against the world, swept in short
-	// steps so a fast body meets a wall where the wall is.
-	step := vel_xy * dt
-	sweeps := max(int(math.ceil(len_vec3(step) / CHARACTER_SWEEP_STEP_M)), 1)
-	sub := step * (1.0 / f32(sweeps))
-	for _ in 0..<sweeps {
-		if sub.x == 0 && sub.y == 0 {
-			break
-		}
-		try := char.pos + sub
-		if !simulate_character_blocked(try,character_height(char^)) {
-			char.pos = try
-			continue
-		}
-		try = char.pos
-		try.x += sub.x
-		if !simulate_character_blocked(try,character_height(char^)) {
-			char.pos.x = try.x
-		} else {
-			vel_xy.x = 0
-			sub.x = 0
-		}
-		try = char.pos
-		try.y += sub.y
-		if !simulate_character_blocked(try,character_height(char^)) {
-			char.pos.y = try.y
-		} else {
-			vel_xy.y = 0
-			sub.y = 0
-		}
-	}
-
-	char.vel.x = vel_xy.x
-	char.vel.y = vel_xy.y
+	// Stance transitions share the same contact response. Switching back to
+	// axis-separated movement at slide exit discarded tangential momentum.
+	character_sweep_xy(char, input, vel_xy, dt)
 }
 
 @(private)
