@@ -73,6 +73,7 @@ Scene_Records :: struct {
 Scene_Builder :: struct {
 	world_t: f32,
 	robes:   [MAX_ENTITIES]Robe_State,
+	stance_blends: [MAX_ENTITIES]f32,
 
 	// Where each wisp's cast orb ended up this frame. A beam pours out of the
 	// orb rather than out of the middle of the robe, and the beam pass runs
@@ -127,6 +128,11 @@ render_scene_build :: proc(scene: ^Render_Scene, sb: ^Scene_Builder, gc: ^Game_C
 	sb.world_t += dt
 
 	world := &gc.client_world
+	for i in 1..<MAX_ENTITIES {
+		remote:=&world.remote_entities[i]
+		if !remote.active { sb.stance_blends[i]=0; continue }
+		sb.stance_blends[i]=slide_camera_step(sb.stance_blends[i],remote.display_state.slide.crouched,dt)
+	}
 	pred := &world.prediction
 	fx := &gc.fx
 	in_match := gc.phase == .Playing || gc.phase == .In_Menu
@@ -356,7 +362,8 @@ render_scene_build :: proc(scene: ^Render_Scene, sb: ^Scene_Builder, gc: ^Game_C
 			phase := f32(ids[k]) * 2.21
 			pos.x += 0.045 * math.sin(sb.world_t * 1.37 + phase)
 			pos.y += 0.045 * math.cos(sb.world_t * 1.11 + phase * 0.83)
-			pos.z += character_height(remote.display_state) * 0.50 + 0.06 * math.sin(sb.world_t * 2.07 + phase)
+			height:=CHARACTER_HEIGHT_M+(SLIDE.height-CHARACTER_HEIGHT_M)*sb.stance_blends[ids[k]]
+			pos.z += height * 0.50 + 0.06 * math.sin(sb.world_t * 2.07 + phase)
 			scene.wisps[k] = {pos.x, pos.y, pos.z, f32(u8(remote.team)) + hp}
 
 			// The crosshair's target is framed where it is actually drawn, bob and

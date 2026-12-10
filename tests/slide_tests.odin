@@ -86,4 +86,31 @@ test_sliding :: proc() {
 	p={local_slide=ack.slide}; n=serialize_server_snapshot(&p,buf[:]); decoded,ok=deserialize_server_snapshot(buf[:n]); ack.slide=decoded.local_slide
 	client_prediction_reconcile(&pred,12,ack)
 	expect(pred.predicted_char.pos==c.pos && pred.predicted_char.vel==c.vel && pred.predicted_char.slide==c.slide,"slide-jump replay matches authority exactly")
+	// Jumping beneath the tunnel must retain the low hull until clear.
+	test_map(); world_solid_boxes[0]={center={5,0,1.6},half={2,2,0.3}}
+	c=runner(); c.pos={5,0,0}; c.on_ground=true; c.vel={}; c.slide.crouched=true
+	i={crouch=true,jump=true}
+	for _ in 0..<60 {
+		simulate_character_step(&c,i,SIMULATION_DT)
+		assert(!simulate_character_blocked(c.pos,character_height(c)),"low-ceiling jump penetrated roof")
+		i.jump=false
+	}
+	expect(c.on_ground && c.slide.crouched,"low-ceiling jump lands safely without forced standing")
+	test_map(); world_solid_boxes[0]={center={0,0,1},half={2,2,1}}
+	c=runner(); c.pos={0,0,2.2}; c.on_ground=true; c.vel={14,0,0}; i={move_fwd=1,crouch=true}
+	for _ in 0..<15 { simulate_character_step(&c,i,SIMULATION_DT) }
+	expect(!c.on_ground && !c.slide.active && c.vel.x>14,"sliding off a ledge carries speed into free fall")
+	test_map(); world_solid_boxes[0].center.y=-20
+	c=runner(); c.pos={0,0,0}; c.on_ground=true; c.vel={10,0,0}
+	simulate_character_step(&c,i,SIMULATION_DT); before=wallrun_speed(c.vel)
+	character_apply_blast(&c,{1,0,1},5)
+	expect(!c.slide.active && !c.on_ground && wallrun_speed(c.vel)>before,"external launch exits slide immediately and adds impulse")
+	entities:=entity_world_init()
+	shooter:=entity_spawn(&entities,{},.Alpha)
+	target:=entity_spawn(&entities,{10,0,0},.Beta)
+	lag=lag_comp_init(); lag_comp_record(&lag,target,{10,0,0},10,CHARACTER_HEIGHT_M); lag_comp_record(&lag,target,{10,0,0},11,SLIDE.height)
+	hit_standing,_,_:=hitscan_check(&lag,&entities,shooter,{0,0,1.4},{1,0,0},20,10)
+	hit_crouched,_,_:=hitscan_check(&lag,&entities,shooter,{0,0,1.4},{1,0,0},20,11)
+	hit_low,_,_:=hitscan_check(&lag,&entities,shooter,{0,0,0.5},{1,0,0},20,11)
+	expect(hit_standing && !hit_crouched && hit_low,"historical hitscan sees standing head then crouched body")
 }
