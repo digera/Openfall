@@ -59,7 +59,10 @@ client_hud_draw :: proc(gc: ^Game_Client, cols, rows: f32) {
 		hud_printf("slide %.2fs  boost cooldown %.2fs  jump buffer %d  Z speed %.2f m/s  Ctrl crouch/slide, Space jump\n",
 		           f32(c.slide.ticks)*SIMULATION_DT,f32(c.slide.cooldown)*SIMULATION_DT,c.hop.buffer_ticks,c.vel.z)
 		when WALLRUN_COURSE { hud_puts("COURSE: south parallel / east angled + short / north corner / west bend + segments\n") }
-		when WALLRUN_GEOMETRY_DEMO==6 { hud_puts("ORE: sprint off the platform toward the core, then jump outward\n") }
+		when WALLRUN_GEOMETRY_DEMO==6 {
+			when WALLRUN_ORE_SEAM_DEMO { hud_puts("ORE SEAM: follow the core onto the flat wall, then jump outward\n") }
+			else { hud_puts("ORE: sprint off the platform toward the core, then jump outward\n") }
+		}
 	}
 
 	switch gc.phase {

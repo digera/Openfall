@@ -4,7 +4,7 @@
 
 From the repository in PowerShell, run `./tests/play_wallrun_course.ps1`.
 Use `-Section Tunnel`, `-Section Angle`, `-Section Short`, `-Section Corner`,
-`-Section Bend`, `-Section Segments`, or `-Section Ore`
+`-Section Bend`, `-Section Segments`, `-Section Ore`, or `-Section OreSeam`
 to start at a specific obstacle; the default is `-Section Corridor`.
 It tests and builds the playable Vulkan course, opens a local server on 27126,
 and stops that server when you close the game. Choose a team and click to
@@ -19,6 +19,8 @@ travel exits a run. The east section has angled and short walls; the north end
 has corners. Debug lines show movement state, horizontal speed, normal and timers.
 The Ore section starts on a raised platform: sprint north off its end, aim
 slightly toward the core on your left, then press Space while attached.
+OreSeam adds a tangent flat wall beyond the core. Follow the curve onto that
+wall without jumping, then jump outward after the transition.
 
 Automated checks: `./tests/run_wallrun.ps1 -BuildGame -Autoplay`, then
 `./tests/run_wallrun_game.ps1` (optionally `-PacketLoss`). Autoplay is an explicit
@@ -42,6 +44,8 @@ server while attached, then verify the authoritative removal and grace jump.
 Use `-OreFast` instead to seed 30 m/s at ore entry on both endpoints and verify
 a sustained curved circuit and outward jump. This explicit stress fixture does
 not change normal sprint speed; it cannot be combined with `-OreBreak`.
+Add `-OreSeam` to an ore build to test the curved-to-flat transition, optionally
+with `-OreFast`. The seam and destruction variants are mutually exclusive.
 The ordinary test runner also runs `./tests/run_server_movement_inputs.ps1`,
 which checks the real server queue against redundant missing input packets.
 `./tests/check_movement_tuning.ps1` runs the behavioral suite and checks that
@@ -1315,3 +1319,41 @@ Remaining: ore-to-static transitions during a short sweep. The new mid-step
 follow path currently demands the same ore identity, while the per-tick path
 accepts a compatible neighboring face; verify that transition timing cannot
 cause an avoidable detach/re-entry. Native visual feel remains unverified.
+
+## Pass 44 — continuous curved-to-flat wall transitions
+
+Reproduced: 704 of 960 tangent ore-to-flat crossings detached inside the short
+sweep. The mid-step path required the same ore identity, while the ordinary
+per-tick path accepted compatible neighboring faces. Crossing on a different
+substep could therefore create grace/lockout, reset the timer, or add another
+entry boost on the next tick despite a continuous surface.
+
+Mid-step following now uses the same real-face resolution and compatibility
+test as the per-tick path. A valid neighboring face keeps the run and receives
+the new contact identity. Curvature anticipation remains limited to consecutive
+samples on the same ore; transition onto the flat projects onto its real tangent
+while preserving pace. Timers, lockout and entry boost are not restarted.
+
+Added the opt-in OreSeam course variant, with a 20 m flat wall tangent to the
+existing exposed core, manual launcher selection and HUD guidance. The autoplay
+route validates one continuous 24-tick run, then an outward jump; after that
+verified jump it releases steering so unrelated later course walls do not become
+part of the seam assertion. The normal arena and protocol 24 are unchanged.
+
+Verification: 683 checks pass. All 960 crossings now preserve one timer, no
+departure lock/grace, unchanged speed and clear geometry across 16 orientations,
+both directions, five seam offsets and six speeds from 4 to 30 m/s. The playable
+platform route also passes. Twelve 600-tick serialized routes remain exact,
+including ordinary-speed and capped-speed ore-to-flat transitions with delayed,
+reordered, missing and duplicate snapshots. The server input-loss test passes.
+
+Actual Vulkan runs with 5% packet loss passed at both speeds. Sprint-speed entry
+crossed on wall tick 6 at 8.232 m/s and jumped at 9.03 m/s. The 30 m/s fixture
+crossed on tick 2, retained that speed through tick 24 and jumped outward. Each
+reported 0.2% corrections and clean stderr/camera/hull checks. Normal server,
+Vulkan and headless binaries rebuilt; package and diff checks passed.
+
+Remaining: reverse the transition (flat wall onto receding ore curvature), and
+check whether input rejection on a newly sampled face is consistent inside a
+sweep. Native visual feel remains unverified due the documented Windows access
+failure; the new manual course is available for a future visual pass.

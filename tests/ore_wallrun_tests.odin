@@ -89,6 +89,8 @@ test_ore_wallrun :: proc() {
 	test_ore_course()
 	test_ore_curve_matrix()
 	test_ore_swept_entry()
+	test_ore_static_seams()
+	test_ore_seam_course()
 	test_ore_snapshot_destruction()
 	test_ore_wall_identity()
 }
