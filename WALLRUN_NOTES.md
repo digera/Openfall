@@ -1724,3 +1724,38 @@ Remaining: corrections at joined corners or across occluded sight lines, where
 camera clearance may need to constrain an otherwise continuous interpolation.
 Native visual feel remains unverified because Windows desktop activation is
 denied, as rechecked in pass 52.
+
+## Pass 54 — camera correction clearance at grazing corners
+
+Remaining from pass 53: correction paths around joined corners and occluded
+sight lines. A new matrix found 640 failures in 768 shallow crossings of the
+configured camera clearance around a box corner. Both endpoints were clear,
+and the intersection could fit between every fixed-distance sweep sample.
+This demonstrates a skipped clearance margin, not proven penetration of the
+unpadded rendered wall. Clear paths outside that margin already behaved well.
+
+The camera now computes the exact segment interval of each rotated padded box
+and makes the existing sweep end inside the earliest intersection. Its existing
+occupancy checks and bisection then stop the eye before that corner while still
+checking floor and ore occupancy. The slab bounds match box_contains, including
+its asymmetric lower Z tolerance. This adjacent camera change is needed because
+wall-running corrections and interpolation can cross a corner even when their
+endpoints are free. Player collision, momentum and network state are unchanged.
+
+Verification: all 768 corner cases and their clear-path controls pass, covering
+four intersection depths, three sample offsets, all corner quadrants and 16
+orientations. Another 160 interval cases cover reversed, vertical, parallel,
+stationary, inside-start and out-of-segment paths with non-default padding.
+All 756 movement checks and the server input-loss test pass. Normal server,
+Vulkan and headless builds, package checks and diff checks pass.
+
+Actual Vulkan runs with 5% packet loss passed both the corner course (30 wall
+ticks, verified corner exit) and OwnerCorrection corridor (92 wall ticks, six
+entries, four chains, five jumps and 40 slide ticks). The 1.200 m correction
+still reported zero render jump and unchanged momentum, wall state and camera
+history. Camera/hull assertions stayed clear, and client/server stderr was empty.
+
+Remaining: grazing clearance on curved ore and floor-union boundaries still
+uses the sampled sweep. An occluded correction may necessarily shorten visual
+interpolation to retain collision safety. Native visual feel remains unverified
+because Windows desktop activation is denied, as rechecked in pass 52.

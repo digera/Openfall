@@ -55,12 +55,42 @@ camera_view_basis :: proc(yaw, pitch, roll: f32) -> (right, up, forward: vec3) {
 	return r*c+u*s, u*c-r*s, forward
 }
 
+// Exact segment interval for the square-padded box used by camera occupancy.
+// The lower Z tolerance intentionally matches box_contains, not symmetric pad.
+camera_box_interval :: proc(b: ^World_Box, from,to: vec3, pad: f32) -> (enter,leave: f32, hit: bool) {
+	p:=box_local(b,from); d:=box_local(b,to)-p
+	enter=0; leave=1
+	for axis in 0..<3 {
+		low:= -b.half[axis]-pad; high:=b.half[axis]+pad
+		if axis==2 { low= -b.half.z-0.05 }
+		if abs(d[axis])<1e-8 {
+			if p[axis]<low || p[axis]>high { return 0,0,false }
+			continue
+		}
+		a:=(low-p[axis])/d[axis]; z:=(high-p[axis])/d[axis]
+		if a>z { a,z=z,a }
+		enter=max(enter,a); leave=min(leave,z)
+		if enter>leave { return 0,0,false }
+	}
+	return enter,leave,true
+}
+
 camera_safe_eye :: proc(c: Character_State, desired: vec3) -> vec3 {
 	// Start at a point already checked by the physical hull, rather than a
 	// potentially displaced render position. Sweep the whole segment: its far
 	// endpoint can be clear even when interpolation crossed a thin wall.
 	anchor:=c.pos+character_collision_sample(CHARACTER_COLLISION_SAMPLES[3],character_height(c))
-	delta:=desired-anchor
+	target:=desired; nearest:f32=2
+	for &box in world_solid_boxes {
+		enter,leave,hit:=camera_box_interval(&box,anchor,desired,MOVEMENT_CAMERA.clearance)
+		if hit && enter<nearest {
+			// A shallow corner intersection can fit between every spaced
+			// sample. End inside the earliest box so the existing sweep and
+			// bisection must encounter it, while still checking floors/ore.
+			nearest=enter; target=anchor+(desired-anchor)*((enter+leave)*0.5)
+		}
+	}
+	delta:=target-anchor
 	steps:=max(int(math.ceil(len_vec3(delta)/MOVEMENT_CAMERA.clearance)),1)
 	last:=anchor
 	for step in 1..=steps {
@@ -71,5 +101,5 @@ camera_safe_eye :: proc(c: Character_State, desired: vec3) -> vec3 {
 		}
 		last=next
 	}
-	return desired
+	return target
 }
