@@ -668,3 +668,29 @@ Remaining: the wall bank/stance easing is stable across frame rates, but the
 older landing-camera spring still uses a single explicit frame step. Test long
 frames after a high-momentum landing so a hitch cannot produce camera oscillation
 or a large dip. Human visual feel validation remains pending.
+
+## Pass 25 — landing camera stays stable through long frames
+
+Issue reproduced: a 250 ms frame after a maximum landing kick made the existing
+single-step spring gain energy and produce a large camera dip. Wall-run/slide
+chains expose this adjacent camera path when they land, so it is part of movement
+stability rather than an unrelated camera redesign.
+
+Change: landing dip uses the exact damped-spring solution, including underdamped,
+critical and overdamped tuning. Existing spring/impact values moved into
+MOVEMENT_CAMERA with units/comments and validity guards. The landing trigger and
+kick amounts are unchanged; zero/negative delta does not advance the spring.
+
+Verification: the extracted original integrator failed the hitch-energy test.
+All 337 checks passed with the fix, covering energy decay at 10/30/60/144 FPS,
+identical frame-partition response, mixed hitches, resting state and multi-second
+settling. The entire suite also passed against temporary critical/overdamped
+staged tuning, then the normal config was restored. Actual Vulkan course with
+5% loss completed six entries/four chains/five wall jumps/40 slide ticks, 0.2%
+corrections, clean stderr and clear-camera assertions. Default release server and
+Vulkan binaries were refreshed; all default package checks passed.
+
+Remaining: active wall runs detach on reverse input, but the entry predicate
+does not yet apply that same direction check. Verify an airborne player braking
+against their travel at first contact cannot get a one-tick boosted attachment.
+Human visual feel assessment remains pending.

@@ -2,6 +2,31 @@ package main
 
 import "core:math"
 
+camera_landing_step :: proc(dip,velocity,dt: f32) -> (f32,f32) {
+	if dt<=0 { return dip,velocity }
+	// Exact damped-spring evolution. Frame-sized Euler steps inject energy
+	// on a hitch; this keeps the same response regardless of frame partition.
+	k:=MOVEMENT_CAMERA.landing_stiffness
+	g:=MOVEMENT_CAMERA.landing_damping*0.5
+	discriminant:=k-g*g
+	decay:=math.exp(-g*dt)
+	if discriminant>0.0001 {
+		w:=math.sqrt(discriminant)
+		c:=math.cos(w*dt); s:=math.sin(w*dt)
+		return decay*(dip*c+(velocity+g*dip)*s/w),
+		       decay*(velocity*c-(g*velocity+k*dip)*s/w)
+	}
+	if discriminant< -0.0001 {
+		w:=math.sqrt(-discriminant)
+		r1:=-g+w; r2:=-g-w
+		a:=(velocity-r2*dip)/(r1-r2); b:=dip-a
+		p:=a*math.exp(r1*dt); q:=b*math.exp(r2*dt)
+		return p+q,r1*p+r2*q
+	}
+	a:=velocity+g*dip
+	return decay*(dip+a*dt),decay*(velocity-g*a*dt)
+}
+
 // View-direction helpers shared by the simulation and every client
 
 camera_forward :: proc(yaw, pitch: f32) -> vec3 {

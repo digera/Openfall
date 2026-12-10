@@ -56,13 +56,12 @@ camera_fx_update :: proc(fx: ^Camera_FX, gc: ^Game_Client, dt: f32) {
 	fx.bob_phase += dt * (6.8 + speed * 0.45) * (char.on_ground ? 1.0 : 0.25)
 
 	// Landing dip: a damped spring kicked by the impact velocity
-	if !fx.prev_on_ground && char.on_ground && fx.prev_vel_z < -2.5 {
-		fx.land_vel -= clampf(-fx.prev_vel_z * 0.035, 0.05, 0.30)
+	if !fx.prev_on_ground && char.on_ground && fx.prev_vel_z < -MOVEMENT_CAMERA.landing_min_speed {
+		fx.land_vel -= clampf(-fx.prev_vel_z * MOVEMENT_CAMERA.landing_scale, MOVEMENT_CAMERA.landing_min_kick, MOVEMENT_CAMERA.landing_max_kick)
 	}
 	fx.prev_on_ground = char.on_ground
 	fx.prev_vel_z = char.vel.z
-	fx.land_vel += (-fx.land_dip * 220.0 - fx.land_vel * 16.0) * dt
-	fx.land_dip += fx.land_vel * dt
+	fx.land_dip,fx.land_vel=camera_landing_step(fx.land_dip,fx.land_vel,dt)
 
 	// Events from reconciliation
 	if pred.damage_taken > 0 {
