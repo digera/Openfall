@@ -22,7 +22,7 @@ WALLRUN :: struct {
 	jump_boost: f32,            // additive horizontal speed on wall jump, m/s
 	jump_up: f32,               // minimum upward launch speed, m/s
 	leave_input: f32,           // deliberate wish direction away from the wall
-	reverse_dot: f32,           // wish against travel below this cosine detaches
+	reverse_dot: f32,           // below this wish cosine: air/slide brake, wall entry/exit reject
 	normal_match: f32,          // cosine tolerance for face continuity/lockout
 	plane_match: f32,           // tolerance between parallel face planes, metres
 	tilt_radians: f32,          // camera bank away from wall, radians
@@ -80,6 +80,7 @@ MOVEMENT_REMOTE :: struct {
 // non-finite jump, or make the eye clearance exceed the checked body hull.
 #assert(WALLRUN.max_ticks>0 && WALLRUN.min_speed>0)
 #assert(WALLRUN.jump_out>=0 && WALLRUN.jump_out<=1)
+#assert(WALLRUN.reverse_dot>= -1 && WALLRUN.reverse_dot<=0)
 #assert(WALLRUN.gravity_start>=0 && WALLRUN.gravity_end>=WALLRUN.gravity_start)
 #assert(WALLRUN.rise_gravity>=0 && WALLRUN.max_fall>0)
 #assert(SLIDE.max_ticks>0 && SLIDE.height>0 && SLIDE.height<CHARACTER_HEIGHT_M)

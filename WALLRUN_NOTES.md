@@ -744,3 +744,27 @@ Remaining: ordinary air steering still has a literal reverse threshold while
 wall entry/sustain and slides read the centralized value. They currently agree
 at -0.25, but tuning that field would split their behavior. Remove that duplicate
 and verify a non-default tuning, while continuing to keep visual feel unverified.
+
+## Pass 28 — one reverse threshold across air, wall and slide movement
+
+Issue reproduced under non-default tuning: WALLRUN.reverse_dot already controlled
+wall entry/sustain and slide braking, but air steering still used a literal -0.25.
+Changing the config to -0.5 made an input retain momentum on a wall but brake in
+ordinary flight. The new threshold-relative air test failed against that variant.
+
+Change: air steering reads the centralized threshold and uses the same boundary
+as wall/slide behavior. Its config comment names all three uses, and a compile
+assert bounds the cosine to the reverse hemisphere. Default tuning stays -0.25.
+
+Verification: all 348 checks passed at default and temporary -0.5 tuning,
+including the 51,840-tick stress matrix and 3,120 serialized replay ticks for each.
+Temporary staging was restored before the game build. Two Vulkan clients ran
+the wall course with 5% loss: six entries/four chains/40 slide ticks each, and
+four/five wall jumps respectively. Remote stance had zero unsafe poses, clean stderr and camera
+assertions. No production tuning values changed.
+
+Remaining: geometric/runtime verification is strong, but the active camera bank
+and rendered course have not had a successful recent visual inspection because
+native desktop capture/input previously failed. Retry that explicit validation
+path and keep any limitation visible rather than calling automated state checks
+a visual playtest.

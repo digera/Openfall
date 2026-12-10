@@ -97,4 +97,16 @@ test_wall_entry_buffer :: proc() {
 		entered:=wallrun_enter(&c,i,{0,1,0})
 		expect(entered==(index==1),"entry and sustain use the same reverse-input threshold along the tangent")
 	}
+	test_map(); world_solid_boxes[0].center.y=-20
+	air_components:=[2]f32{WALLRUN.reverse_dot+0.05,WALLRUN.reverse_dot-0.05}
+	for component,index in air_components {
+		c=runner(); c.pos={0,0,6}; c.vel={12,0,0}
+		i={move_fwd=1,yaw=math.atan2(math.sqrt(1-component*component),component)}
+		simulate_character_step(&c,i,SIMULATION_DT)
+		if index==0 {
+			expect(abs(wallrun_speed(c.vel)-12)<0.001,"air steering preserves pace on the non-braking side of configured reverse threshold")
+		} else {
+			expect(wallrun_speed(c.vel)<11.99,"air steering brakes on the reversing side of configured threshold")
+		}
+	}
 }
