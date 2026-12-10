@@ -408,6 +408,19 @@ remote_entity_add_snapshot :: proc(remote: ^Remote_Entity, tick: u32, state: Cha
 	if remote.count > 0 && tick <= remote.ticks[0] {
 		return // out of order / duplicate
 	}
+	if remote.count>0 {
+		previous:=remote.states[0]
+		dt:=f32(tick-remote.ticks[0])*SIMULATION_DT
+		d:=state.pos-previous.pos
+		horizontal_limit:=CHARACTER_MAX_SPEED*dt+MOVEMENT_REMOTE.discontinuity_margin
+		// Falling is uncapped. Use both received velocities plus acceleration
+		// tolerance so a long packet gap or fast descent is not a teleport.
+		vertical_speed:=max(CHARACTER_MAX_RISE,max(abs(previous.vel.z),abs(state.vel.z)))
+		vertical_limit:=(vertical_speed+CHARACTER_GRAVITY*dt)*dt+MOVEMENT_REMOTE.discontinuity_margin
+		if (previous.dead && !state.dead) || wallrun_speed(d)>horizontal_limit || abs(d.z)>vertical_limit {
+			remote.count=0 // spawn/Blink/reset starts a new body path
+		}
+	}
 	for i := min(remote.count, INTERP_BUFFER_SIZE - 1); i > 0; i -= 1 {
 		remote.states[i] = remote.states[i - 1]
 		remote.ticks[i] = remote.ticks[i - 1]
