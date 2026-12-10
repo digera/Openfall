@@ -882,3 +882,41 @@ Remaining: incoming/outgoing rounded-cap coverage is still concentrated on one
 axis and speed. Expand across rotated walls, both directions, grazing offsets
 and high speed; verify that probe sample selection stays stable at those edges.
 Human visual feel remains unverified for the desktop-access reason in pass 29.
+
+## Pass 32 — physical wall faces at rounded collision caps
+
+The first rotated-cap matrix reproduced 26 early detachments in 96 cases. The
+rounded player padding sometimes supplied a tangent that sent a grazing run
+away from the actual flat wall. Selecting the nearest sample alone did not solve
+that rotation/speed-dependent behavior.
+
+Wall-run entry and sustained contact can now resolve a padded corner to an
+adjacent physical box face. Selection requires the entire collision hull to
+already clear that face, the ordinary probe reach, the configured corner cosine,
+and a tangent better aligned with input. Steep/unknown contacts retain their
+normal. The character is never repositioned; rounded collision geometry and
+its blocking response remain intact. No new tuning knob or protocol change.
+
+Verification: 553 checks passed. The cap matrix now covers 368 cases across four
+rotations, both travel directions and wall sides, three clearance gaps, 4–30 m/s
+and parallel/inward approaches. All preserve speed, clearance and continuous
+position through entry, sustained contact and forward departure with grace;
+188 entries exercise raw radial contacts. The original failing 96 cases remain
+included. Boundary cases at minimum speed and maximum reach use parallel grazes:
+an inward trajectory can cross the side-plane clearance before reaching a cap,
+so requiring uninterrupted side attachment for that different collision would
+be an invalid fixture assumption. The speed invariant permits ordinary air
+acceleration after departure while prohibiting any loss.
+
+Guard regressions cover a face behind the hull, beyond reach, head-on input,
+unknown identity, floors and steep normals. Existing stress/bend/replay tests
+also pass. Actual Vulkan runs with 5% loss: Segments reached the second wall
+during lockout, ran for 39 attached ticks and jumped outward at 9.47 m/s; Bend
+kept one 74-tick run and all 8.022 m/s through its seam. Corrections were 0.2% and
+0.3%, with clean stderr and live camera checks. All normal binaries and package
+checks were refreshed successfully.
+
+Remaining: sustain input rejection still compares against the previous wall
+normal and velocity heading before following a new face. Test outward/reverse
+input exactly as a shallow seam changes those directions. Visual feel remains
+unverified as recorded in pass 29.

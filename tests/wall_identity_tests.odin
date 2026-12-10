@@ -107,4 +107,76 @@ test_wall_identity :: proc() {
 		expect(!ok,"lock-mask bits outside the map's solid table are rejected")
 	}
 	fmt.printf("[Movement wire] protocol=%d wall_bytes=%d worst_snapshot=%d budget=%d\n",PROTOCOL_VERSION,WALLRUN_WIRE_BYTES,SNAPSHOT_WORST_BYTES,MAX_PACKET_SIZE)
+	test_wall_cap_matrix()
+	test_wall_face_guards()
+}
+
+test_wall_cap_matrix :: proc() {
+	bases:=[4]f32{0,0.37,math.PI/2,-1.1}
+	speeds:=[5]f32{4,6,12,25,30}
+	signs:=[2]f32{-1,1}
+	gaps:=[3]f32{0.01,0.08,0.13}
+	approaches:=[2]f32{0,0.2}
+	cases,failed,radial_entries:int
+	for base in bases { for speed in speeds { for direction in signs { for face in signs { for gap in gaps { for approach in approaches {
+		// The minimum-speed and maximum-reach boundary cases are parallel
+		// grazes. At the other settings also cover an inward approach; retain
+		// the original 96 cases that exposed early cap detachment.
+		if approach>0 && (speed==4 || gap>0.08) { continue }
+		test_map(); world_solid_boxes[0]={center={0,0,10},half={4,0.5,10},yaw=base}
+		forward:=vec3{math.cos(base),math.sin(base),0}*direction
+		normal:=vec3{-math.sin(base),math.cos(base),0}*face
+		clearance:=0.5+CHARACTER_RADIUS_M+abs(normal.x)*CHARACTER_RADIUS_M*0.7+gap
+		c:=runner(); c.pos=forward*(-4.5)+normal*clearance+vec3{0,0,6}; c.vel=forward*speed-normal*approach
+		input:=Input_State{move_fwd=1,yaw=math.atan2(forward.y,forward.x)}
+		entries,core_ticks:int
+		clear,continuous,kept_speed,core_attached:=true,true,true,true
+		exited:=false; exit_forward:f32=0
+		pace:f32=0
+		for tick in 0..<int(math.ceil(720/speed)) {
+			before:=c.pos; was_active:=c.wallrun.active
+			raw_normal,_,raw_contact:=wallrun_probe(c.pos,-normal,WALLRUN.probe)
+			simulate_character_step(&c,input,SIMULATION_DT)
+			if c.wallrun.active && !was_active {
+				entries+=1; pace=wallrun_speed(c.vel)
+				if raw_contact && abs(dot_vec3(raw_normal,forward))>0.1 { radial_entries+=1 }
+			}
+			clear=clear && !simulate_character_blocked(c.pos)
+			continuous=continuous && len_vec3(c.pos-before)<len_vec3(c.vel)*SIMULATION_DT+0.002
+			if entries>0 {
+				kept_speed=kept_speed && wallrun_speed(c.vel)>=pace-0.01
+				if c.wallrun.active { kept_speed=kept_speed && abs(wallrun_speed(c.vel)-pace)<0.01 }
+			}
+			x:=dot_vec3(c.pos,forward)
+			if x> -2 && x<2 { core_ticks+=1; core_attached=core_attached && c.wallrun.active }
+			if was_active && !c.wallrun.active {
+				exited=c.wallrun.grace_ticks>0 && x>3.8 && !c.on_ground
+				exit_forward=dot_vec3(c.vel,forward)/wallrun_speed(c.vel)
+				break
+			}
+		}
+		passed:=entries==1 && core_ticks>0 && core_attached && clear && continuous && kept_speed && exited && exit_forward>0.995
+		if !passed {
+			failed+=1
+			fmt.printf("[Cap failure] base=%.3f speed=%.1f direction=%.0f face=%.0f gap=%.2f inward=%.2f entries=%d core=%d attached=%v clear=%v continuous=%v speed_ok=%v exit=%v forward=%.4f pos=%v normal=%v\n",base,speed,direction,face,gap,approach,entries,core_ticks,core_attached,clear,continuous,kept_speed,exited,exit_forward,c.pos,c.wallrun.normal)
+		}
+		cases+=1
+	} } } } } }
+	fmt.printf("[Cap matrix] cases=%d failures=%d radial_entries=%d\n",cases,failed,radial_entries)
+	expect(failed==0,"rotated short-wall entries sustain speed and contact until a forward trailing-edge departure")
+	expect(radial_entries>0,"short-wall matrix exercises rounded incoming contacts")
+}
+
+test_wall_face_guards :: proc() {
+	test_map(); world_solid_boxes[0]={center={0,0,5},half={4,0.5,5}}
+	n:=norm_vec3(vec3{-1,1,0}); wish:=vec3{1,0,0}
+	pos:=vec3{-4.1,0.75,4}
+	expect(wallrun_face_normal(pos,n,wish,1)==vec3{0,1,0},"grazing padded corner can select the adjacent clear physical wall face")
+	expect(wallrun_face_normal({-4.1,0.6,4},n,wish,1)==n,"a face behind the hull clearance plane cannot replace a rounded contact")
+	expect(wallrun_face_normal({-4.1,1,4},n,wish,1)==n,"physical face selection cannot extend the contact reach")
+	expect(wallrun_face_normal(pos,n,{0,-1,0},1)==n,"physical face selection does not turn head-on input into a side run")
+	expect(wallrun_face_normal(pos,n,wish,0)==n && wallrun_face_normal(pos,n,wish,255)==n,"unknown geometry retains its collision normal")
+	expect(wallrun_face_normal(pos,{0,0,1},wish,1)==vec3{0,0,1},"floor contact cannot become a vertical wall face")
+	slope:=norm_vec3(vec3{-1,1,1})
+	expect(wallrun_face_normal(pos,slope,wish,1)==slope,"steep contact cannot become a vertical wall face")
 }
