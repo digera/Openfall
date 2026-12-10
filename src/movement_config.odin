@@ -57,7 +57,13 @@ SLIDE :: struct {
 
 MOVEMENT_CAMERA :: struct {
 	clearance: f32, // eye collision padding and maximum sweep step, metres
-}{clearance=0.05}
+	landing_stiffness: f32, // spring restoring acceleration per metre, 1/s squared
+	landing_damping: f32, // landing spring velocity damping, 1/s
+	landing_min_speed: f32, // downward impact speed needed to kick the view, m/s
+	landing_scale: f32, // impact speed to camera spring velocity
+	landing_min_kick, landing_max_kick: f32, // spring velocity impulse range, m/s
+}{clearance=0.05,landing_stiffness=220,landing_damping=16,
+	landing_min_speed=2.5,landing_scale=0.035,landing_min_kick=0.05,landing_max_kick=0.30}
 
 JUMP_TIMING :: struct {
 	buffer_ticks: u8,      // early press accepted before ground or wall contact, 60 Hz
@@ -79,6 +85,9 @@ MOVEMENT_REMOTE :: struct {
 #assert(SLIDE.max_ticks>0 && SLIDE.height>0 && SLIDE.height<CHARACTER_HEIGHT_M)
 #assert(SLIDE.eye_height>0 && SLIDE.eye_height<SLIDE.height)
 #assert(MOVEMENT_CAMERA.clearance>0 && MOVEMENT_CAMERA.clearance<=CHARACTER_RADIUS_M)
+#assert(MOVEMENT_CAMERA.landing_stiffness>0 && MOVEMENT_CAMERA.landing_damping>=0)
+#assert(MOVEMENT_CAMERA.landing_min_speed>=0 && MOVEMENT_CAMERA.landing_scale>=0)
+#assert(MOVEMENT_CAMERA.landing_min_kick>=0 && MOVEMENT_CAMERA.landing_max_kick>=MOVEMENT_CAMERA.landing_min_kick)
 #assert(MOVEMENT_REMOTE.max_extrap_ticks>=0)
 #assert(MOVEMENT_REMOTE.max_corner_ratio>=1)
 #assert(MOVEMENT_REMOTE.discontinuity_margin>=0)

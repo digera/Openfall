@@ -250,5 +250,6 @@ main :: proc() {
 	test_vertical_movement()
 	test_wall_entry_buffer()
 	test_remote_movement()
+	test_movement_camera()
 	fmt.printf("MOVEMENT: %d checks passed\n",checks)
 }
