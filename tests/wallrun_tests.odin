@@ -189,5 +189,38 @@ main :: proc() {
 	client_prediction_reconcile(&pred,18,ack_state)
 	expect(pred.predicted_char.pos==authority.pos && pred.predicted_char.vel==authority.vel && pred.predicted_char.wallrun==authority.wallrun,"delayed authoritative replay matches chained movement exactly")
 	expect(pred.mispredict_count==0 && pred.smooth_offset==vec3{},"deterministic wall replay adds no camera correction")
+	test_map(); i={move_fwd=1,yaw=-0.1}; c=runner(); c.vel.z=CHARACTER_JUMP_VELOCITY
+	start_z:=c.pos.z
+	for _ in 0..<60 { simulate_character_step(&c,i,SIMULATION_DT) }
+	expect(c.wallrun.active && c.vel.z<0 && c.pos.z<start_z+2,"upward entry arcs into a downward drift instead of floating")
+	c=runner(); simulate_character_step(&c,i,SIMULATION_DT)
+	character_apply_blast(&c,{0,1,0.5},8)
+	expect(!c.wallrun.active && c.wallrun.grace_ticks==0 && c.vel.y>0 && c.vel.z>0,"blast interrupts wall run without swallowing impulse")
+	simulate_character_step(&c,i,SIMULATION_DT)
+	expect(!c.wallrun.active,"blast cannot immediately reattach to departed wall")
+	c=runner(); simulate_character_step(&c,i,SIMULATION_DT); wallrun_leave(&c,true)
+	gust_launch(&c)
+	expect(c.wallrun.grace_ticks==0 && c.vel.z>0,"gust consumes stale wall grace and preserves launch")
+	c=runner(); simulate_character_step(&c,i,SIMULATION_DT); entity_respawn(&c,.Alpha,1)
+	expect(c.wallrun==Wallrun_State{} && c.hop==Hop_State{},"respawn removes attachment timers and jump latch")
+	// Walkable union boundaries are walls too; internal seams are not.
+	test_map(); for &b in world_floor_boxes { b={center={0,0,10},half={100,2,10}} }
+	world_solid_boxes[0].center={150,150,10}
+	c=runner(); c.pos.y=-1.7
+	simulate_character_step(&c,i,SIMULATION_DT)
+	expect(c.wallrun.active && c.wallrun.normal.y>0.99,"arena boundary wall supports running")
+	// One very short segment: finish at free space, retain XY speed and grace.
+	test_map(); world_solid_boxes[0].half.x=0.4
+	c=runner(); before=wallrun_speed(c.vel)
+	for _ in 0..<6 { simulate_character_step(&c,i,SIMULATION_DT) }
+	expect(!c.wallrun.active && c.wallrun.grace_ticks>0 && wallrun_speed(c.vel)>=before,"short segment exit preserves speed and grants grace")
+	// No floor/ceiling grab, no negative gravity, no speed-cap growth exploit.
+	expect(!wallrun_enter(&c,i,{0,0,1}),"floor normals cannot start wall runs")
+	expect(!wallrun_enter(&c,i,{0,0,-1}),"ceiling normals cannot start wall runs")
+	test_map(); c=runner(); c.vel={30,0,0}; i={move_fwd=1,yaw=0}
+	simulate_character_step(&c,i,SIMULATION_DT)
+	expect(abs(wallrun_speed(c.vel)-CHARACTER_MAX_SPEED)<0.001,"entry respects existing horizontal speed ceiling")
+	i.jump=true; simulate_character_step(&c,i,SIMULATION_DT)
+	expect(abs(wallrun_speed(c.vel)-CHARACTER_MAX_SPEED)<0.001,"wall jump at speed ceiling retains capped momentum")
 	fmt.printf("WALLRUN: %d checks passed\n",checks)
 }
