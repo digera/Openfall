@@ -159,9 +159,10 @@ render_scene_build :: proc(scene: ^Render_Scene, sb: ^Scene_Builder, gc: ^Game_C
 	fwd := camera_forward(yaw, pitch)
 	up := norm_vec3(cross_vec3(right, fwd))
 	// Roll
-	if abs(fx.roll) > 1e-5 {
-		c := math.cos(fx.roll)
-		s := math.sin(fx.roll)
+	roll := fx.roll + fx.wall_roll
+	if abs(roll) > 1e-5 {
+		c := math.cos(roll)
+		s := math.sin(roll)
 		nr := right * c + up * s
 		nu := up * c - right * s
 		right = nr

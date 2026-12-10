@@ -95,6 +95,8 @@ entity_drop_carried_ore :: proc(char: ^Character_State, chunks: ^Ore_Chunk_World
 entity_respawn :: proc(char: ^Character_State, team: Team_ID, slot: int) {
 	char.pos = team_spawn_position(team, slot)
 	char.vel = {}
+	char.wallrun = {}
+	char.hop = {}
 	char.on_ground = true
 	char.health = HEALTH_MAX
 	char.mana = MANA_MAX

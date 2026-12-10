@@ -764,6 +764,7 @@ server_send_snapshots :: proc(server: ^Server) {
 		}
 		if self_id != INVALID_ENTITY {
 			snapshot.local_hop = server.world.characters[self_id].hop
+			snapshot.local_wallrun = server.world.characters[self_id].wallrun
 		}
 
 		// Gather (dist², id) for active entities

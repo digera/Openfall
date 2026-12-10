@@ -34,7 +34,7 @@ import "core:strconv"
 // two towers that changed this tick so cover you are standing in does not
 // wait on the HUD packet.
 
-PROTOCOL_VERSION :: u8(20)  // Client_Leave
+PROTOCOL_VERSION :: u8(21)  // Owner wall-run prediction state
 MAX_PACKET_SIZE  :: 1400
 
 Packet_Type :: enum u8 {
@@ -56,7 +56,9 @@ INPUT_REDUNDANCY :: 3
 // size of a character's, so the swap is a net gain in things you can see: a
 // lane brawl is fifteen players and fourteen minions rather than twenty-one
 // players, and there were never twenty-one players in one place.
-MAX_SNAPSHOT_ENTITIES      :: 15
+// One remote body funds the owner's exact wall-run state without raising the
+// 1400-byte datagram ceiling. The local player is still always included.
+MAX_SNAPSHOT_ENTITIES      :: 14
 MAX_SNAPSHOT_MINIONS       :: 14
 MAX_SNAPSHOT_PROJECTILES   :: 12
 MAX_SNAPSHOT_STRIKES       :: 4
@@ -226,6 +228,7 @@ Server_Snapshot_Packet :: struct {
 	// else's: only the owner replays its inputs, and one byte here is fifteen
 	// cheaper than one on every body.
 	local_hop:        Hop_State,
+	local_wallrun:    Wallrun_State,
 	entity_count:     u8,
 	entities:         [MAX_SNAPSHOT_ENTITIES]Snapshot_Entity,
 	minion_count:     u8,
@@ -342,6 +345,23 @@ bw_f32 :: proc(w: ^Byte_Writer, v: f32) {
 
 bw_vec3 :: proc(w: ^Byte_Writer, v: vec3) {
 	bw_f32(w, v.x); bw_f32(w, v.y); bw_f32(w, v.z)
+}
+
+bw_wallrun :: proc(w: ^Byte_Writer, v: Wallrun_State) {
+	bw_u8(w, v.active ? 1 : 0)
+	bw_u8(w, v.ticks); bw_u8(w, v.lock_ticks); bw_u8(w, v.grace_ticks)
+	bw_f32(w, v.normal.x); bw_f32(w, v.normal.y)
+	bw_f32(w, v.locked_normal.x); bw_f32(w, v.locked_normal.y)
+	bw_f32(w, v.locked_plane)
+}
+
+br_wallrun :: proc(r: ^Byte_Reader) -> (v: Wallrun_State) {
+	v.active = br_u8(r) != 0
+	v.ticks = br_u8(r); v.lock_ticks = br_u8(r); v.grace_ticks = br_u8(r)
+	v.normal.x = br_f32(r); v.normal.y = br_f32(r)
+	v.locked_normal.x = br_f32(r); v.locked_normal.y = br_f32(r)
+	v.locked_plane = br_f32(r)
+	return
 }
 
 Byte_Reader :: struct {
@@ -769,7 +789,8 @@ deserialize_server_welcome :: proc(buffer: []u8) -> (packet: Server_Welcome_Pack
 // crowded fight where it matters most. Spelling the budget out as constants
 // rather than a comment means adding a field to a snapshot record breaks the
 // build here instead of breaking the game at sixteen players.
-SNAPSHOT_HEADER_BYTES :: 2 + 4 + 4 + 1 + 9   // version+type, tick, ack, local hop, nine counts
+WALLRUN_WIRE_BYTES :: 24 // active, three timers, two XY normals and locked plane
+SNAPSHOT_HEADER_BYTES :: 2 + 4 + 4 + 1 + WALLRUN_WIRE_BYTES + 9
 SNAPSHOT_ENTITY_BYTES :: 1 + 12 + 12 + 2 + 2 + 1 + 2 + 2 + 2 + 1 + 1 + 2 + 4
                                           // id, pos, vel, yaw, pitch, flags, hp u16, mana u16, stam u16, team, slow, cast, carry[4] u8
 // Projectiles used to carry full f32 position and velocity, which they never
@@ -834,6 +855,7 @@ serialize_server_snapshot :: proc(packet: ^Server_Snapshot_Packet, buffer: []u8)
 	bw_u32(&w, packet.tick_id)
 	bw_u32(&w, packet.ack_input_tick)
 	bw_u8(&w, hop_pack(packet.local_hop))
+	bw_wallrun(&w, packet.local_wallrun)
 
 	ecount := min(int(packet.entity_count), MAX_SNAPSHOT_ENTITIES)
 	bw_u8(&w, u8(ecount))
@@ -979,6 +1001,7 @@ deserialize_server_snapshot :: proc(buffer: []u8) -> (packet: Server_Snapshot_Pa
 	packet.tick_id = br_u32(&r)
 	packet.ack_input_tick = br_u32(&r)
 	packet.local_hop = hop_unpack(br_u8(&r))
+	packet.local_wallrun = br_wallrun(&r)
 
 	ecount := min(int(br_u8(&r)), MAX_SNAPSHOT_ENTITIES)
 	for i in 0..<ecount {

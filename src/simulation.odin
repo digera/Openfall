@@ -127,6 +127,7 @@ simulate_character_step :: proc(char: ^Character_State, input: Input_State, dt: 
 	}
 
 	if char.dead {
+		char.wallrun = {}
 		char.vel = {}
 		char.sprint_active = false
 		char.hop.buffer_ticks = 0
@@ -134,6 +135,7 @@ simulate_character_step :: proc(char: ^Character_State, input: Input_State, dt: 
 		return
 	}
 
+	wallrun_tick(char, input, pressed, dt)
 	simulate_character_move_xy(char, input, dt)
 	simulate_character_move_z(char, input, dt)
 }
@@ -209,7 +211,7 @@ simulate_character_move_xy :: proc(char: ^Character_State, input: Input_State, d
 				vel_xy = {}
 			}
 		}
-	} else if moving {
+	} else if moving && !char.wallrun.active {
 		wish_pace := len_vec3(wish)
 		heading := pace > 1e-3 ? vel_xy * (1.0 / pace) : vec3{}
 		wish_dir := wish_pace > 1e-3 ? wish * (1.0 / wish_pace) : vec3{}
@@ -289,7 +291,9 @@ simulate_character_move_z :: proc(char: ^Character_State, input: Input_State, dt
 	}
 
 	if !char.on_ground {
-		char.vel.z -= CHARACTER_GRAVITY * dt
+		gravity := char.wallrun.active ? wallrun_gravity(char.wallrun) : CHARACTER_GRAVITY
+		char.vel.z -= gravity * dt
+		if char.wallrun.active { char.vel.z = max(char.vel.z, -WALLRUN.max_fall) }
 		try := char.pos
 		try.z += char.vel.z * dt
 
@@ -335,6 +339,7 @@ simulate_character_move_z :: proc(char: ^Character_State, input: Input_State, dt
 // stopped, so the server can charge for a hard landing.
 @(private)
 character_touchdown :: proc(char: ^Character_State) {
+	char.wallrun = {}
 	char.landing = Landing{
 		fall_speed = max(-char.vel.z, 0),
 		run_speed  = math.sqrt(char.vel.x * char.vel.x + char.vel.y * char.vel.y),
