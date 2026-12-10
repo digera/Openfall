@@ -36,6 +36,7 @@ test_movement_camera :: proc() {
 	expect(abs(x)<0.000001 && abs(v)<0.000001,"landing camera settles after a multi-second stall")
 	test_combined_camera_bank()
 	test_camera_corner_clearance()
+	test_camera_ore_clearance()
 }
 
 test_combined_camera_bank :: proc() {

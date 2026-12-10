@@ -75,6 +75,47 @@ camera_box_interval :: proc(b: ^World_Box, from,to: vec3, pad: f32) -> (enter,le
 	return enter,leave,true
 }
 
+camera_sphere_interval :: proc(from,to,center: vec3, radius: f32) -> (enter,leave:f32, hit:bool) {
+	// Wider arithmetic avoids cancellation on shallow tangencies. Inputs and
+	// returned positions remain the same f32 values as point occupancy.
+	a,b,c:f64
+	for axis in 0..<3 {
+		d:=f64(to[axis])-f64(from[axis]); p:=f64(from[axis])-f64(center[axis])
+		a+=d*d; b+=p*d; c+=p*p
+	}
+	c-=f64(radius)*f64(radius)
+	if a<1e-24 { return 0,1,c<=0 }
+	disc:=b*b-a*c
+	if disc<0 { return 0,0,false }
+	root:=math.sqrt(disc)
+	lo:=max((-b-root)/a,0); hi:=min((-b+root)/a,1)
+	return f32(lo),f32(hi),lo<=hi
+}
+
+camera_ore_interval :: proc(world:^Tower_World, from,to:vec3, pad:f32) -> (enter,leave:f32, hit:bool) {
+	enter=2
+	for i in 0..<world.count {
+		t:=&world.towers[i]
+		if t.live_count==0 { continue }
+		p:=tower_to_local(t,from); q:=tower_to_local(t,to)
+		// Occupancy clips both the exposed core and live spheres to this bound.
+		bound_in,bound_out,bound_hit:=tower_bound_clip(p,q-p,-pad,t.core_height+pad,tower_outer_radius(t)+pad,1)
+		if !bound_hit { continue }
+		if tower_core_exposed(t) {
+			a,b,ok:=tower_bound_clip(p,q-p,-pad,t.core_height+pad,CORE_RADIUS+pad,1)
+			a=max(a,bound_in); b=min(b,bound_out)
+			if ok && a<=b && a<enter { enter=a; leave=b; hit=true }
+		}
+		for idx in 0..<t.max_count {
+			if !t.nodes[idx].alive { continue }
+			a,b,ok:=camera_sphere_interval(p,q,tower_node_spiral_pos(t,idx),t.node_radius+pad)
+			a=max(a,bound_in); b=min(b,bound_out)
+			if ok && a<=b && a<enter { enter=a; leave=b; hit=true }
+		}
+	}
+	return
+}
+
 camera_safe_eye :: proc(c: Character_State, desired: vec3) -> vec3 {
 	// Start at a point already checked by the physical hull, rather than a
 	// potentially displaced render position. Sweep the whole segment: its far
@@ -89,6 +130,10 @@ camera_safe_eye :: proc(c: Character_State, desired: vec3) -> vec3 {
 			// bisection must encounter it, while still checking floors/ore.
 			nearest=enter; target=anchor+(desired-anchor)*((enter+leave)*0.5)
 		}
+	}
+	if g_towers!=nil {
+		enter,leave,hit:=camera_ore_interval(g_towers,anchor,desired,MOVEMENT_CAMERA.clearance)
+		if hit && enter<nearest { target=anchor+(desired-anchor)*((enter+leave)*0.5) }
 	}
 	delta:=target-anchor
 	steps:=max(int(math.ceil(len_vec3(delta)/MOVEMENT_CAMERA.clearance)),1)
