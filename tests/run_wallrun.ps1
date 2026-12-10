@@ -1,7 +1,8 @@
-param([switch]$BuildGame, [switch]$Autoplay, [switch]$Tunnel,
+param([switch]$BuildGame, [switch]$Autoplay, [switch]$Tunnel, [switch]$RemoteGaps,
     [ValidateSet('None','Angle','Short','Corner')][string]$Geometry='None')
 $ErrorActionPreference = 'Stop'
 if ($Geometry -ne 'None' -and $Tunnel) { throw '-Geometry cannot be combined with -Tunnel' }
+if ($RemoteGaps -and -not $Autoplay) { throw '-RemoteGaps requires -Autoplay' }
 $GeometryId=@{None=0;Angle=1;Short=2;Corner=3}[$Geometry]
 $Root = Split-Path -Parent $PSScriptRoot
 $OdinRoot = if ($env:ODIN_ROOT) { $env:ODIN_ROOT } else { [Environment]::GetEnvironmentVariable('ODIN_ROOT','User') }
@@ -35,7 +36,10 @@ if ($BuildGame) {
         $AutoFlags = @()
         $AutoFlags += "-define:WALLRUN_TUNNEL_DEMO=$($Tunnel.IsPresent.ToString().ToLower())"
         $AutoFlags += "-define:WALLRUN_GEOMETRY_DEMO=$GeometryId"
-        if ($Target -eq 'client_vk') { $AutoFlags += "-define:WALLRUN_AUTOPLAY=$($Autoplay.IsPresent.ToString().ToLower())" }
+        if ($Target -eq 'client_vk') {
+            $AutoFlags += "-define:WALLRUN_AUTOPLAY=$($Autoplay.IsPresent.ToString().ToLower())"
+            $AutoFlags += "-define:WALLRUN_REMOTE_GAPS=$($RemoteGaps.IsPresent.ToString().ToLower())"
+        }
         & $Odin build $Dest "-out:$Root\bin\wallrun-$Target.exe" "-collection:game=$Root" -define:WALLRUN_COURSE=true -define:WALLRUN_DEBUG=true @AutoFlags -o:speed
         if ($LASTEXITCODE -ne 0) { throw "$Target course build failed" }
     }

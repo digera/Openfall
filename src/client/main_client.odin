@@ -396,6 +396,7 @@ client_poll_network :: proc(gc: ^Game_Client) {
 		case .Server_Snapshot:
 			if gc.phase == .Playing || gc.phase == .In_Menu {
 				snap := packet.snapshot
+				when WALLRUN_REMOTE_GAPS { wallrun_demo_filter_peers(&snap,gc.client_world.local_entity_id) }
 				client_world_apply_snapshot(&gc.client_world, &snap)
 			}
 

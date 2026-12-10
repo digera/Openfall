@@ -8,6 +8,9 @@ import "core:os"
 // physics overrides. Never enabled in a normal playable build.
 WALLRUN_AUTOPLAY :: #config(WALLRUN_AUTOPLAY, false)
 #assert(!WALLRUN_AUTOPLAY || WALLRUN_COURSE)
+WALLRUN_REMOTE_GAPS :: #config(WALLRUN_REMOTE_GAPS, false)
+#assert(!WALLRUN_REMOTE_GAPS || WALLRUN_AUTOPLAY)
+demo_peer_dropped, demo_peer_extrap_ticks: int
 demo_ticks: int
 demo_wall_ticks: int
 demo_entries: int
@@ -30,6 +33,7 @@ wallrun_demo_input :: proc(gc: ^Game_Client) -> Input_State {
 	c := gc.client_world.prediction.predicted_char
 	for remote in gc.client_world.remote_entities {
 		if remote.active {
+			if remote.count>1 && client_world_render_tick(&gc.client_world)>f64(remote.ticks[0])+MOVEMENT_REMOTE.max_extrap_ticks { demo_peer_extrap_ticks+=1 }
 			demo_peer_seen=true
 			demo_peer_crouched=demo_peer_crouched || remote.display_state.slide.crouched
 			demo_peer_sliding=demo_peer_sliding || remote.display_state.slide.active
@@ -134,4 +138,21 @@ wallrun_demo_geometry :: proc(gc: ^Game_Client, c: Character_State) -> Input_Sta
 
 wallrun_demo_report_peers :: proc() {
 	fmt.printf("[Movement peers] seen=%v crouched=%v sliding=%v pose_smoothed=%v unsafe_pose=%d\n",demo_peer_seen,demo_peer_crouched,demo_peer_sliding,demo_peer_pose_smoothed,demo_peer_unsafe_pose)
+	when WALLRUN_REMOTE_GAPS {
+		fmt.printf("[Movement gaps] dropped=%d capped_ticks=%d\n",demo_peer_dropped,demo_peer_extrap_ticks)
+		assert(demo_peer_dropped>0 && demo_peer_extrap_ticks>0,"remote gap smoke must reach the extrapolation horizon")
+	}
+}
+
+// Test-only loss of remote entity records for 20 ticks every two seconds.
+// Owner reconciliation and other snapshot data still traverse the real path.
+wallrun_demo_filter_peers :: proc(snap: ^Server_Snapshot_Packet, owner: Entity_ID) {
+	phase:=snap.tick_id%120
+	if phase<40 || phase>=60 { return }
+	count:=0
+	for i in 0..<int(snap.entity_count) {
+		if snap.entities[i].id!=owner { demo_peer_dropped+=1; continue }
+		snap.entities[count]=snap.entities[i]; count+=1
+	}
+	snap.entity_count=u8(count)
 }

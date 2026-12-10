@@ -435,6 +435,32 @@ lerp_state :: proc(older, newer: Character_State, t: f32) -> Character_State {
 	return out
 }
 
+// Presentation-only sweep: remote input is unknown, so do not invent a wall
+// attachment, jump or landing. Close the first obstruction and wait for data.
+// Small steps catch thin cover even when the extrapolated endpoint is clear.
+remote_movement_position :: proc(s: Character_State, desired: vec3) -> vec3 {
+	from:=s.pos
+	height:=character_height(s)
+	if simulate_character_blocked(from,height) { return from }
+	distance:=desired-from
+	steps:=max(int(math.ceil(len_vec3(distance)/CHARACTER_SWEEP_STEP_M)),1)
+	step:=distance/f32(steps)
+	for _ in 0..<steps {
+		next:=from+step
+		next.z=max(next.z,WORLD_FLOOR_Z)
+		if simulate_character_blocked(next,height) {
+			lo:f32=0; hi:f32=1
+			for _ in 0..<12 {
+				mid:=(lo+hi)*0.5
+				if simulate_character_blocked(lerpv3(from,next,mid),height) { hi=mid } else { lo=mid }
+			}
+			return lerpv3(from,next,lo)
+		}
+		from=next
+	}
+	return from
+}
+
 // Compute display_state for the estimated server render tick.
 remote_entity_interpolate :: proc(remote: ^Remote_Entity, render_tick: f64) {
 	if remote.count == 0 {
@@ -447,14 +473,11 @@ remote_entity_interpolate :: proc(remote: ^Remote_Entity, render_tick: f64) {
 
 	newest_tick := f64(remote.ticks[0])
 	if render_tick >= newest_tick {
-		// Ahead of the data: extrapolate briefly along velocity
+		// Ahead of the data: extrapolate briefly along velocity, with clearance.
 		s := remote.states[0]
-		dt := f32(min(render_tick - newest_tick, 6.0) / f64(SIMULATION_TICK_RATE))
+		dt := f32(min(render_tick - newest_tick, MOVEMENT_REMOTE.max_extrap_ticks) / f64(SIMULATION_TICK_RATE))
 		if !s.dead {
-			s.pos += s.vel * dt
-			if s.pos.z < WORLD_FLOOR_Z {
-				s.pos.z = WORLD_FLOOR_Z
-			}
+			s.pos = remote_movement_position(s,s.pos+s.vel*dt)
 		}
 		remote.display_state = s
 		return

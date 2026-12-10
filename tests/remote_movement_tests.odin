@@ -28,4 +28,43 @@ test_remote_movement :: proc() {
 	c.pos.x=2.9; c.slide.crouched=true; remote_movement_deliver(world,c,22)
 	remote_entity_interpolate(r,21)
 	expect(r.display_state.slide.crouched && !simulate_character_blocked(r.display_state.pos,character_height(r.display_state)),"remote ducks early enough when interpolating into low cover")
+
+	// A lost wall-contact snapshot must not let straight-line extrapolation
+	// cross a thin wall and appear free on its far side.
+	test_map(); world_solid_boxes[0]={center={0,0,5},half={0.01,10,5}}
+	world^={}; world.local_entity_id=1
+	c=runner(); c.pos={-1.2,0,2}; c.vel={30,0,0}
+	remote_movement_deliver(world,c,30); remote_movement_deliver(world,c,32)
+	remote_entity_interpolate(r,38)
+	expect(r.display_state.pos.x<0 && r.display_state.pos.x>c.pos.x && !simulate_character_blocked(r.display_state.pos),"remote snapshot gap stops at thin wall instead of crossing it")
+	expect(r.states[0].pos==c.pos && r.states[0].vel==c.vel,"remote collision presentation does not change authoritative snapshot")
+	stopped:=r.display_state.pos
+	remote_entity_interpolate(r,50)
+	expect(r.display_state.pos==stopped,"remote freezes at extrapolation limit during a long outage")
+	c.pos={-0.6,1,2}; c.vel={0,10,0}
+	remote_movement_deliver(world,c,51); remote_entity_interpolate(r,51)
+	expect(r.display_state.pos==c.pos,"remote resumes at fresh authoritative wall-contact snapshot")
+
+	stances:=[2]bool{false,true}
+	for crouched in stances {
+		test_map(); world_solid_boxes[0]={center={0,0,2},half={10,10,0.01}}
+		world^={}; world.local_entity_id=1
+		c=runner(); c.pos={0,0,3}; c.vel={0,0,-30}; c.slide.crouched=crouched
+		remote_movement_deliver(world,c,60); remote_movement_deliver(world,c,62)
+		remote_entity_interpolate(r,68)
+		expect(r.display_state.pos.z>2 && r.display_state.pos.z<3 && !simulate_character_blocked(r.display_state.pos,character_height(r.display_state)),"remote falling through packet gap cannot skip thin landing surface")
+	}
+	test_map(); world_solid_boxes[0]={center={0,0,5},half={10,10,0.01}}
+	world^={}; world.local_entity_id=1
+	c=runner(); c.pos={0,0,2}; c.vel={0,0,30}
+	remote_movement_deliver(world,c,70); remote_movement_deliver(world,c,72)
+	remote_entity_interpolate(r,78)
+	expect(r.display_state.pos.z>2 && r.display_state.pos.z<4 && !simulate_character_blocked(r.display_state.pos),"remote upward gap cannot clip its head through a ceiling")
+	test_map(); world^={}; world.local_entity_id=1
+	c=runner(); c.pos={0,0,5}; c.vel={10,3,2}
+	remote_movement_deliver(world,c,80); remote_movement_deliver(world,c,82)
+	remote_entity_interpolate(r,85)
+	expect(len_vec3(r.display_state.pos-(c.pos+c.vel*0.05))<0.00001,"remote free flight retains expected constant-velocity presentation")
+	c.dead=true; remote_movement_deliver(world,c,86); remote_entity_interpolate(r,92)
+	expect(r.display_state.pos==c.pos,"dead remote bodies never extrapolate")
 }
