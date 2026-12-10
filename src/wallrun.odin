@@ -210,20 +210,25 @@ wallrun_tick :: proc(char: ^Character_State, input: Input_State, pressed: bool, 
 	if w.active {
 		n, surface, contact := wallrun_probe(char.pos, -w.normal, WALLRUN.probe)
 		n=wallrun_face_normal(char.pos,n,wish,surface)
-		heading := norm_vec3(vec3{char.vel.x,char.vel.y,0})
-		if !contact || !wallrun_contact_matches(w^,n,surface,wish) ||
-		   w.ticks >= WALLRUN.max_ticks || len2_vec3(wish) < 0.5 ||
-		   dot_vec3(wish, w.normal) > WALLRUN.leave_input || dot_vec3(wish,heading) < WALLRUN.reverse_dot {
+		if !contact || !wallrun_contact_matches(w^,n,surface,wish) {
 			wallrun_leave(char, true)
 			return
 		}
-		w.ticks += 1
-		w.normal = n // follow shallow face changes; the camera eases separately
+		// Resolve the present face before judging input. Rejecting it must not
+		// rotate momentum for one tick; grace jumps still use this real contact.
+		v:=vec3{char.vel.x,char.vel.y,0}
+		heading:=norm_vec3(v-n*dot_vec3(v,n))
+		w.normal=n
 		w.surface=surface
+		if w.ticks>=WALLRUN.max_ticks || len2_vec3(wish)<0.5 ||
+		   dot_vec3(wish,n)>WALLRUN.leave_input || dot_vec3(wish,heading)<WALLRUN.reverse_dot {
+			wallrun_leave(char,true)
+			return
+		}
+		w.ticks += 1
 		// A receding face produces no collision to turn us. Follow its tangent
 		// while contact is valid, preserving pace instead of drifting off it.
-		v:=vec3{char.vel.x,char.vel.y,0}
-		tangent:=norm_vec3(v-n*dot_vec3(v,n))*wallrun_speed(v)
+		tangent:=heading*wallrun_speed(v)
 		char.vel.x=tangent.x; char.vel.y=tangent.y
 		return
 	}

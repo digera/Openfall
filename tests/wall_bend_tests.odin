@@ -12,6 +12,55 @@ test_wall_bends :: proc() {
 	b:=&world_solid_boxes[0]
 	expect(!box_contains(b,{1.18,1.18,3},CHARACTER_RADIUS_M,true) && box_contains(b,{1.14,1.14,3},CHARACTER_RADIUS_M,true),"rounded player padding distinguishes clear and colliding corner radii")
 	expect(box_contains(b,{1.18,1.18,3},CHARACTER_RADIUS_M),"non-player callers retain their existing box-padding behavior")
+	test_wall_bend_input()
+}
+
+test_wall_bend_input :: proc() {
+	bases:=[3]f32{0,0.7,-1.1}
+	failures:int
+	for base in bases { for kind in 0..<4 {
+		test_map()
+		bend:f32=(kind==0 || kind==3) ? -0.25 : 0.25
+		world_solid_boxes[0]={half={10,0.5,10},yaw=base}
+		world_solid_boxes[0].center=box_unrot(&world_solid_boxes[0],{-10,-0.5,10})
+		world_solid_boxes[1]={half={10,0.5,10},yaw=base+bend}
+		world_solid_boxes[1].center=box_unrot(&world_solid_boxes[1],{10,-0.5,10})
+		forward:=vec3{math.cos(base),math.sin(base),0}; side:=vec3{-forward.y,forward.x,0}
+		next_forward:=vec3{math.cos(base+bend),math.sin(base+bend),0}; next_side:=vec3{-next_forward.y,next_forward.x,0}
+		c:=runner(); c.pos=forward*(-1)+side*(CHARACTER_RADIUS_M+abs(side.x)*CHARACTER_RADIUS_M*0.7+0.01)+vec3{0,0,6}
+		c.vel=forward*12
+		simulate_character_step(&c,{move_fwd=1,yaw=base},SIMULATION_DT)
+		assert(c.wallrun.active,"input fixture must first attach to the old face")
+		// Isolate the next contact sample: movement has reached the joined
+		// face, while the attachment still holds its previous sample.
+		c.pos=next_forward+next_side*(CHARACTER_RADIUS_M+abs(next_side.x)*CHARACTER_RADIUS_M*0.7+0.01)+vec3{0,0,6}
+		wish:=forward*0.8+side*0.6
+		if kind==1 { wish=forward*(-0.2)-side*math.sqrt(f32(0.96)) }
+		if kind==2 { wish=forward*math.sqrt(f32(0.51))+side*0.7 }
+		if kind==3 { wish=forward*(-0.3)-side*math.sqrt(f32(0.91)) }
+		input:=Input_State{move_fwd=1,yaw=math.atan2(wish.y,wish.x)}
+		n,id,found:=wallrun_probe(c.pos,-c.wallrun.normal,WALLRUN.probe)
+		assert(found && id==2 && dot_vec3(n,next_side)>0.999,"input fixture must resolve the new joined face")
+		if kind<2 {
+			assert(dot_vec3(wish,c.wallrun.normal)<WALLRUN.leave_input && dot_vec3(wish,forward)>WALLRUN.reverse_dot,"previous contact would accept the fixture input")
+			if kind==0 { assert(dot_vec3(wish,n)>WALLRUN.leave_input,"new face makes the same wish point away") }
+			else { assert(dot_vec3(wish,next_forward)<WALLRUN.reverse_dot,"new tangent makes the same wish reverse") }
+		} else {
+			assert(dot_vec3(wish,c.wallrun.normal)>WALLRUN.leave_input || dot_vec3(wish,forward)<WALLRUN.reverse_dot,"previous contact would reject the fixture input")
+			assert(dot_vec3(wish,n)<WALLRUN.leave_input && dot_vec3(wish,next_forward)>WALLRUN.reverse_dot,"new face makes the same wish sustainable")
+		}
+		before_pos,before_vel:=c.pos,c.vel
+		wallrun_tick(&c,input,false,SIMULATION_DT)
+		passed:=c.pos==before_pos && dot_vec3(c.wallrun.normal,next_side)>0.999 && c.wallrun.surface==2
+		if kind<2 { passed=passed && !c.wallrun.active && c.wallrun.grace_ticks==WALLRUN.grace_ticks && c.vel==before_vel }
+		else { passed=passed && c.wallrun.active && c.wallrun.grace_ticks==0 && abs(wallrun_speed(c.vel)-wallrun_speed(before_vel))<0.005 && abs(dot_vec3(c.vel,n))<0.005 }
+		if !passed { failures+=1; fmt.printf("[Bend input] base=%.2f kind=%d active=%v before=%v after=%v\n",base,kind,c.wallrun.active,before_vel,c.vel) }
+		if kind<2 {
+			wallrun_tick(&c,input,true,SIMULATION_DT)
+			expect(!c.wallrun.active && c.wallrun.grace_ticks==0 && dot_vec3(c.vel,next_side)>WALLRUN.min_speed && dot_vec3(c.vel,next_forward)>WALLRUN.min_speed,"grace jump after rejecting a bend uses the current face and forward tangent")
+		}
+	} }
+	expect(failures==0,"current wall face governs input rejection and acceptance before steering momentum")
 }
 
 test_wall_bend_case :: proc(base,bend,speed:f32) {
