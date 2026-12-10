@@ -22,10 +22,18 @@ demo_tunnel_blocked_stand: int
 demo_tunnel_cleared: bool
 demo_geometry_exit: bool
 demo_last_wall_ticks: u8
+demo_peer_seen, demo_peer_crouched, demo_peer_sliding, demo_peer_pose_smoothed: bool
 
 wallrun_demo_input :: proc(gc: ^Game_Client) -> Input_State {
 	demo_ticks += 1
 	c := gc.client_world.prediction.predicted_char
+	for remote in gc.client_world.remote_entities {
+		if remote.active {
+			demo_peer_seen=true
+			demo_peer_crouched=demo_peer_crouched || remote.display_state.slide.crouched
+			demo_peer_sliding=demo_peer_sliding || remote.display_state.slide.active
+		}
+	}
 	when WALLRUN_TUNNEL_DEMO { return wallrun_demo_tunnel(gc,c) }
 	when WALLRUN_GEOMETRY_DEMO>0 { return wallrun_demo_geometry(gc,c) }
 	if c.slide.active { demo_slide_ticks += 1 }
@@ -46,17 +54,18 @@ wallrun_demo_input :: proc(gc: ^Game_Client) -> Input_State {
 	}
 	if demo_ticks >= 600 {
 		fmt.printf("[Wallrun demo] ticks=%d wall_ticks=%d entries=%d chains=%d jumps=%d slide_ticks=%d\n", demo_ticks, demo_wall_ticks, demo_entries, demo_chains, demo_wall_jumps,demo_slide_ticks)
+		wallrun_demo_report_peers()
 		client_cleanup()
 		os.exit(demo_wall_ticks > 10 && demo_chains > 0 && demo_wall_jumps > 0 && demo_slide_ticks>0 ? 0 : 1)
 	}
 	yaw: f32 = -0.12
 	if demo_entries > 0 && !c.on_ground { yaw = demo_last_normal.y > 0 ? 0.6 : -0.6 }
 	if c.wallrun.active { yaw = 0 }
-	jump := demo_ticks == 30 || (c.wallrun.active && c.wallrun.ticks >= 18)
+	jump := demo_ticks == 30 || demo_ticks == 360 || (c.wallrun.active && c.wallrun.ticks >= 18)
 	if jump && c.wallrun.active { demo_wall_jumps += 1 }
 	gc.view_yaw = yaw
 	gc.view_pitch = 0
-	return {move_fwd=1, sprint=true, yaw=yaw, jump=jump,crouch=demo_ticks>=20 && demo_ticks<=30}
+	return {move_fwd=1, sprint=true, yaw=yaw, jump=jump,crouch=(demo_ticks>=20 && demo_ticks<=30) || (demo_ticks>=330 && demo_ticks<=360)}
 }
 
 wallrun_demo_tunnel :: proc(gc: ^Game_Client, c: Character_State) -> Input_State {
@@ -71,6 +80,7 @@ wallrun_demo_tunnel :: proc(gc: ^Game_Client, c: Character_State) -> Input_State
 	}
 	if demo_ticks>=600 {
 		fmt.printf("[Tunnel demo] ticks=%d slide=%d under=%d refused_stand=%d cleared=%v\n",demo_ticks,demo_slide_ticks,demo_tunnel_ticks,demo_tunnel_blocked_stand,demo_tunnel_cleared)
+		wallrun_demo_report_peers()
 		client_cleanup()
 		os.exit(demo_slide_ticks>0 && demo_tunnel_ticks>10 && demo_tunnel_blocked_stand>10 && demo_tunnel_cleared ? 0 : 1)
 	}
@@ -105,6 +115,7 @@ wallrun_demo_geometry :: proc(gc: ^Game_Client, c: Character_State) -> Input_Sta
 	demo_previous=c.wallrun.active
 	if demo_ticks>=600 {
 		fmt.printf("[Geometry demo] ticks=%d route=%d wall_ticks=%d entries=%d exit=%v\n",demo_ticks,WALLRUN_GEOMETRY_DEMO,demo_wall_ticks,demo_entries,demo_geometry_exit)
+		wallrun_demo_report_peers()
 		client_cleanup(); os.exit(demo_wall_ticks>10 && demo_geometry_exit ? 0 : 1)
 	}
 	base_yaw:f32=0
@@ -115,4 +126,8 @@ wallrun_demo_geometry :: proc(gc: ^Game_Client, c: Character_State) -> Input_Sta
 	when WALLRUN_GEOMETRY_DEMO==1 { jump=jump || (c.wallrun.active && c.wallrun.ticks>=30) }
 	gc.view_yaw=yaw; gc.view_pitch=0
 	return {move_fwd=1,sprint=true,yaw=yaw,jump=jump}
+}
+
+wallrun_demo_report_peers :: proc() {
+	fmt.printf("[Movement peers] seen=%v crouched=%v sliding=%v pose_smoothed=%v\n",demo_peer_seen,demo_peer_crouched,demo_peer_sliding,demo_peer_pose_smoothed)
 }

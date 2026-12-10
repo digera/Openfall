@@ -149,8 +149,13 @@ client_frame :: proc() {
 
 	case .Team_Select:
 		when WALLRUN_AUTOPLAY {
-			gc.chosen_team = .Alpha
-			network_client_send_join(&gc.network, .Alpha, gc.player_name)
+			// Respect the normal balance rule when several smoke clients join.
+			best:=0
+			for index in 1..<TEAM_COUNT {
+				if gc.lobby.humans[index]<gc.lobby.humans[best] { best=index }
+			}
+			gc.chosen_team = team_from_index(best)
+			network_client_send_join(&gc.network, gc.chosen_team, gc.player_name)
 			gc.join_timer = JOIN_INTERVAL
 			gc.phase = .Joining
 		}
