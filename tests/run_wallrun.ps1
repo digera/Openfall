@@ -1,4 +1,4 @@
-param([switch]$BuildGame, [switch]$Autoplay, [switch]$Tunnel, [switch]$RemoteGaps, [switch]$BendInput, [switch]$BendJump, [switch]$StaleOwner, [switch]$OreBreak,
+param([switch]$BuildGame, [switch]$Autoplay, [switch]$Tunnel, [switch]$RemoteGaps, [switch]$BendInput, [switch]$BendJump, [switch]$StaleOwner, [switch]$OreBreak, [switch]$OreFast,
     [ValidateSet('None','Angle','Short','Corner','Bend','Segments','Ore')][string]$Geometry='None')
 $ErrorActionPreference = 'Stop'
 if ($Geometry -ne 'None' -and $Tunnel) { throw '-Geometry cannot be combined with -Tunnel' }
@@ -8,6 +8,7 @@ if ($BendInput -and (-not $Autoplay -or $Geometry -ne 'Bend')) { throw '-BendInp
 if ($BendJump -and (-not $Autoplay -or $Geometry -ne 'Bend')) { throw '-BendJump requires -Autoplay -Geometry Bend' }
 if ($BendInput -and $BendJump) { throw 'Choose either -BendInput or -BendJump' }
 if ($OreBreak -and (-not $Autoplay -or $Geometry -ne 'Ore')) { throw '-OreBreak requires -Autoplay -Geometry Ore' }
+if ($OreFast -and (-not $Autoplay -or $Geometry -ne 'Ore' -or $OreBreak)) { throw '-OreFast requires -Autoplay -Geometry Ore and cannot be combined with -OreBreak' }
 $GeometryId=@{None=0;Angle=1;Short=2;Corner=3;Bend=4;Segments=5;Ore=6}[$Geometry]
 $Root = Split-Path -Parent $PSScriptRoot
 $OdinRoot = if ($env:ODIN_ROOT) { $env:ODIN_ROOT } else { [Environment]::GetEnvironmentVariable('ODIN_ROOT','User') }
@@ -29,6 +30,11 @@ Copy-Item (Join-Path $PSScriptRoot 'wall_identity_tests.odin') $Stage -Force
 Copy-Item (Join-Path $PSScriptRoot 'ore_wallrun_tests.odin') $Stage -Force
 & $Odin run $Stage "-out:$Root\bin\wallrun-tests.exe" -o:minimal
 if ($LASTEXITCODE -ne 0) { throw 'Wall-run behavioral tests failed' }
+if ($OreFast) {
+    & $Odin run $Stage "-out:$Root\bin\wallrun-fast-tests.exe" -define:WALLRUN_COURSE=true -define:WALLRUN_GEOMETRY_DEMO=6 -define:WALLRUN_ORE_FAST_DEMO=true -o:minimal
+    if ($LASTEXITCODE -ne 0) { throw 'Fast ore course behavioral test failed' }
+}
+& (Join-Path $PSScriptRoot 'run_server_movement_inputs.ps1')
 if ($BuildGame) {
     $env:ODIN_ROOT = $OdinRoot
     if (-not $env:GLSLANG) { $env:GLSLANG = [Environment]::GetEnvironmentVariable('GLSLANG','User') }
@@ -47,6 +53,7 @@ if ($BuildGame) {
         $AutoFlags += "-define:WALLRUN_TUNNEL_DEMO=$($Tunnel.IsPresent.ToString().ToLower())"
         $AutoFlags += "-define:WALLRUN_GEOMETRY_DEMO=$GeometryId"
         $AutoFlags += "-define:WALLRUN_ORE_BREAK_DEMO=$($OreBreak.IsPresent.ToString().ToLower())"
+        $AutoFlags += "-define:WALLRUN_ORE_FAST_DEMO=$($OreFast.IsPresent.ToString().ToLower())"
         if ($Target -eq 'client_vk') {
             $AutoFlags += "-define:WALLRUN_AUTOPLAY=$($Autoplay.IsPresent.ToString().ToLower())"
             $AutoFlags += "-define:WALLRUN_REMOTE_GAPS=$($RemoteGaps.IsPresent.ToString().ToLower())"

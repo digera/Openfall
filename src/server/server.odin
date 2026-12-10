@@ -416,8 +416,8 @@ client_queue_input :: proc(client: ^Client_Slot, tick: u32, input: Input_State) 
 	client.input_count += 1
 }
 
-// Consume one queued input per client per tick. If the buffer runs long,
-// skip ahead (keeping any cast intent); if it runs dry, repeat the last input.
+// Prime the jitter buffer once, then consume one queued input per client tick.
+// If it runs long, skip ahead (keeping cast intent); if it runs dry, repeat.
 server_apply_client_inputs :: proc(server: ^Server) {
 	for i in 0..<server.client_count {
 		client := &server.clients[i]
@@ -426,7 +426,11 @@ server_apply_client_inputs :: proc(server: ^Server) {
 			continue
 		}
 
-		if client.input_count == 0 {
+		if client.input_count == 0 || (!client.has_applied && client.input_count<INPUT_BUFFER_TARGET) {
+			// Starting on the first datagram leaves no reserve at steady cadence;
+			// even a redundant recoverable loss then repeats stale steering.
+			// Two initial ticks of reserve absorb those gaps without changing
+			// the simulation rate or replaying one input more than once.
 			server.world.inputs[id].cast_spell = .None
 			continue
 		}

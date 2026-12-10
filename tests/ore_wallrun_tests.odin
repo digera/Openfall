@@ -5,6 +5,31 @@ import "core:fmt"
 
 movement_ore_world: Tower_World
 
+test_ore_fast_course :: proc() {
+	test_map(); wallrun_course_init()
+	movement_ore_world={count=1}; wallrun_ore_course_init(&movement_ore_world)
+	g_towers=&movement_ore_world
+	defer g_towers=nil
+	c:=runner(); c.pos=WALLRUN_ORE_SPAWN; c.vel={}; c.on_ground=true
+	attached_ticks,entries:int
+	previous,launched:bool
+	last_normal:vec3
+	for tick in 1..=180 {
+		input:=Input_State{move_fwd=1,sprint=true,yaw=c.wallrun.active ? math.atan2(c.vel.y,c.vel.x) : math.PI/2+0.1,jump=c.wallrun.active && c.wallrun.ticks>=24}
+		simulate_character_step(&c,input_quantize(input),SIMULATION_DT)
+		assert(!simulate_character_blocked(c.pos),"fast course hull must stay clear")
+		if c.wallrun.active {
+			attached_ticks+=1; last_normal=c.wallrun.normal
+			if !previous { entries+=1 }
+			assert(abs(wallrun_speed(c.vel)-CHARACTER_MAX_SPEED)<0.01,"fast fixture must retain capped entry speed")
+		}
+		if previous && !c.wallrun.active { launched=c.vel.z>0 && dot_vec3(c.vel,last_normal)>1 }
+		previous=c.wallrun.active
+	}
+	fmt.printf("[Ore fast course] entries=%d wall_ticks=%d outward_jump=%v\n",entries,attached_ticks,launched)
+	expect(entries==1 && attached_ticks>=24 && launched,"fast course platform approach circles the core and jumps outward at capped speed")
+}
+
 test_ore_wallrun :: proc() {
 	test_map()
 	movement_ore_world={count=1}
@@ -73,14 +98,15 @@ test_ore_curve_matrix :: proc() {
 	g_towers=&movement_ore_world
 	speeds:=[7]f32{4,6,8,12,18,24,30}
 	directions:=[2]f32{1,-1}
+	gaps:=[3]f32{0.01,0.06,0.12}
 	cases,failures:int
-	for speed in speeds { for direction in directions { for angle_index in 0..<16 {
+	for gap in gaps { for speed in speeds { for direction in directions { for angle_index in 0..<16 {
 		angle:=f32(angle_index)*math.PI/8
 		n:=vec3{math.cos(angle),math.sin(angle),0}
 		tangent:=vec3{-n.y,n.x,0}*direction
 		c:=runner()
 		offset_x:f32=abs(n.x)>0.001 ? (n.x>0 ? 1 : -1)*CHARACTER_RADIUS_M*0.7 : 0
-		c.pos=movement_ore_world.towers[0].base+n*(CORE_RADIUS+CHARACTER_RADIUS_M+0.01)+vec3{offset_x,0,3.19}
+		c.pos=movement_ore_world.towers[0].base+n*(CORE_RADIUS+CHARACTER_RADIUS_M+gap)+vec3{offset_x,0,3.19}
 		c.vel=tangent*speed-n*0.2
 		assert(!simulate_character_blocked(c.pos),"curve matrix must start with a clear hull")
 		pace:f32
@@ -93,15 +119,15 @@ test_ore_curve_matrix :: proc() {
 			if tick==0 { pace=wallrun_speed(c.vel) }
 			distance:=wallrun_speed(c.pos-before)
 			if !c.wallrun.active || c.wallrun.ticks!=u8(tick+1) || simulate_character_blocked(c.pos) || abs(wallrun_speed(c.vel)-pace)>0.005 || distance>pace*SIMULATION_DT+0.002 || distance<pace*SIMULATION_DT*0.9 {
-				fmt.printf("[Ore matrix failure] speed=%.1f direction=%.0f angle=%d tick=%d active=%v travel_ratio=%.3f contact=%v match=%.3f surface=%d pos=%v\n",speed,direction,angle_index,tick,c.wallrun.active,distance/(pace*SIMULATION_DT),probe_ok,probe_dot,probe_surface,before)
+				fmt.printf("[Ore matrix failure] gap=%.2f speed=%.1f direction=%.0f angle=%d tick=%d active=%v travel_ratio=%.3f contact=%v match=%.3f surface=%d pos=%v\n",gap,speed,direction,angle_index,tick,c.wallrun.active,distance/(pace*SIMULATION_DT),probe_ok,probe_dot,probe_surface,before)
 				failed=true; break
 			}
 		}
 		cases+=1
 		if failed { failures+=1 }
-	} } }
+	} } } }
 	fmt.printf("[Ore matrix] cases=%d failures=%d\n",cases,failures)
-	expect(cases==224 && failures==0,"curved wall runs keep contact, clear hulls and real travel from 4 to 30 m/s in both directions")
+	expect(cases==672 && failures==0,"curved wall runs keep contact, clear hulls and real travel across entry gaps from 4 to 30 m/s in both directions")
 }
 
 test_ore_wall_identity :: proc() {
