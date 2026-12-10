@@ -424,6 +424,7 @@ character_leave_ground :: proc(char: ^Character_State) {
 	wallrun_interrupt(char)
 	char.on_ground = false
 	char.hop.ground_ticks = 0
+	slide_stance(char,{}) // external launch ends sliding immediately, with clearance
 	if char.pos.z <= WORLD_FLOOR_Z {
 		char.pos.z = WORLD_FLOOR_Z + 0.01
 	}

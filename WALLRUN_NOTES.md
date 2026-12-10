@@ -187,3 +187,31 @@ Remaining: visually inspect the low tunnel and slide camera, smooth remote
 stance changes, verify low-ceiling jumping and collision at ledges, and test
 slide transitions under packet loss. The Sokol key mapping was updated but this
 machine's runtime validation uses the Vulkan backend.
+
+## Pass 7 — low-clearance and external-launch verification
+
+Issues: tunnel traversal had only isolated physics coverage; remote crouching
+snapped vertically; blasts could leave the slide active until the next tick.
+
+Changes: remote stance height now eases using the shared camera smoothing rate.
+External launches immediately clear the grounded slide, retaining the impulse
+and checking clearance before unfolding. Added a tunnel autoplay variant that
+slides under a low roof, releases Ctrl while blocked, walks out and stands.
+Run it with `./tests/run_wallrun.ps1 -BuildGame -Autoplay -Tunnel`, then
+`./tests/run_wallrun_game.ps1 -PacketLoss`. The tunnel spawn is compile-time
+test-only; normal course and arena spawns are unchanged.
+
+Verification: 178 assertions passed, adding low-ceiling jumping, sliding off
+raised ledges, immediate blast interruption and complete historical hitscan
+against changing stance. Both release graphical scenarios ran with 5% simulated
+packet loss. Tunnel: 51 slide ticks, 111 crouched ticks under the roof, 70 ticks
+refusing unsafe standing, successful exit, 0.3% prediction corrections. Movement:
+three entries, two airborne chains, three wall jumps, 10 slide ticks, 0.2%
+corrections. Neither run wrote stderr. The tunnel harness checks physical
+penetration on every predicted tick.
+
+Remaining: active camera/remote pose still needs visual inspection. Desktop
+capture currently returns `GetCursorPos failed: Access is denied`; the actual
+Vulkan runs succeeded, but this is not visual proof of the camera transition.
+Next inspect slide steering and wall/crouch transition inputs, and run the
+normal arena again with protocol 22.

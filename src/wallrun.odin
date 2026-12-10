@@ -4,6 +4,8 @@ import "core:math"
 
 WALLRUN_COURSE :: #config(WALLRUN_COURSE, false)
 WALLRUN_DEBUG :: #config(WALLRUN_DEBUG, WALLRUN_COURSE)
+WALLRUN_TUNNEL_DEMO :: #config(WALLRUN_TUNNEL_DEMO, false)
+#assert(!WALLRUN_TUNNEL_DEMO || WALLRUN_COURSE)
 
 Wallrun_State :: struct {
 	active: bool,

@@ -17,10 +17,14 @@ demo_wall_jumps: int
 demo_landed_since_entry: bool
 demo_last_normal: vec3
 demo_slide_ticks: int
+demo_tunnel_ticks: int
+demo_tunnel_blocked_stand: int
+demo_tunnel_cleared: bool
 
 wallrun_demo_input :: proc(gc: ^Game_Client) -> Input_State {
 	demo_ticks += 1
 	c := gc.client_world.prediction.predicted_char
+	when WALLRUN_TUNNEL_DEMO { return wallrun_demo_tunnel(gc,c) }
 	if c.slide.active { demo_slide_ticks += 1 }
 	if c.on_ground && demo_entries > 0 { demo_landed_since_entry = true }
 	if c.wallrun.active {
@@ -50,4 +54,23 @@ wallrun_demo_input :: proc(gc: ^Game_Client) -> Input_State {
 	gc.view_yaw = yaw
 	gc.view_pitch = 0
 	return {move_fwd=1, sprint=true, yaw=yaw, jump=jump,crouch=demo_ticks>=20 && demo_ticks<=30}
+}
+
+wallrun_demo_tunnel :: proc(gc: ^Game_Client, c: Character_State) -> Input_State {
+	if c.slide.active { demo_slide_ticks+=1 }
+	under:=c.pos.x>37.4 && c.pos.x<46.6
+	if under && c.slide.crouched { demo_tunnel_ticks+=1 }
+	if under && demo_ticks>70 && c.slide.crouched { demo_tunnel_blocked_stand+=1 }
+	if c.pos.x>48 && !c.slide.crouched { demo_tunnel_cleared=true }
+	if simulate_character_blocked(c.pos,character_height(c)) && gc.client_world.prediction.initialized {
+		fmt.eprintln("[Tunnel demo] physical hull penetrated geometry")
+		client_cleanup(); os.exit(1)
+	}
+	if demo_ticks>=600 {
+		fmt.printf("[Tunnel demo] ticks=%d slide=%d under=%d refused_stand=%d cleared=%v\n",demo_ticks,demo_slide_ticks,demo_tunnel_ticks,demo_tunnel_blocked_stand,demo_tunnel_cleared)
+		client_cleanup()
+		os.exit(demo_slide_ticks>0 && demo_tunnel_ticks>10 && demo_tunnel_blocked_stand>10 && demo_tunnel_cleared ? 0 : 1)
+	}
+	gc.view_yaw=0; gc.view_pitch=0
+	return {move_fwd=1,sprint=true,yaw=0,crouch=demo_ticks>=20 && demo_ticks<=70}
 }

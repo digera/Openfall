@@ -1,5 +1,6 @@
-param([switch]$BuildGame, [switch]$Autoplay)
+param([switch]$BuildGame, [switch]$Autoplay, [switch]$Tunnel)
 $ErrorActionPreference = 'Stop'
+if ($Tunnel -and -not $Autoplay) { throw '-Tunnel requires -Autoplay' }
 $Root = Split-Path -Parent $PSScriptRoot
 $OdinRoot = if ($env:ODIN_ROOT) { $env:ODIN_ROOT } else { [Environment]::GetEnvironmentVariable('ODIN_ROOT','User') }
 $Odin = Join-Path $OdinRoot 'odin.exe'
@@ -26,6 +27,7 @@ if ($BuildGame) {
             & (Join-Path $Root 'shaders\vk\compile.ps1') -OutDir (Join-Path $Dest 'spv')
         }
         $AutoFlags = @()
+        $AutoFlags += "-define:WALLRUN_TUNNEL_DEMO=$($Tunnel.IsPresent.ToString().ToLower())"
         if ($Target -eq 'client_vk') { $AutoFlags += "-define:WALLRUN_AUTOPLAY=$($Autoplay.IsPresent.ToString().ToLower())" }
         & $Odin build $Dest "-out:$Root\bin\wallrun-$Target.exe" "-collection:game=$Root" -define:WALLRUN_COURSE=true -define:WALLRUN_DEBUG=true @AutoFlags -o:speed
         if ($LASTEXITCODE -ne 0) { throw "$Target course build failed" }
