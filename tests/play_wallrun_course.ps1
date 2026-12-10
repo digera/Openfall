@@ -1,9 +1,9 @@
 # Builds a playable (not autoplay) course. Closing the game stops its server.
 param([ValidateRange(1024,65535)][int]$Port=27126,
-    [ValidateSet('Corridor','Tunnel','Angle','Short','Corner')][string]$Section='Corridor')
+    [ValidateSet('Corridor','Tunnel','Angle','Short','Corner','Bend')][string]$Section='Corridor')
 $ErrorActionPreference='Stop'
 $Root=Split-Path -Parent $PSScriptRoot
-$geometry=if (@('Angle','Short','Corner') -contains $Section) { $Section } else { 'None' }
+$geometry=if (@('Angle','Short','Corner','Bend') -contains $Section) { $Section } else { 'None' }
 & (Join-Path $PSScriptRoot 'run_wallrun.ps1') -BuildGame -Tunnel:($Section -eq 'Tunnel') -Geometry $geometry
 $savedPort=$env:NEXUS_PORT; $savedIP=$env:SERVER_IP; $savedBots=$env:BOTS_PER_TEAM
 $savedLoss=$env:NEXUS_SIM_LOSS

@@ -328,7 +328,7 @@ character_touchdown :: proc(char: ^Character_State) {
 @(private)
 simulate_character_blocked :: proc(pos: vec3, height: f32 = CHARACTER_HEIGHT_M) -> bool {
 	for o in CHARACTER_COLLISION_SAMPLES {
-		if !world_point_free(pos + character_collision_sample(o,height), CHARACTER_RADIUS_M) {
+		if !world_point_free(pos + character_collision_sample(o,height), CHARACTER_RADIUS_M, true) {
 			return true
 		}
 	}

@@ -1,9 +1,9 @@
 param([switch]$BuildGame, [switch]$Autoplay, [switch]$Tunnel, [switch]$RemoteGaps,
-    [ValidateSet('None','Angle','Short','Corner')][string]$Geometry='None')
+    [ValidateSet('None','Angle','Short','Corner','Bend')][string]$Geometry='None')
 $ErrorActionPreference = 'Stop'
 if ($Geometry -ne 'None' -and $Tunnel) { throw '-Geometry cannot be combined with -Tunnel' }
 if ($RemoteGaps -and -not $Autoplay) { throw '-RemoteGaps requires -Autoplay' }
-$GeometryId=@{None=0;Angle=1;Short=2;Corner=3}[$Geometry]
+$GeometryId=@{None=0;Angle=1;Short=2;Corner=3;Bend=4}[$Geometry]
 $Root = Split-Path -Parent $PSScriptRoot
 $OdinRoot = if ($env:ODIN_ROOT) { $env:ODIN_ROOT } else { [Environment]::GetEnvironmentVariable('ODIN_ROOT','User') }
 $Odin = Join-Path $OdinRoot 'odin.exe'
@@ -19,6 +19,7 @@ Copy-Item (Join-Path $PSScriptRoot 'wall_entry_tests.odin') $Stage -Force
 Copy-Item (Join-Path $PSScriptRoot 'remote_movement_tests.odin') $Stage -Force
 Copy-Item (Join-Path $PSScriptRoot 'movement_camera_tests.odin') $Stage -Force
 Copy-Item (Join-Path $PSScriptRoot 'movement_stress_tests.odin') $Stage -Force
+Copy-Item (Join-Path $PSScriptRoot 'wall_bend_tests.odin') $Stage -Force
 & $Odin run $Stage "-out:$Root\bin\wallrun-tests.exe" -o:minimal
 if ($LASTEXITCODE -ne 0) { throw 'Wall-run behavioral tests failed' }
 if ($BuildGame) {
