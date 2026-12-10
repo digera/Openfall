@@ -98,6 +98,7 @@ test_ore_wallrun :: proc() {
 	test_ore_substep_input(true)
 	test_ore_snapshot_destruction()
 	test_ore_wall_identity()
+	test_ore_physical_chains()
 }
 
 test_ore_swept_entry :: proc() {

@@ -60,7 +60,8 @@ client_hud_draw :: proc(gc: ^Game_Client, cols, rows: f32) {
 		           f32(c.slide.ticks)*SIMULATION_DT,f32(c.slide.cooldown)*SIMULATION_DT,c.hop.buffer_ticks,c.vel.z)
 		when WALLRUN_COURSE { hud_puts("COURSE: south parallel / east angled + short / north corner / west bend + segments\n") }
 		when WALLRUN_GEOMETRY_DEMO==6 {
-			when WALLRUN_ORE_REVERSE_DEMO { hud_puts("ORE REVERSE: run south along the wall and around the core, then jump outward\n") }
+			when WALLRUN_ORE_CHAIN_DEMO { hud_puts("ORE CHAIN: sprint north onto the first core, jump across to the second, then jump again\n") }
+			else when WALLRUN_ORE_REVERSE_DEMO { hud_puts("ORE REVERSE: run south along the wall and around the core, then jump outward\n") }
 			else when WALLRUN_ORE_SEAM_DEMO { hud_puts("ORE SEAM: follow the core onto the flat wall, then jump outward\n") }
 			else { hud_puts("ORE: sprint off the platform toward the core, then jump outward\n") }
 		}
