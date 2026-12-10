@@ -34,7 +34,7 @@ import "core:strconv"
 // two towers that changed this tick so cover you are standing in does not
 // wait on the HUD packet.
 
-PROTOCOL_VERSION :: u8(24)  // Ore tower identity and widened owner wall-lock mask
+PROTOCOL_VERSION :: u8(25)  // Owner air-jump budget is part of deterministic replay
 MAX_PACKET_SIZE  :: 1400
 
 Packet_Type :: enum u8 {
@@ -809,8 +809,9 @@ deserialize_server_welcome :: proc(buffer: []u8) -> (packet: Server_Welcome_Pack
 // rather than a comment means adding a field to a snapshot record breaks the
 // build here instead of breaking the game at sixteen players.
 WALLRUN_WIRE_BYTES :: 29 // active/timers, XY normals, plane, contact id and solid/ore lock mask
+HOP_WIRE_BYTES :: 2 // packed timing/held key, then spent air jumps
 SLIDE_WIRE_BYTES :: 3 // stance/edge flags, duration and boost cooldown
-SNAPSHOT_HEADER_BYTES :: 2 + 4 + 4 + 1 + WALLRUN_WIRE_BYTES + SLIDE_WIRE_BYTES + 9
+SNAPSHOT_HEADER_BYTES :: 2 + 4 + 4 + HOP_WIRE_BYTES + WALLRUN_WIRE_BYTES + SLIDE_WIRE_BYTES + 9
 SNAPSHOT_ENTITY_BYTES :: 1 + 12 + 12 + 2 + 2 + 1 + 2 + 2 + 2 + 1 + 1 + 2 + 4
                                           // id, pos, vel, yaw, pitch, flags, hp u16, mana u16, stam u16, team, slow, cast, carry[4] u8
 // Projectiles used to carry full f32 position and velocity, which they never
@@ -874,7 +875,8 @@ serialize_server_snapshot :: proc(packet: ^Server_Snapshot_Packet, buffer: []u8)
 	write_header(&w, .Server_Snapshot)
 	bw_u32(&w, packet.tick_id)
 	bw_u32(&w, packet.ack_input_tick)
-	bw_u8(&w, hop_pack(packet.local_hop))
+	bw_u8(&w, hop_timing_pack(packet.local_hop))
+	bw_u8(&w, packet.local_hop.air_jumps_used)
 	bw_wallrun(&w, packet.local_wallrun)
 	bw_slide(&w, packet.local_slide)
 
@@ -1023,7 +1025,8 @@ deserialize_server_snapshot :: proc(buffer: []u8) -> (packet: Server_Snapshot_Pa
 	}
 	packet.tick_id = br_u32(&r)
 	packet.ack_input_tick = br_u32(&r)
-	packet.local_hop = hop_unpack(br_u8(&r))
+	packet.local_hop = hop_timing_unpack(br_u8(&r))
+	packet.local_hop.air_jumps_used = br_u8(&r)
 	packet.local_wallrun = br_wallrun(&r)
 	packet.local_slide = br_slide(&r)
 
@@ -1193,10 +1196,9 @@ deserialize_server_snapshot :: proc(buffer: []u8) -> (packet: Server_Snapshot_Pa
 	return packet, r.ok
 }
 
-// Hop state in one byte: ground ticks in the low four bits, the press buffer
-// in the next three, the held key on top. The kernel's asserts keep both
-// counters inside their fields.
-hop_pack :: proc(h: Hop_State) -> u8 {
+// Packed timing byte: four ground bits, three buffer bits and the held key.
+// The air-jump budget follows separately in the owner snapshot.
+hop_timing_pack :: proc(h: Hop_State) -> u8 {
 	b := min(h.ground_ticks, 15) | (min(h.buffer_ticks, 7) << 4)
 	if h.jump_held {
 		b |= 0x80
@@ -1204,7 +1206,7 @@ hop_pack :: proc(h: Hop_State) -> u8 {
 	return b
 }
 
-hop_unpack :: proc(b: u8) -> Hop_State {
+hop_timing_unpack :: proc(b: u8) -> Hop_State {
 	return Hop_State{
 		jump_held    = b & 0x80 != 0,
 		buffer_ticks = (b >> 4) & 0x07,

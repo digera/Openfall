@@ -9,5 +9,5 @@ Get-ChildItem -LiteralPath $stage -Filter '*.odin' -File | ForEach-Object { Remo
 Copy-Item (Join-Path $Root 'src\*.odin') $stage -Force
 Get-ChildItem (Join-Path $Root 'src\server') -Filter '*.odin' -File | Where-Object Name -ne 'main_server.odin' | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $stage -Force }
 Copy-Item (Join-Path $PSScriptRoot 'server_movement_input_tests.odin') $stage -Force
-& $odin run $stage "-out:$Root\bin\server-movement-input-tests.exe" -define:WALLRUN_COURSE=true -define:WALLRUN_GEOMETRY_DEMO=6 -define:WALLRUN_ORE_FAST_DEMO=true -o:minimal
+& $odin run $stage "-out:$Root\bin\server-movement-input-tests.exe" -define:AIR_JUMP_COUNT=0 -define:WALLRUN_COURSE=true -define:WALLRUN_GEOMETRY_DEMO=6 -define:WALLRUN_ORE_FAST_DEMO=true -o:minimal
 if ($LASTEXITCODE -ne 0) { throw 'Server movement input tests failed' }

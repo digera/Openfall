@@ -2011,3 +2011,47 @@ Remaining: native desktop access still blocks direct feel inspection. Check
 whether opt-in engine frame capture can provide actual rendered course images
 for visual review without depending on desktop activation, then continue
 movement edge-case and feel passes.
+
+## Pass 61 — air jumps and PR cleanup
+
+The user redirected the work to adding air jumps and refining the PR, with no
+extensive testing. This supersedes the proposed frame-capture investigation
+and open-ended verification passes above.
+
+Added one configurable extra air jump by default, refreshed on landing or
+entering a new wall run. Each jump needs a fresh press. Ground contact, wall
+contact and wall grace resolve first, preventing a press from spending two
+jumps. The extra jump preserves horizontal velocity and raises vertical speed
+to the configured minimum without reducing a stronger upward launch. Once
+spent, the existing contact buffer remains available. The debug overlay shows
+remaining/maximum air jumps; all new tuning is in movement_config.odin.
+
+Spent air jumps are authoritative owner state, serialized and replayed with
+jump timing. Protocol 25 adds one byte and rejects older endpoints. Matching
+client/server builds are required; the compile-time snapshot budget remains
+within 1,400 bytes. The timing pack/unpack names now distinguish the packed
+timing byte from the full jump state.
+
+Moved opt-in course geometry/configuration out of wallrun.odin into
+wallrun_course.odin, preserving the fixtures and leaving the controller easier
+to review. Updated controls, movement documentation and course instructions;
+docs/MOVEMENT.md provides a review map and explicit validation profiles.
+No unrelated gameplay systems were changed.
+
+Focused validation: all 12 air-jump checks pass, covering momentum, recharge,
+held input, exhaustion, ground/wall/grace priority, delayed and duplicate
+snapshot replay, wire round-trip and protocol rejection. Release server,
+Vulkan client and headless client builds passed. The actual Vulkan corridor
+smoke test ran with the production one-air-jump profile and 5% packet loss:
+600 ticks, 92 wall ticks, six entries, four chains, five wall jumps, 40 slide
+ticks and 0.2% prediction corrections. The runner reported PASS. This checks
+live movement integration; specific air-jump inputs are covered by the focused
+checks, and no new subjective visual-feel claim is made.
+
+The extended suite was not rerun for this pass. Its original wall/slide/contact
+buffering scenarios now explicitly use AIR_JUMP_COUNT=0, followed by the new
+focused checks with the production default of one. Existing autoplay routes
+also default to zero to retain their timing assertions; -AirJumps 1 overrides
+that profile. Manual courses and -AirJumpOnly -BuildGame -Autoplay default to
+one. This distinction is documented rather than claiming the old contact
+buffering assertions hold unchanged with an available air jump.

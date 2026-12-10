@@ -15,8 +15,8 @@ try {
     $server=Start-Process "$Root\bin\wallrun-server.exe" -WorkingDirectory $Root -WindowStyle Hidden -RedirectStandardOutput "$Root\bin\course-server.log" -RedirectStandardError "$Root\bin\course-server.err" -PassThru
     $client=Start-Process "$Root\bin\wallrun-client_vk.exe" -WorkingDirectory $Root -RedirectStandardOutput "$Root\bin\course-client.log" -RedirectStandardError "$Root\bin\course-client.err" -PassThru
     Write-Host "Course section: $Section. Choose a team, click to capture the mouse, then sprint and jump."
-    Write-Host 'Space jumps outward from a wall; release and press again for the next jump. Close the game to stop the course server.'
-    if ($Section -eq 'SlideCycle') { Write-Host 'Jump off the wall, hold crouch for the landing slide, steer back toward the wall and jump again. Press jump shortly before landing to practice buffered hops.' }
+    Write-Host 'Space jumps outward from a wall; release and press again for an extra air jump. Landing or a new wall run refreshes it. Close the game to stop the course server.'
+    if ($Section -eq 'SlideCycle') { Write-Host 'Jump off the wall, hold crouch for the landing slide, steer back toward the wall and jump again. After spending the air jump, press jump shortly before landing to practice buffered hops.' }
     while (-not $client.WaitForExit(1000)) {
         if ($server.HasExited) { throw 'Course server exited unexpectedly; see bin/course-server.err' }
     }
