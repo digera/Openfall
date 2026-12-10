@@ -22,7 +22,7 @@ test_ore_wallrun :: proc() {
 	c:=runner(); c.pos={0.934,-0.1,3.19}; c.vel={-0.2,8,0}
 	before:=wallrun_speed(c.vel)
 	simulate_character_step(&c,{move_fwd=1,yaw=math.PI/2},SIMULATION_DT)
-	expect(c.wallrun.active && c.wallrun.surface==0 && wallrun_speed(c.vel)>=before && !simulate_character_blocked(c.pos),"airborne grazing entry can attach to a clear exposed ore core without losing speed")
+	expect(c.wallrun.active && c.wallrun.surface==u8(NUM_SOLID_BOXES+1) && wallrun_speed(c.vel)>=before && !simulate_character_blocked(c.pos),"airborne grazing entry can attach to a clear exposed ore core without losing speed")
 	attached:=c
 	t.nodes[2].alive=false; t.live_count=0; tower_recompute(t)
 	input:=Input_State{move_fwd=1,yaw=math.atan2(c.vel.y,c.vel.x)}
@@ -63,6 +63,40 @@ test_ore_wallrun :: proc() {
 	expect(dot_vec3(n,normal)>0.999 && n.z>WALLRUN.max_normal_z,"actual sloped ore contact keeps its sphere normal and wall-run slope rejection")
 	test_ore_course()
 	test_ore_snapshot_destruction()
+	test_ore_wall_identity()
+}
+
+test_ore_wall_identity :: proc() {
+	test_map(); wallrun_course_init()
+	movement_ore_world={count=2}; wallrun_ore_course_init(&movement_ore_world)
+	movement_ore_world.towers[1]=movement_ore_world.towers[0]
+	movement_ore_world.towers[1].pylon_id=1
+	movement_ore_world.towers[1].base+=vec3{0,3,0}
+	g_towers=&movement_ore_world
+	c:=runner(); c.pos=movement_ore_world.towers[0].base+vec3{0.934,-0.1,3.19}; c.vel={-0.2,8,0}
+	input:=Input_State{move_fwd=1,yaw=math.PI/2}
+	simulate_character_step(&c,input,SIMULATION_DT)
+	assert(c.wallrun.active,"ore identity fixture must attach before departure")
+	wallrun_leave(&c,true)
+	departed:=c
+	expect(c.wallrun.surface==u8(NUM_SOLID_BOXES+1) && c.wallrun.locked_surfaces==(u32(1)<<NUM_SOLID_BOXES),"departed ore keeps a stable identity disjoint from all static solid bits")
+	c.pos=movement_ore_world.towers[1].base+vec3{0.934,-0.1,3.19}; c.vel={-0.2,8,0}
+	eligible:=c; eligible.wallrun.lock_ticks=0
+	simulate_character_step(&eligible,input,SIMULATION_DT)
+	assert(eligible.wallrun.active,"second ore face must be eligible without lockout")
+	simulate_character_step(&c,input,SIMULATION_DT)
+	expect(c.wallrun.active && c.wallrun.lock_ticks>0 && c.wallrun.surface==u8(NUM_SOLID_BOXES+2),"a separate ore tower can attach before the departed tower lock expires")
+	expect(c.wallrun.locked_surfaces==departed.wallrun.locked_surfaces && wallrun_surface_component(c.wallrun.surface)==(u32(1)<<uint(NUM_SOLID_BOXES+1)),"new ore contact retains the departed lock while owning a separate mask bit")
+	c=departed
+	n:=vec3{math.cos(f32(0.3)),math.sin(f32(0.3)),0}
+	forward:=vec3{-n.y,n.x,0}
+	c.pos=movement_ore_world.towers[0].base+n*(CORE_RADIUS+CHARACTER_RADIUS_M+abs(n.x)*CHARACTER_RADIUS_M*0.7+0.01)+vec3{0,0,3.19}
+	c.vel=forward*8-n*0.2; input.yaw=math.atan2(forward.y,forward.x)
+	eligible=c; eligible.wallrun.lock_ticks=0
+	simulate_character_step(&eligible,input,SIMULATION_DT)
+	assert(eligible.wallrun.active,"curved same-core contact must be eligible without lockout")
+	simulate_character_step(&c,input,SIMULATION_DT)
+	expect(!c.wallrun.active && c.wallrun.lock_ticks>0,"a shallow turn around the same ore core cannot bypass departure lockout")
 }
 
 test_ore_snapshot_destruction :: proc() {
@@ -115,7 +149,7 @@ test_ore_course :: proc() {
 		if c.wallrun.active {
 			wall_ticks+=1; last_normal=c.wallrun.normal
 			if !previous { entries+=1 }
-			assert(c.wallrun.surface==0,"ore course must attach to ore rather than the approach platform")
+			assert(c.wallrun.surface==u8(NUM_SOLID_BOXES+1),"ore course must attach to ore rather than the approach platform")
 		}
 		if previous && !c.wallrun.active { launched=launched || (c.vel.z>0 && dot_vec3(c.vel,last_normal)>1) }
 		previous=c.wallrun.active

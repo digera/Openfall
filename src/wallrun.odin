@@ -19,12 +19,13 @@ Wallrun_State :: struct {
 	locked_normal: vec3,
 	locked_plane: f32,
 	ticks, lock_ticks, grace_ticks: u8,
-	surface: u8, // static solid index + 1; zero keeps the plane fallback
-	locked_surfaces: u16, // connected solid pieces of the departed wall
+	surface: u8, // static solid index + 1, then ore tower indices; zero is unknown/floor
+	locked_surfaces: u32, // connected solid pieces or the departed ore tower
 }
 
-#assert(NUM_SOLID_BOXES<=16)
-WALLRUN_SURFACE_BITS :: u16((u32(1)<<NUM_SOLID_BOXES)-1)
+WALLRUN_SURFACE_COUNT :: NUM_SOLID_BOXES+MAX_PYLONS
+#assert(WALLRUN_SURFACE_COUNT<=32)
+WALLRUN_SURFACE_BITS :: u32((u64(1)<<WALLRUN_SURFACE_COUNT)-1)
 
 wallrun_solids_touch :: proc(a,b: ^World_Box) -> bool {
 	tolerance:=WALLRUN.surface_join_tolerance
@@ -43,20 +44,21 @@ wallrun_solids_touch :: proc(a,b: ^World_Box) -> bool {
 
 // Static solids are few, so compute their touching component only on departure.
 // A bit mask makes every subsequent lock test constant-time and replayable.
-wallrun_surface_component :: proc(surface: u8) -> u16 {
-	if surface==0 || int(surface)>NUM_SOLID_BOXES { return 0 }
-	mask:=u16(1)<<uint(surface-1)
-	visited:u16=0
+wallrun_surface_component :: proc(surface: u8) -> u32 {
+	if surface==0 || int(surface)>WALLRUN_SURFACE_COUNT { return 0 }
+	mask:=u32(1)<<uint(surface-1)
+	if int(surface)>NUM_SOLID_BOXES { return mask } // each ore tower has stable identity through mining/rebuild
+	visited:u32=0
 	for _ in 0..<NUM_SOLID_BOXES {
 		index:= -1
 		for i in 0..<NUM_SOLID_BOXES {
-			bit:=u16(1)<<uint(i)
+			bit:=u32(1)<<uint(i)
 			if mask&bit!=0 && visited&bit==0 { index=i; break }
 		}
 		if index<0 { break }
-		visited|=u16(1)<<uint(index)
+		visited|=u32(1)<<uint(index)
 		for i in 0..<NUM_SOLID_BOXES {
-			bit:=u16(1)<<uint(i)
+			bit:=u32(1)<<uint(i)
 			if mask&bit==0 && wallrun_solids_touch(&world_solid_boxes[index],&world_solid_boxes[i]) { mask|=bit }
 		}
 	}
@@ -114,8 +116,8 @@ wallrun_leave :: proc(char: ^Character_State, grace: bool) {
 wallrun_locked :: proc(char: ^Character_State, n: vec3, surface: u8 = 0) -> bool {
 	w := &char.wallrun
 	if w.lock_ticks==0 { return false }
-	if surface>0 && int(surface)<=NUM_SOLID_BOXES && w.locked_surfaces!=0 {
-		return w.locked_surfaces&(u16(1)<<uint(surface-1))!=0 && dot_vec3(n,w.locked_normal)>=WALLRUN.corner_normal_match
+	if surface>0 && int(surface)<=WALLRUN_SURFACE_COUNT && w.locked_surfaces!=0 {
+		return w.locked_surfaces&(u32(1)<<uint(surface-1))!=0 && dot_vec3(n,w.locked_normal)>=WALLRUN.corner_normal_match
 	}
 	// The plane was recorded in locked_normal's basis. Testing it with a new
 	// normal makes a shallow face change depend on distance from world origin.
@@ -235,7 +237,7 @@ wallrun_tick :: proc(char: ^Character_State, input: Input_State, pressed: bool, 
 		w.ticks += 1
 		// A receding face produces no collision to turn us. Follow its tangent
 		// while contact is valid, preserving pace instead of drifting off it.
-		if surface==0 && previous_surface==0 {
+		if int(surface)>NUM_SOLID_BOXES && surface==previous_surface {
 			// A straight tangent step drifts outward on a curved ore surface.
 			// Lead the observed turn by half a tick, changing velocity only;
 			// actual contact normals still govern input, jumps and camera roll.

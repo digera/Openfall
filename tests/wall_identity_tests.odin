@@ -91,7 +91,7 @@ test_wall_identity :: proc() {
 	}
 
 	p:=movement_test_snapshot(c,100)
-	p.local_wallrun.surface=u8(NUM_SOLID_BOXES); p.local_wallrun.locked_surfaces=WALLRUN_SURFACE_BITS
+	p.local_wallrun.surface=u8(WALLRUN_SURFACE_COUNT); p.local_wallrun.locked_surfaces=WALLRUN_SURFACE_BITS
 	buf:[MAX_PACKET_SIZE]u8
 	size:=serialize_server_snapshot(&p,buf[:]); decoded,ok:=deserialize_server_snapshot(buf[:size])
 	expect(ok && decoded.local_wallrun==p.local_wallrun,"all valid contact and lock-mask bits survive owner snapshot serialization")
@@ -101,7 +101,7 @@ test_wall_identity :: proc() {
 	p.local_wallrun.surface=255
 	size=serialize_server_snapshot(&p,buf[:]); _,ok=deserialize_server_snapshot(buf[:size])
 	expect(!ok,"out-of-range wall contact identity is rejected")
-	when NUM_SOLID_BOXES<16 {
+	when WALLRUN_SURFACE_COUNT<32 {
 		p.local_wallrun.surface=0; p.local_wallrun.locked_surfaces=~WALLRUN_SURFACE_BITS
 		size=serialize_server_snapshot(&p,buf[:]); _,ok=deserialize_server_snapshot(buf[:size])
 		expect(!ok,"lock-mask bits outside the map's solid table are rejected")

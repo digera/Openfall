@@ -24,7 +24,7 @@ Automated checks: `./tests/run_wallrun.ps1 -BuildGame -Autoplay`, then
 `./tests/run_wallrun_game.ps1` (optionally `-PacketLoss`). Autoplay is an explicit
 build flag; the playable launcher rebuilds with it disabled. Normal arena builds
 use `./build.ps1 -Target server -Release` and `-Target client_vk -Release`.
-Both ends need the same protocol version (currently 23) and matching course/arena builds.
+Both ends need the same protocol version (currently 24) and matching course/arena builds.
 For live geometry checks, add `-Geometry Angle`, `-Geometry Short`,
 `-Geometry Corner`, `-Geometry Bend`, `-Geometry Segments`, or `-Geometry Ore` to the autoplay
 build command, then run the same smoke runner.
@@ -1154,3 +1154,41 @@ Remaining: static boxes have distinct connected-surface lock identity, while
 separate ore towers still use normal/plane matching. Test distinct ore contacts
 and same-core re-grabs under lockout before extending the identity representation.
 Human visual feel remains unverified for the desktop-access reason in pass 29.
+
+## Pass 40 — distinct ore identities in departure lockout
+
+Reproduced: a second ore tower presenting a similar nearby face inherited the
+first tower's plane lock, while a shallow turn around the same curved core could
+escape that lock. Both contacts were independently proven eligible with the
+timer cleared before testing the locked behavior.
+
+Ore towers now receive stable contact identities after the static-box range.
+The departure mask contains either the connected static component or one ore
+tower bit; normal matching still permits the opposite face immediately. Mining
+and rebuilding preserve tower identity. Curvature anticipation now explicitly
+requires consecutive samples on the same ore tower, while static components
+and unknown/floor plane fallback retain their existing paths.
+
+The shared mask grows from 16 to 32 bits to cover all 15 boxes and seven towers.
+Protocol 24 carries the two extra owner bytes: wall state is 29 bytes and the
+worst full snapshot is 1384 of 1400 bytes, with entity capacity unchanged.
+Client and server must both use protocol 24. Highest valid ore identity/mask
+bits, invalid bits, previous-protocol rejection, truncation and full-capacity
+packet round trips are included in the tests.
+
+Verification: 651 checks passed. Separate towers attach during the old lock;
+the departed core blocks a shallow curved re-grab; its opposite face and expiry
+behavior still pass. The active new contact retains the old departure mask
+until its own departure. All eight serialized routes remain exact, including
+ore entry, destruction replay and the widened state.
+
+Actual Vulkan ore-destruction run with 5% loss passed at 9.032 m/s on the grace
+jump, with 0.5% corrections. Two protocol-24 corridor clients then each completed
+six entries, four chains, five jumps and 40 slide ticks with remote gaps and
+stale-owner injection; both reported zero unsafe remote poses. Stderr and live
+camera/hull checks passed. All normal binaries and package/diff checks passed.
+
+Remaining: retry native visual inspection, which has not been available since
+the desktop-access failure in pass 29. Numerical and live state checks establish
+movement invariants but cannot establish the subjective camera/movement feel.
+Continue geometry edge coverage if desktop access remains unavailable.

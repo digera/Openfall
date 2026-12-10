@@ -193,12 +193,13 @@ box_exit_depth :: proc(b: ^World_Box, p: vec3, pad: f32) -> vec3 {
 
 // Outward normal of the surface something just ran into: `from` is the last
 // point that passed world_point_free, `blocked` the first one that didn't.
-world_surface_normal :: proc(from, blocked: vec3, pad: f32, round_xy: bool = false, solid_id: ^u8 = nil) -> vec3 {
-	if solid_id!=nil { solid_id^=0 } // zero denotes floor/ore/unknown geometry
+world_surface_normal :: proc(from, blocked: vec3, pad: f32, round_xy: bool = false, surface_id: ^u8 = nil) -> vec3 {
+	if surface_id!=nil { surface_id^=0 } // zero denotes floor/unknown geometry
 	// Ore first, from the occupied cell face, so a spell that glances off a
 	// tower leaves along the rock it actually hit.
 	if g_towers != nil {
 		if id, ok := tower_at_point(g_towers, blocked, pad); ok {
+			if surface_id!=nil { surface_id^=u8(NUM_SOLID_BOXES+1+int(id)) }
 			return tower_normal_world(g_towers,id,blocked,round_xy ? pad : -1)
 		}
 	}
@@ -209,7 +210,7 @@ world_surface_normal :: proc(from, blocked: vec3, pad: f32, round_xy: bool = fal
 		if !box_contains(b, blocked, pad, round_xy) {
 			continue
 		}
-		if solid_id!=nil { solid_id^=u8(i+1) }
+		if surface_id!=nil { surface_id^=u8(i+1) }
 		l := box_local(b, blocked)
 		depth := vec3{
 			(b.half.x + pad) - abs(l.x),
