@@ -136,5 +136,58 @@ main :: proc() {
 	c=runner(); i={move_fwd=1,yaw=-0.1}
 	for _ in 0..<60 { simulate_character_step(&c,i,SIMULATION_DT); assert(!simulate_character_blocked(c.pos),"corner penetration") }
 	expect(c.pos.x < 3.5 && !c.wallrun.active,"inside corner terminates obstructed run without clipping")
+	// Exact coyote and cooldown boundaries, not approximate seconds.
+	test_map(); i={move_fwd=1,yaw=-0.1}; c=runner()
+	simulate_character_step(&c,i,SIMULATION_DT); wallrun_leave(&c,true)
+	c.pos.y=0
+	for _ in 0..<int(WALLRUN.grace_ticks)-1 { simulate_character_step(&c,i,SIMULATION_DT) }
+	expect(c.wallrun.grace_ticks==1,"grace remains through final eligible tick")
+	i.jump=true; simulate_character_step(&c,i,SIMULATION_DT)
+	expect(c.vel.z>0 && c.wallrun.grace_ticks==0,"last grace tick still jumps exactly once")
+	vz=c.vel.z; simulate_character_step(&c,i,SIMULATION_DT)
+	expect(c.vel.z<vz,"holding jump cannot repeat a grace jump")
+	c=runner(); i.jump=false; simulate_character_step(&c,i,SIMULATION_DT); wallrun_leave(&c,false)
+	c.wallrun.lock_ticks=2; c.vel={10,-1,0}
+	wallrun_tick(&c,i,false,SIMULATION_DT)
+	expect(!c.wallrun.active && c.wallrun.lock_ticks==1,"lock rejects the final locked tick")
+	wallrun_tick(&c,i,false,SIMULATION_DT)
+	expect(c.wallrun.active && c.wallrun.lock_ticks==0,"same wall becomes eligible at lock expiry")
+	// Presentation easing is independent of rendering frequency and cannot overshoot.
+	rates:=[3]int{30,60,144}
+	for rate in rates {
+		roll:f32=0
+		for _ in 0..<rate { roll=wallrun_roll_step(roll,w,0,1/f32(rate)) }
+		expect(abs(roll-wallrun_roll_target(w,0))<0.00001,"camera tilt converges across render rates")
+		last:=roll
+		roll=wallrun_roll_step(roll,{},0,1/f32(rate))
+		expect(abs(roll)<abs(last) && roll*last>0,"camera eases back without snapping or overshooting")
+		for _ in 0..<rate { roll=wallrun_roll_step(roll,{},0,1/f32(rate)) }
+		expect(abs(roll)<0.00001,"camera returns to neutral")
+	}
+	p.entity_count=MAX_SNAPSHOT_ENTITIES; p.minion_count=MAX_SNAPSHOT_MINIONS
+	p.projectile_count=MAX_SNAPSHOT_PROJECTILES; p.strike_count=MAX_SNAPSHOT_STRIKES
+	p.beam_count=MAX_SNAPSHOT_BEAMS; p.combat_event_count=MAX_SNAPSHOT_COMBAT_EVENTS
+	p.tower_count=MAX_SNAPSHOT_TOWERS; p.chunk_count=MAX_SNAPSHOT_CHUNKS; p.pad_count=MAX_SNAPSHOT_PADS
+	size=serialize_server_snapshot(&p,buf[:])
+	decoded,ok=deserialize_server_snapshot(buf[:size])
+	expect(size==SNAPSHOT_WORST_BYTES && size<=MAX_PACKET_SIZE && ok,"full-capacity snapshot fits and decodes")
+	expect(decoded.local_wallrun==w,"full packet preserves exact wall-run state")
+	// Replay real quantized inputs after a serialized wall state and delayed ack.
+	test_map(); world_solid_boxes[1]={center={0,2,10},half={100,0.5,10}}
+	authority:=runner(); pred:=Client_Prediction{}
+	client_prediction_reconcile(&pred,0,authority)
+	ack_state:Character_State
+	for tick in 1..=100 {
+		inp:=input_quantize(Input_State{move_fwd=1,yaw=tick>20 ? 0.5 : -0.1,jump=tick==20})
+		simulate_character_step(&authority,inp,SIMULATION_DT)
+		client_prediction_step(&pred,u32(tick),inp)
+		if tick==18 { ack_state=authority }
+	}
+	p={local_wallrun=ack_state.wallrun,local_hop=ack_state.hop}
+	size=serialize_server_snapshot(&p,buf[:]); decoded,ok=deserialize_server_snapshot(buf[:size])
+	ack_state.wallrun=decoded.local_wallrun; ack_state.hop=decoded.local_hop
+	client_prediction_reconcile(&pred,18,ack_state)
+	expect(pred.predicted_char.pos==authority.pos && pred.predicted_char.vel==authority.vel && pred.predicted_char.wallrun==authority.wallrun,"delayed authoritative replay matches chained movement exactly")
+	expect(pred.mispredict_count==0 && pred.smooth_offset==vec3{},"deterministic wall replay adds no camera correction")
 	fmt.printf("WALLRUN: %d checks passed\n",checks)
 }
