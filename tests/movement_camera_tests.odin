@@ -35,6 +35,7 @@ test_movement_camera :: proc() {
 	x,v=camera_landing_step(0,-MOVEMENT_CAMERA.landing_max_kick,5)
 	expect(abs(x)<0.000001 && abs(v)<0.000001,"landing camera settles after a multi-second stall")
 	test_combined_camera_bank()
+	test_camera_corner_clearance()
 }
 
 test_combined_camera_bank :: proc() {
