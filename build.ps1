@@ -8,21 +8,19 @@ param(
 
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
-$Odin = if ($env:ODIN_ROOT) { Join-Path $env:ODIN_ROOT "odin.exe" } else { "C:\Users\lusr\tools\odin\odin.exe" }
-$Shdc = "C:\Users\lusr\tools\sokol-shdc\sokol-shdc.exe"
+$odinRoot = if ($env:ODIN_ROOT) { $env:ODIN_ROOT } else { [Environment]::GetEnvironmentVariable("ODIN_ROOT", "User") }
+$Odin = if ($odinRoot) { Join-Path $odinRoot "odin.exe" } else { (Get-Command odin.exe -ErrorAction SilentlyContinue).Source }
+$Shdc = if ($env:SOKOL_SHDC) { $env:SOKOL_SHDC } else { "sokol-shdc" }
 $Sokol = Join-Path $Root "third_party\sokol-odin\sokol"
-if (-not (Test-Path $Sokol)) {
-    $Sokol = "C:\Users\lusr\yearning\third_party\sokol-odin\sokol"
-}
 $OutDir = Join-Path $Root "bin"
 $SrcDir = Join-Path $Root "src"
 
-if (-not $StageOnly -and -not (Test-Path $Odin)) {
-    Write-Error "Odin not found at $Odin. Set ODIN_ROOT or install to C:\Users\lusr\tools\odin"
+if (-not $StageOnly -and (-not $Odin -or -not (Test-Path $Odin))) {
+    Write-Error "Odin not found. Set ODIN_ROOT to its installation directory or put odin.exe on PATH."
 }
-$needsSokol = -not $StageOnly -and ($Target -eq "client" -or $Target -eq "both")
+$needsSokol = -not $StageOnly -and $Target -eq "client"
 if ($needsSokol -and -not (Test-Path $Sokol)) {
-    Write-Error "sokol-odin missing. Copy yearning/third_party/sokol-odin into third_party/ or run third_party\build_sokol_d3d11.cmd"
+    Write-Error "The legacy -Target client needs third_party/sokol-odin. Use -Target client_vk for the default Vulkan backend."
 }
 if ($StageOnly -and $Target -ne "server") {
     Write-Error "-StageOnly is only valid with -Target server"
@@ -93,7 +91,7 @@ if ($Target -eq "server" -or $Target -eq "both") {
     Write-Host ">> Built $serverOut"
 }
 
-if ($Target -eq "client" -or $Target -eq "both") {
+if ($Target -eq "client") {
     $shaderSrc = Join-Path $Root "shaders\scene.glsl"
     $shaderOut = Join-Path $SrcDir "client/sokol/scene.odin"
     $needShader = -not (Test-Path $shaderOut)
@@ -101,7 +99,7 @@ if ($Target -eq "client" -or $Target -eq "both") {
         $needShader = (Get-Item $shaderSrc).LastWriteTime -gt (Get-Item $shaderOut).LastWriteTime
     }
     if ($needShader) {
-        if (-not (Test-Path $Shdc)) {
+        if (-not (Get-Command $Shdc -ErrorAction SilentlyContinue)) {
             Write-Error "sokol-shdc not found at $Shdc"
         }
         Write-Host ">> Compiling shaders..."
@@ -123,7 +121,7 @@ if ($Target -eq "client" -or $Target -eq "both") {
     Write-Host ">> Built $(Join-Path $OutDir 'nexus_client.exe')"
 }
 
-if ($Target -eq "client_vk") {
+if ($Target -eq "client_vk" -or $Target -eq "both") {
     # SDL3 window + Vulkan renderer. Needs glslangValidator (Vulkan SDK) and
     # ships SDL3.dll from Odin's vendor folder beside the exe.
     Write-Host ">> Building Vulkan client..."
@@ -134,7 +132,10 @@ if ($Target -eq "client_vk") {
     Remove-Item -Recurse -Force $tmp
     $sdlDll = Join-Path (Split-Path -Parent $Odin) "vendor/sdl3/SDL3.dll"
     if (Test-Path $sdlDll) {
-        Copy-Item $sdlDll (Join-Path $OutDir "SDL3.dll") -Force
+        $sdlDest = Join-Path $OutDir "SDL3.dll"
+        if (-not (Test-Path $sdlDest) -or (Get-FileHash $sdlDll).Hash -ne (Get-FileHash $sdlDest).Hash) {
+            Copy-Item -LiteralPath $sdlDll -Destination $sdlDest -Force
+        }
     } else {
         Write-Warning "SDL3.dll not found at $sdlDll; copy it beside nexus_client_vk.exe"
     }
@@ -152,7 +153,8 @@ if ($Target -eq "testclient") {
 
 Write-Host ""
 Write-Host "Playtest:"
-Write-Host "  .\bin\nexus_client.exe              # defaults to primord.io:27015"
+$clientName = if ($Target -eq "client") { "nexus_client.exe" } else { "nexus_client_vk.exe" }
+Write-Host "  .\bin\$clientName              # defaults to primord.io:27015"
 Write-Host "  `$env:SERVER_IP = '127.0.0.1'       # local dedicated server"
 Write-Host "  .\bin\nexus_server.exe"
 
