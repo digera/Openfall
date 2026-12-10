@@ -12,6 +12,8 @@ WALLRUN_GEOMETRY_DEMO :: #config(WALLRUN_GEOMETRY_DEMO, 0) // 1 angled, 2 short,
 WALLRUN_ORE_SPAWN :: vec3{-61.066,-74.3,3.401} // platform top plus padded foot-sample clearance
 WALLRUN_ORE_BREAK_DEMO :: #config(WALLRUN_ORE_BREAK_DEMO,false)
 #assert(!WALLRUN_ORE_BREAK_DEMO || WALLRUN_GEOMETRY_DEMO==6)
+WALLRUN_ORE_FAST_DEMO :: #config(WALLRUN_ORE_FAST_DEMO,false)
+#assert(!WALLRUN_ORE_FAST_DEMO || (WALLRUN_GEOMETRY_DEMO==6 && !WALLRUN_ORE_BREAK_DEMO))
 
 Wallrun_State :: struct {
 	active: bool,
@@ -193,6 +195,9 @@ wallrun_enter :: proc(char: ^Character_State, input: Input_State, contact_normal
 	// Entry must be sustainable with the same input. Compare against the
 	// surviving tangent: inward speed can mask reversal on a steep approach.
 	if dot_vec3(wish,norm_vec3(tangent)) < WALLRUN.reverse_dot { return false }
+	// Explicit live stress fixture: seed capped entry momentum on both network
+	// endpoints, then exercise ordinary curved sweeps, input and jumping.
+	when WALLRUN_ORE_FAST_DEMO { if int(surface)>NUM_SOLID_BOXES { pace=CHARACTER_MAX_SPEED } }
 	w.active=true; w.normal=n; w.ticks=1; w.grace_ticks=0 // entry is the first attached tick
 	w.surface=surface
 	tangent=norm_vec3(tangent)*min(pace+WALLRUN.entry_boost,CHARACTER_MAX_SPEED)

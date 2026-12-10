@@ -39,6 +39,11 @@ every two seconds; run with two clients to verify capped extrapolation/recovery.
 Add `-StaleOwner` to replay a received owner snapshot after its inputs expire.
 Add `-OreBreak` with `-Autoplay -Geometry Ore` to mine the supporting core on the
 server while attached, then verify the authoritative removal and grace jump.
+Use `-OreFast` instead to seed 30 m/s at ore entry on both endpoints and verify
+a sustained curved circuit and outward jump. This explicit stress fixture does
+not change normal sprint speed; it cannot be combined with `-OreBreak`.
+The ordinary test runner also runs `./tests/run_server_movement_inputs.ps1`,
+which checks the real server queue against redundant missing input packets.
 `./tests/check_movement_tuning.ps1` runs the behavioral suite and checks that
 invalid movement tuning fails compilation, restoring its staging copy afterward.
 
@@ -1232,3 +1237,45 @@ Remaining: exercise capped-speed curved traversal in the actual networked
 Vulkan game; it currently has automated geometry/replay coverage while the live
 ore route enters at ordinary sprint speed. Also inspect entry during a collision
 substep and transitions from ore to nearby static geometry.
+
+## Pass 42 — live capped-speed curvature and input-buffer priming
+
+Added the explicit OreFast stress fixture: after normal ore entry validation,
+both endpoints seed the existing 30 m/s cap, then ordinary movement handles
+curvature and the jump. The client follows its predicted heading, requires 24
+attached ticks, checks speed every tick and measures a full circuit. The fixture
+is compile-time opt-in, requires the ore autoplay course and excludes OreBreak.
+It changes neither ordinary sprint speed nor the normal playable course.
+
+The actual game exposed a transport issue absent from deterministic replay:
+without loss the fast route passed; with 5% loss it released after four or seven
+ticks. The platform-route unit test and a broadened 672-case geometry matrix
+(three entry gaps, 16 orientations, both directions, seven speeds; 80,640 ticks)
+passed. The server was consuming its first input immediately, never priming its
+existing three-input jitter target. An isolated missing datagram could therefore
+repeat old steering before redundancy recovered it; around a tight fast curve,
+that stale direction correctly triggered the intentional-away exit.
+
+Required adjacent server change: prime that existing target once before the
+first input is applied. Authority waits two initial ticks (about 33 ms at 60 Hz),
+while local prediction remains immediate. Steady-state simulation rate, queue
+catch-up, wire format and long-underflow fallback are unchanged. The new server
+test failed on startup before this fix. Afterward it recovers six missing
+datagrams in three two-packet bursts through ordinary redundant sorted input,
+applies all 180 inputs once and matches position, velocity, wall and hop state
+exactly on every tick, including 24 fast wall ticks.
+
+Verification: all 662 ordinary checks pass, plus the opt-in fast platform test
+and real server input-queue test. Nine serialized routes remain exact. The live
+Vulkan fast course now passes with 5% packet loss: 30.000 m/s entry and jump,
+24 attached ticks, 12.203 radians of contact-normal rotation, clear hull/camera,
+empty stderr and 0.2% corrections. Two ordinary corridor clients with loss,
+remote gaps and stale-owner injection each retain six entries, four chains,
+five jumps and 40 slide ticks, with zero unsafe remote poses and 0.2% corrections.
+Normal server/Vulkan/headless builds, package checks and diff checks pass.
+
+Remaining: test high-speed contact that begins inside the collision sweep,
+rather than before it, and ore-to-static transitions. Packet gaps longer than
+the existing redundancy/reserve can still require authoritative corrections;
+this pass verifies recoverable two-packet gaps, not arbitrary network outages.
+Native visual feel remains unverified for the access limitation in pass 41.
