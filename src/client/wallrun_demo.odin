@@ -20,11 +20,14 @@ demo_slide_ticks: int
 demo_tunnel_ticks: int
 demo_tunnel_blocked_stand: int
 demo_tunnel_cleared: bool
+demo_geometry_exit: bool
+demo_last_wall_ticks: u8
 
 wallrun_demo_input :: proc(gc: ^Game_Client) -> Input_State {
 	demo_ticks += 1
 	c := gc.client_world.prediction.predicted_char
 	when WALLRUN_TUNNEL_DEMO { return wallrun_demo_tunnel(gc,c) }
+	when WALLRUN_GEOMETRY_DEMO>0 { return wallrun_demo_geometry(gc,c) }
 	if c.slide.active { demo_slide_ticks += 1 }
 	if c.on_ground && demo_entries > 0 { demo_landed_since_entry = true }
 	if c.wallrun.active {
@@ -73,4 +76,43 @@ wallrun_demo_tunnel :: proc(gc: ^Game_Client, c: Character_State) -> Input_State
 	}
 	gc.view_yaw=0; gc.view_pitch=0
 	return {move_fwd=1,sprint=true,yaw=0,crouch=demo_ticks>=20 && demo_ticks<=70}
+}
+
+wallrun_demo_geometry :: proc(gc: ^Game_Client, c: Character_State) -> Input_State {
+	if gc.client_world.prediction.initialized {
+		assert(!simulate_character_blocked(c.pos,character_height(c)),"geometry demo physical hull penetrated")
+	}
+	if c.wallrun.active {
+		demo_wall_ticks+=1
+		demo_last_normal=c.wallrun.normal
+		demo_last_wall_ticks=c.wallrun.ticks
+		if !demo_previous {
+			demo_entries+=1
+			fmt.printf("[Geometry demo] entry route=%d speed=%.2f normal=%.3f %.3f\n",WALLRUN_GEOMETRY_DEMO,wallrun_speed(c.vel),c.wallrun.normal.x,c.wallrun.normal.y)
+			when WALLRUN_GEOMETRY_DEMO==1 { assert(abs(c.wallrun.normal.x)>0.45 && abs(c.wallrun.normal.y)>0.8,"expected rotated wall normal") }
+		}
+	}
+	if demo_previous && !c.wallrun.active {
+		when WALLRUN_GEOMETRY_DEMO==1 {
+			demo_geometry_exit=demo_geometry_exit || (c.vel.z>0 && dot_vec3(c.vel,demo_last_normal)>1)
+		} else when WALLRUN_GEOMETRY_DEMO==2 {
+			demo_geometry_exit=demo_geometry_exit || (!c.on_ground && c.pos.x>46.2 && c.wallrun.grace_ticks>0 && demo_last_wall_ticks<WALLRUN.max_ticks)
+		} else {
+			demo_geometry_exit=demo_geometry_exit || (c.pos.y> -41 && wallrun_speed(c.vel)<0.2)
+		}
+		fmt.printf("[Geometry demo] exit route=%d pos=%.2f %.2f %.2f speed=%.2f grace=%d verified=%v\n",WALLRUN_GEOMETRY_DEMO,c.pos.x,c.pos.y,c.pos.z,wallrun_speed(c.vel),c.wallrun.grace_ticks,demo_geometry_exit)
+	}
+	demo_previous=c.wallrun.active
+	if demo_ticks>=600 {
+		fmt.printf("[Geometry demo] ticks=%d route=%d wall_ticks=%d entries=%d exit=%v\n",demo_ticks,WALLRUN_GEOMETRY_DEMO,demo_wall_ticks,demo_entries,demo_geometry_exit)
+		client_cleanup(); os.exit(demo_wall_ticks>10 && demo_geometry_exit ? 0 : 1)
+	}
+	base_yaw:f32=0
+	when WALLRUN_GEOMETRY_DEMO==1 { base_yaw=PI_F32/6 }
+	when WALLRUN_GEOMETRY_DEMO==3 { base_yaw=PI_F32/2 }
+	yaw:=c.wallrun.active ? base_yaw : base_yaw-0.1
+	jump:=demo_ticks==12
+	when WALLRUN_GEOMETRY_DEMO==1 { jump=jump || (c.wallrun.active && c.wallrun.ticks>=30) }
+	gc.view_yaw=yaw; gc.view_pitch=0
+	return {move_fwd=1,sprint=true,yaw=yaw,jump=jump}
 }
