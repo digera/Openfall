@@ -1798,3 +1798,41 @@ Vulkan and headless builds, package checks and staged diff checks passed.
 Remaining: the walkable floor union still relies on spaced camera samples;
 short gaps or concave boundaries may need interval coverage too. Native visual
 feel remains unverified because desktop activation is denied.
+
+## Pass 56 — camera correction coverage across floor unions
+
+Remaining from pass 55: short exits from the padded walkable floor union could
+fit between camera sweep samples, even when both correction endpoints were
+inside walkable volumes. The new 768-case matrix reproduced 640 misses, with
+four gap widths, three sample offsets, 16 orientations, both travel directions
+and both floor-array orders. These are gaps in the configured padded union;
+the regression does not establish crossing unpadded rendered floor geometry.
+
+Added connected interval coverage for all inward-padded floor boxes using the
+same slab bounds as occupancy. Coverage starts at the physical camera anchor
+and extends transitively through overlapping volumes; the first uncovered
+interval becomes a candidate alongside static walls and curved ore. The normal
+occupancy sweep and bisection still choose the clear eye. This adjacent camera
+change keeps wall-running correction paths inside the allowed volume without
+altering player physics, map construction or network state.
+
+All 768 gap cases now stop within 1 mm of the first boundary with a free eye.
+Paired controls add a bridging floor volume and retain the exact desired eye.
+Additional tests connect all eleven floor boxes in reverse order, stop at a
+late gap after a long overlap chain, and choose the earlier obstruction when
+ore and a floor gap appear on the same segment in either order.
+
+Verification: all 771 movement checks and server input-loss checks pass. The
+actual two-client Vulkan corridor run passed with 5% packet loss and deliberate
+remote snapshot gaps. Both clients completed 92 attached ticks, six entries,
+four chains, five jumps and 40 slide ticks, with observed remote crouch/slide,
+smoothed poses and no unsafe poses. Each reported 50 dropped remote samples
+and 49–50 capped extrapolation ticks, with 0.2% prediction corrections. Camera/hull
+assertions passed and client/server stderr was empty. Normal server, Vulkan
+and headless builds, package checks and staged diff checks passed.
+
+Remaining: the new grazing-path regressions are automated geometry checks;
+exercise those exact correction paths in the running renderer, including an
+occluded correction that necessarily shortens interpolation. Continue checking
+transition stability at the documented f32 precision limit. Native visual feel
+remains unverified because desktop activation is denied.
