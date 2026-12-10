@@ -4,7 +4,8 @@
 
 From the repository in PowerShell, run `./tests/play_wallrun_course.ps1`.
 Use `-Section Tunnel`, `-Section Angle`, `-Section Short`, `-Section Corner`,
-`-Section Bend`, `-Section Segments`, `-Section Ore`, `-Section OreSeam`, or `-Section OreReverse`
+`-Section Bend`, `-Section Segments`, `-Section Ore`, `-Section OreSeam`,
+`-Section OreReverse`, or `-Section OreChain`
 to start at a specific obstacle; the default is `-Section Corridor`.
 It tests and builds the playable Vulkan course, opens a local server on 27126,
 and stops that server when you close the game. Choose a team and click to
@@ -23,6 +24,9 @@ OreSeam adds a tangent flat wall beyond the core. Follow the curve onto that
 wall without jumping, then jump outward after the transition.
 OreReverse starts north of the core facing south: sprint off the platform along
 the flat wall, follow it around the core, then jump outward.
+OreChain adds a second tall exposed core east of the first. Sprint north onto
+the first core, jump outward shortly after entry, carry that heading across
+the gap, and jump again after catching the second core.
 
 Automated checks: `./tests/run_wallrun.ps1 -BuildGame -Autoplay`, then
 `./tests/run_wallrun_game.ps1` (optionally `-PacketLoss`). Autoplay is an explicit
@@ -56,6 +60,9 @@ and cannot combine with the seam or destruction variants.
 With `-OreInput`, select `-OreJumpTiming LastGrace`, `Expired`, or `Immediate`
 to test the last valid grace tick, the first expired tick, or jump priority over
 the planned departure. The default timing is `NextTick`.
+Use `-OreChain` with `-Geometry Ore` for the two-core course, adding `-Autoplay`
+for the live chain check. This course uses ordinary sprint momentum and cannot
+combine with the other ore variants.
 The ordinary test runner also runs `./tests/run_server_movement_inputs.ps1`,
 which checks the real server queue against redundant missing input packets.
 `./tests/check_movement_tuning.ps1` runs the behavioral suite and checks that
@@ -1512,3 +1519,42 @@ the explicit autoplay harness and these notes.
 Remaining: physical airborne chains between separate curved cores, beyond the
 existing direct-contact identity checks. Native visual feel remains unverified
 due the documented Windows desktop access failure.
+
+## Pass 49 — physical airborne chains between curved cores
+
+Remaining from pass 48: distinct-core lockout was tested by moving a fixture
+beside the second core. Added 288 measured physical chains with no character
+pose changes during travel: three incoming speeds (8, 18 and 30 m/s), both travel
+directions, 16 orientations and three gap travel times. Each course positions
+the second core before the measured launch, then requires a real air gap,
+attachment during the first lockout, three curved ticks and another outward
+jump. Hull clearance, airborne state and momentum are checked throughout.
+
+The initial follow-up-jump assertion used the previous tick's curved normal;
+276 cases failed that stale-normal expectation even though the controller
+launched correctly. The fixture now probes the actual compatible face at jump
+time and checks both the locked normal and outward velocity against it. All
+288 pass without a controller change. They also replay exact movement through
+delayed snapshots, skipped delivery opportunities, duplicates and an older real
+state delivered after a newer acknowledgement. No corrections are permitted.
+
+Added the playable OreChain section and explicit autoplay route. Two 15 m
+exposed cores leave headroom for both jumps; the second sits across the ordinary
+sprint-speed launch path. This changes tower geometry only in the opt-in course
+variant, using normal tower collision, rendering and snapshots. Both endpoints
+rebuild the same fixture. The HUD and manual launcher describe the route.
+
+Verification: 716 checks pass, including the physical matrix, serialized replay,
+playable platform approach and real server redundant-input loss test. An actual
+Vulkan run with 5% packet loss completed two entries and two jumps without
+landing: 8.232 -> 9.032 -> 9.682 -> 10.482 m/s. There were ten airborne ticks
+between cores; the second entry retained 14 ticks of the first core's lock.
+The client finished 600 ticks with 0.2% corrections, clear camera/hull checks
+and empty stderr. Normal server, Vulkan and headless builds, package checks
+and diff checks passed. No normal-arena geometry, movement tuning or protocol
+changed.
+
+Remaining: extend the playable route to a sustained third curved attachment,
+so repeated lock replacement and increasing altitude are tested beyond a single
+transfer. Native visual feel remains unverified due the documented Windows
+desktop access failure.

@@ -13,7 +13,7 @@ WALLRUN_AUTOPLAY :: #config(WALLRUN_AUTOPLAY, false)
 #assert(!WALLRUN_ORE_BREAK_DEMO || WALLRUN_AUTOPLAY)
 #assert(!WALLRUN_ORE_FAST_DEMO || WALLRUN_AUTOPLAY)
 WALLRUN_ORE_INPUT_DEMO :: #config(WALLRUN_ORE_INPUT_DEMO,false)
-#assert(!WALLRUN_ORE_INPUT_DEMO || (WALLRUN_AUTOPLAY && WALLRUN_GEOMETRY_DEMO==6 && !WALLRUN_ORE_BREAK_DEMO && !WALLRUN_ORE_SEAM_DEMO))
+#assert(!WALLRUN_ORE_INPUT_DEMO || (WALLRUN_AUTOPLAY && WALLRUN_GEOMETRY_DEMO==6 && !WALLRUN_ORE_BREAK_DEMO && !WALLRUN_ORE_SEAM_DEMO && !WALLRUN_ORE_CHAIN_DEMO))
 WALLRUN_ORE_JUMP_TIMING :: #config(WALLRUN_ORE_JUMP_TIMING,0) // 0 next tick, 1 last grace, 2 expired, 3 simultaneous
 #assert(WALLRUN_ORE_JUMP_TIMING>=0 && WALLRUN_ORE_JUMP_TIMING<=3)
 #assert(WALLRUN_ORE_JUMP_TIMING==0 || WALLRUN_ORE_INPUT_DEMO)
@@ -81,6 +81,7 @@ wallrun_demo_input :: proc(gc: ^Game_Client) -> Input_State {
 		}
 	}
 	when WALLRUN_TUNNEL_DEMO { return wallrun_demo_tunnel(gc,c) }
+	when WALLRUN_ORE_CHAIN_DEMO { return wallrun_demo_ore_chain(gc,c) }
 	when WALLRUN_GEOMETRY_DEMO>0 { return wallrun_demo_geometry(gc,c) }
 	if c.slide.active { demo_slide_ticks += 1 }
 	if c.on_ground && demo_entries > 0 { demo_landed_since_entry = true }

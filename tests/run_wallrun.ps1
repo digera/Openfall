@@ -1,4 +1,4 @@
-param([switch]$BuildGame, [switch]$Autoplay, [switch]$Tunnel, [switch]$RemoteGaps, [switch]$BendInput, [switch]$BendJump, [switch]$StaleOwner, [switch]$OreBreak, [switch]$OreFast, [switch]$OreSeam, [switch]$OreReverse, [switch]$OreInput,
+param([switch]$BuildGame, [switch]$Autoplay, [switch]$Tunnel, [switch]$RemoteGaps, [switch]$BendInput, [switch]$BendJump, [switch]$StaleOwner, [switch]$OreBreak, [switch]$OreFast, [switch]$OreSeam, [switch]$OreReverse, [switch]$OreInput, [switch]$OreChain,
     [ValidateSet('NextTick','LastGrace','Expired','Immediate')][string]$OreJumpTiming='NextTick',
     [ValidateSet('None','Angle','Short','Corner','Bend','Segments','Ore')][string]$Geometry='None')
 $ErrorActionPreference = 'Stop'
@@ -14,6 +14,7 @@ if ($OreSeam -and ($Geometry -ne 'Ore' -or $OreBreak)) { throw '-OreSeam require
 if ($OreReverse -and -not $OreSeam) { throw '-OreReverse requires -OreSeam' }
 if ($OreInput -and (-not $Autoplay -or $Geometry -ne 'Ore' -or $OreBreak -or $OreSeam)) { throw '-OreInput requires -Autoplay -Geometry Ore and cannot combine with -OreBreak or -OreSeam' }
 if ($OreJumpTiming -ne 'NextTick' -and -not $OreInput) { throw '-OreJumpTiming requires -OreInput' }
+if ($OreChain -and ($Geometry -ne 'Ore' -or $OreBreak -or $OreSeam -or $OreFast -or $OreInput)) { throw '-OreChain requires -Geometry Ore and cannot combine with other ore variants' }
 $OreJumpTimingId=@{NextTick=0;LastGrace=1;Expired=2;Immediate=3}[$OreJumpTiming]
 $GeometryId=@{None=0;Angle=1;Short=2;Corner=3;Bend=4;Segments=5;Ore=6}[$Geometry]
 $Root = Split-Path -Parent $PSScriptRoot
@@ -36,6 +37,7 @@ Copy-Item (Join-Path $PSScriptRoot 'wall_identity_tests.odin') $Stage -Force
 Copy-Item (Join-Path $PSScriptRoot 'ore_wallrun_tests.odin') $Stage -Force
 Copy-Item (Join-Path $PSScriptRoot 'ore_transition_tests.odin') $Stage -Force
 Copy-Item (Join-Path $PSScriptRoot 'ore_input_tests.odin') $Stage -Force
+Copy-Item (Join-Path $PSScriptRoot 'ore_chain_tests.odin') $Stage -Force
 & $Odin run $Stage "-out:$Root\bin\wallrun-tests.exe" -o:minimal
 if ($LASTEXITCODE -ne 0) { throw 'Wall-run behavioral tests failed' }
 if ($OreFast) {
@@ -64,6 +66,7 @@ if ($BuildGame) {
         $AutoFlags += "-define:WALLRUN_ORE_FAST_DEMO=$($OreFast.IsPresent.ToString().ToLower())"
         $AutoFlags += "-define:WALLRUN_ORE_SEAM_DEMO=$($OreSeam.IsPresent.ToString().ToLower())"
         $AutoFlags += "-define:WALLRUN_ORE_REVERSE_DEMO=$($OreReverse.IsPresent.ToString().ToLower())"
+        $AutoFlags += "-define:WALLRUN_ORE_CHAIN_DEMO=$($OreChain.IsPresent.ToString().ToLower())"
         if ($Target -eq 'client_vk') {
             $AutoFlags += "-define:WALLRUN_AUTOPLAY=$($Autoplay.IsPresent.ToString().ToLower())"
             $AutoFlags += "-define:WALLRUN_ORE_INPUT_DEMO=$($OreInput.IsPresent.ToString().ToLower())"

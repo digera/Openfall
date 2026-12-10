@@ -18,6 +18,8 @@ WALLRUN_ORE_SEAM_DEMO :: #config(WALLRUN_ORE_SEAM_DEMO,false)
 #assert(!WALLRUN_ORE_SEAM_DEMO || (WALLRUN_GEOMETRY_DEMO==6 && !WALLRUN_ORE_BREAK_DEMO))
 WALLRUN_ORE_REVERSE_DEMO :: #config(WALLRUN_ORE_REVERSE_DEMO,false)
 #assert(!WALLRUN_ORE_REVERSE_DEMO || WALLRUN_ORE_SEAM_DEMO)
+WALLRUN_ORE_CHAIN_DEMO :: #config(WALLRUN_ORE_CHAIN_DEMO,false)
+#assert(!WALLRUN_ORE_CHAIN_DEMO || (WALLRUN_GEOMETRY_DEMO==6 && !WALLRUN_ORE_BREAK_DEMO && !WALLRUN_ORE_SEAM_DEMO && !WALLRUN_ORE_FAST_DEMO))
 WALLRUN_ORE_REVERSE_SPAWN :: vec3{-61.066,-69.5,3.401}
 
 Wallrun_State :: struct {
@@ -453,4 +455,20 @@ wallrun_ore_course_init :: proc(world: ^Tower_World) {
 	for index in 0..<2 { t.nodes[index].alive=false; t.nodes[index].hp=0 }
 	tower_resort_nodes(t); tower_recompute(t)
 	world.dirty[0]=true
+	when WALLRUN_ORE_CHAIN_DEMO { wallrun_ore_chain_init(world) }
+}
+
+// A pair of tall exposed cores leaves room above both airborne jumps. The
+// second lies across the normal sprint-speed launch path from the first.
+wallrun_ore_chain_init :: proc(world: ^Tower_World) {
+	world.count=max(world.count,2)
+	for index in 0..<2 {
+		t:=&world.towers[index]
+		t^={pylon_id=Pylon_ID(index),base=index==0 ? vec3{-62,-72,0} : vec3{-58.785416,-71.5875,0},owner=.None,ore=.Gold,tough=1,
+			max_count=8,node_radius=0.5,stack_step=2,design_height=15,design_radius=0.8}
+		tower_build_full(t)
+		for node_index in 0..<7 { t.nodes[node_index].alive=false; t.nodes[node_index].hp=0 }
+		tower_resort_nodes(t); tower_recompute(t)
+		world.dirty[index]=true
+	}
 }
