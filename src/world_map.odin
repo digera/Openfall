@@ -199,7 +199,7 @@ world_surface_normal :: proc(from, blocked: vec3, pad: f32, round_xy: bool = fal
 	// tower leaves along the rock it actually hit.
 	if g_towers != nil {
 		if id, ok := tower_at_point(g_towers, blocked, pad); ok {
-			return tower_normal_world(g_towers, id, blocked)
+			return tower_normal_world(g_towers,id,blocked,round_xy ? pad : -1)
 		}
 	}
 

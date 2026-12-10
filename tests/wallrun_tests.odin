@@ -254,5 +254,6 @@ main :: proc() {
 	test_movement_stress()
 	test_wall_bends()
 	test_wall_identity()
+	test_ore_wallrun()
 	fmt.printf("MOVEMENT: %d checks passed\n",checks)
 }
