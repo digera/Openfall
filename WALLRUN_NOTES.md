@@ -242,3 +242,24 @@ Remaining: correct the wall-bank direction discovered in renderer basis math;
 the existing easing tests check convergence but not whether the camera's up
 vector leans away from the wall. Visual capture is still unavailable. Investigate
 the normal-arena correction pattern after the camera fix.
+
+## Pass 9 — bank away from the wall in the actual render basis
+
+Issue: the previous roll-sign assertion assumed the wrong screen convention.
+The renderer computes `up*cos(roll) - right*sin(roll)`, so the old wall target
+leaned the camera toward the contacted wall. Easing alone did not catch this.
+
+Changes: invert the wall bank target. Extract the existing camera-basis math
+into a shared helper used by rendering and the directional regression. The
+test checks the resulting up vector against the outward wall normal, rather
+than assuming a positive or negative angle means "away".
+
+Verification: the new geometric assertion failed before the sign fix. All
+212 checks now pass, covering both walls at four headings and three pitches,
+orthonormal camera axes, unchanged aiming direction, and the existing 30/60/144
+Hz easing checks. Release graphical Vulkan run with 5% packet loss completed:
+three entries, two chains, three jumps, 0.2% corrections, no stderr.
+
+Remaining: human visual/feel validation is still pending because desktop
+capture is unavailable. Investigate normal-arena prediction corrections and
+continue testing the movement transitions through full serialized snapshots.

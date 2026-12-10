@@ -93,7 +93,7 @@ main :: proc() {
 	expect(ok && decoded.local_wallrun == w, "snapshot preserves wall state exactly")
 	expect(size == SNAPSHOT_HEADER_BYTES, "snapshot byte accounting stays exact")
 	for n in 0..<size { _,valid:=deserialize_server_snapshot(buf[:n]); expect(!valid,"truncated snapshot rejected") }
-	expect(wallrun_roll_target(w,0) < 0, "camera banks away from left wall")
+	expect(wallrun_roll_target({},0)==0, "inactive wall run targets neutral camera bank")
 	test_map()
 	c=runner(); c.pos.y=-0.99; c.vel={20,-20,0}; i={move_fwd=1,yaw=-math.PI/4}
 	before=wallrun_speed(c.vel)
@@ -153,6 +153,21 @@ main :: proc() {
 	wallrun_tick(&c,i,false,SIMULATION_DT)
 	expect(c.wallrun.active && c.wallrun.lock_ticks==0,"same wall becomes eligible at lock expiry")
 	// Presentation easing is independent of rendering frequency and cannot overshoot.
+	view_yaws:=[4]f32{0,math.PI/2,math.PI,-math.PI/2}
+	view_pitches:=[3]f32{-0.9,0,0.9}
+	for yaw in view_yaws {
+		for pitch in view_pitches {
+			for side in -1..=1 {
+				if side==0 { continue }
+				normal:=camera_right(yaw)*f32(side)
+				bank:=wallrun_roll_target(Wallrun_State{active=true,normal=normal},yaw)
+				right,up,forward:=camera_view_basis(yaw,pitch,bank)
+				expect(dot_vec3(up,normal)>0.01,"rendered camera banks away from either wall at any heading")
+				assert(abs(dot_vec3(right,up))<1e-6 && abs(dot_vec3(up,forward))<1e-6 && abs(len_vec3(up)-1)<1e-6,"camera basis must remain orthonormal")
+				assert(len_vec3(forward-camera_forward(yaw,pitch))<1e-6,"bank must not rotate aim direction")
+			}
+		}
+	}
 	rates:=[3]int{30,60,144}
 	for rate in rates {
 		roll:f32=0
