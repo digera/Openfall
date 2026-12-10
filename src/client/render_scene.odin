@@ -161,9 +161,9 @@ render_scene_build :: proc(scene: ^Render_Scene, sb: ^Scene_Builder, gc: ^Game_C
 	bob_r := math.sin(fx.bob_phase) * 0.018 * fx.bob_amount
 	eye_height := PLAYER_EYE_M+(SLIDE.eye_height-PLAYER_EYE_M)*fx.crouch_blend
 	eye := base_pos + vec3{0, 0, eye_height + bob_z + fx.land_dip} + right * bob_r
-	if playing && pred.predicted_char.slide.crouched && !world_point_free(eye,0.05) {
-		// Camera easing cannot put the eye through a low lintel after the hull ducks.
-		eye,_ = world_last_free(base_pos+vec3{0,0,SLIDE.eye_height},eye,0.05)
+	if playing { eye=camera_safe_eye(pred.predicted_char,eye) }
+	when WALLRUN_AUTOPLAY {
+		if playing { assert(world_point_free(eye,MOVEMENT_CAMERA.clearance),"rendered movement camera penetrated geometry") }
 	}
 	pitch = clampf(pitch - fx.cast_kick + math.sin(fx.bob_phase * 2.0) * 0.003 * fx.bob_amount, -CAM_PITCH_MAX - 0.1, CAM_PITCH_MAX + 0.1)
 

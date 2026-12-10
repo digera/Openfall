@@ -1,6 +1,6 @@
 package main
 
-// MOVEMENT TUNING. All new wall-run and slide feel values live in this block.
+// MOVEMENT TUNING. Wall-run, slide and movement-camera settings live here.
 // Shared by authoritative movement and prediction; times are
 // fixed 60 Hz ticks so rewinding a snapshot cannot change a grace boundary.
 WALLRUN :: struct {
@@ -53,4 +53,8 @@ SLIDE :: struct {
 	max_ticks=90, cooldown_ticks=72,
 	height=0.95, eye_height=0.80, walk_speed=2.7, camera_rate=14.0,
 }
+
+MOVEMENT_CAMERA :: struct {
+	clearance: f32, // eye collision padding and maximum sweep step, metres
+}{clearance=0.05}
 
