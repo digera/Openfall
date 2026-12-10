@@ -372,6 +372,7 @@ world_ray_hit :: proc(origin, dir: vec3, max_dist: f32, step: f32 = 0.25) -> f32
 
 // Spawn point inside a team base. Slots fan out laterally then backwards.
 team_spawn_yaw :: proc(team: Team_ID) -> f32 {
+	when WALLRUN_ORE_REVERSE_DEMO { return -f32(math.PI)/2 }
 	when WALLRUN_GEOMETRY_DEMO==1 { return f32(math.PI)/6 }
 	when WALLRUN_GEOMETRY_DEMO==3 || WALLRUN_GEOMETRY_DEMO==6 { return f32(math.PI)/2 }
 	when WALLRUN_COURSE { return 0 }
@@ -379,6 +380,7 @@ team_spawn_yaw :: proc(team: Team_ID) -> f32 {
 }
 
 team_spawn_position :: proc(team: Team_ID, slot: int) -> vec3 {
+	when WALLRUN_ORE_REVERSE_DEMO { return WALLRUN_ORE_REVERSE_SPAWN }
 	when WALLRUN_TUNNEL_DEMO { return {34,-82,WORLD_FLOOR_Z} }
 	when WALLRUN_GEOMETRY_DEMO==1 { return {31.8,-72.5,WORLD_FLOOR_Z} }
 	when WALLRUN_GEOMETRY_DEMO==2 { return {39.3,-55.2,WORLD_FLOOR_Z} }

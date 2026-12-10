@@ -4,7 +4,7 @@
 
 From the repository in PowerShell, run `./tests/play_wallrun_course.ps1`.
 Use `-Section Tunnel`, `-Section Angle`, `-Section Short`, `-Section Corner`,
-`-Section Bend`, `-Section Segments`, `-Section Ore`, or `-Section OreSeam`
+`-Section Bend`, `-Section Segments`, `-Section Ore`, `-Section OreSeam`, or `-Section OreReverse`
 to start at a specific obstacle; the default is `-Section Corridor`.
 It tests and builds the playable Vulkan course, opens a local server on 27126,
 and stops that server when you close the game. Choose a team and click to
@@ -21,6 +21,8 @@ The Ore section starts on a raised platform: sprint north off its end, aim
 slightly toward the core on your left, then press Space while attached.
 OreSeam adds a tangent flat wall beyond the core. Follow the curve onto that
 wall without jumping, then jump outward after the transition.
+OreReverse starts north of the core facing south: sprint off the platform along
+the flat wall, follow it around the core, then jump outward.
 
 Automated checks: `./tests/run_wallrun.ps1 -BuildGame -Autoplay`, then
 `./tests/run_wallrun_game.ps1` (optionally `-PacketLoss`). Autoplay is an explicit
@@ -46,6 +48,8 @@ a sustained curved circuit and outward jump. This explicit stress fixture does
 not change normal sprint speed; it cannot be combined with `-OreBreak`.
 Add `-OreSeam` to an ore build to test the curved-to-flat transition, optionally
 with `-OreFast`. The seam and destruction variants are mutually exclusive.
+Add `-OreReverse` with `-OreSeam` to test the opposite transition. Its fast fixture
+seeds the cap on the initial flat face, then preserves it through the curved run.
 The ordinary test runner also runs `./tests/run_server_movement_inputs.ps1`,
 which checks the real server queue against redundant missing input packets.
 `./tests/check_movement_tuning.ps1` runs the behavioral suite and checks that
@@ -1357,3 +1361,44 @@ Remaining: reverse the transition (flat wall onto receding ore curvature), and
 check whether input rejection on a newly sampled face is consistent inside a
 sweep. Native visual feel remains unverified due the documented Windows access
 failure; the new manual course is available for a future visual pass.
+
+## Pass 45 — flat-to-curved continuation before a long step
+
+Reproduced: 300 of 960 reverse seam cases lost the run at higher speeds. A flat
+run still selected ordinary long steps; by the next tick, the receding core was
+outside contact reach or past the face-continuity tolerance. Waiting until ore
+was already the current contact was too late.
+
+An active flat run now probes its projected XY endpoint to determine whether
+ore curvature warrants the existing short sweep schedule. This forecast only
+selects step size. Every actual contact still uses the original short probe,
+real-face compatibility and swept collision. It cannot attach, pull the body,
+or widen continuity tolerance. The short schedule follows the flat-to-ore
+transition within the tick and retains one run without another entry boost.
+
+Added an OreReverse course selection, north-side approach platform, south-facing
+spawn and HUD directions. Its autoplay route follows three curved ticks after
+the crossing, then jumps before reaching the unrelated back face of the attached
+box. The capped fixture seeds 30 m/s on its first flat contact; normal gameplay
+and the ordinary playable course do not receive that override. The fast unit
+runner now exercises the selected seam direction as well.
+
+Verification: 699 checks pass. All 960 cases pass in each direction, covering
+orientation, travel direction, seam timing and speeds through the cap. A new gap
+fixture proves that the forecast can see ore while the controller still exits
+into free flight with grace, unchanged travel and momentum across the real gap.
+Fourteen 600-tick serialized routes replay exactly, including normal and fast
+reverse crossings. The real server redundancy/input-loss test also passes.
+
+Actual Vulkan reverse runs with 5% loss passed. Normal entry was 8.022 m/s,
+crossed on wall tick 12, kept one 14-tick run and jumped at 8.82 m/s. Capped entry
+crossed on tick 4, kept one six-tick run with three curved ticks, and jumped at
+30 m/s. Both reported 0.2% corrections with clear camera/hull and empty stderr.
+Normal server/Vulkan/headless builds, package checks and diff checks passed.
+No unrelated systems or protocol layout changed.
+
+Remaining: deliberate outward/reverse input when the contact normal changes
+inside a sweep. The main tick rejects such input before steering; verify the
+mid-step path uses the same rule and retains the correct grace-jump normal.
+Native visual feel remains unverified because of the documented desktop access
+failure, although both seam directions now have playable course selections.

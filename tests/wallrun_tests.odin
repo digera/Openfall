@@ -22,7 +22,12 @@ runner :: proc() -> Character_State {
 }
 
 main :: proc() {
-	when WALLRUN_ORE_FAST_DEMO { test_ore_fast_course(); return }
+	when WALLRUN_ORE_FAST_DEMO {
+		when WALLRUN_ORE_REVERSE_DEMO { test_ore_seam_course(true) }
+		else when WALLRUN_ORE_SEAM_DEMO { test_ore_seam_course() }
+		else { test_ore_fast_course() }
+		return
+	}
 	test_map()
 	i := Input_State{move_fwd=1, yaw=-0.1}
 	c := runner()

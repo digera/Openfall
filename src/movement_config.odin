@@ -28,7 +28,7 @@ WALLRUN :: struct {
 	plane_match: f32,           // tolerance between parallel face planes, metres
 	surface_join_tolerance: f32, // gap tolerated when identifying touching solid wall pieces, metres
 	curve_lead: f32,            // fraction of observed normal turn anticipated on curved non-box contacts
-	curve_step: f32,            // maximum XY sweep length while following ore curvature, metres
+	curve_step: f32,            // maximum XY sweep length on or approaching ore curvature, metres
 	tilt_radians: f32,          // camera bank away from wall, radians
 	tilt_rate: f32,             // exponential camera easing rate, 1/s
 }{

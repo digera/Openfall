@@ -12,6 +12,9 @@ WALLRUN_AUTOPLAY :: #config(WALLRUN_AUTOPLAY, false)
 #assert(!WALLRUN_AUTOPLAY || WALLRUN_COURSE)
 #assert(!WALLRUN_ORE_BREAK_DEMO || WALLRUN_AUTOPLAY)
 #assert(!WALLRUN_ORE_FAST_DEMO || WALLRUN_AUTOPLAY)
+when !WALLRUN_ORE_REVERSE_DEMO && (WALLRUN_ORE_FAST_DEMO || WALLRUN_ORE_SEAM_DEMO) {
+	WALLRUN_ORE_REQUIRED_TICKS :: 24
+} else { WALLRUN_ORE_REQUIRED_TICKS :: 3 }
 WALLRUN_REMOTE_GAPS :: #config(WALLRUN_REMOTE_GAPS, false)
 #assert(!WALLRUN_REMOTE_GAPS || WALLRUN_AUTOPLAY)
 WALLRUN_STALE_OWNER :: #config(WALLRUN_STALE_OWNER,false)
@@ -46,6 +49,7 @@ demo_segment_early: bool
 demo_ore_entry_speed: f32
 demo_ore_turn: f32
 demo_ore_seam_crossed: bool
+demo_ore_curve_ticks: int
 demo_ore_destroyed_seen: bool
 demo_bend_entry_speed, demo_bend_min_speed: f32
 demo_last_wall_ticks: u8
@@ -174,7 +178,7 @@ wallrun_demo_geometry :: proc(gc: ^Game_Client, c: Character_State) -> Input_Sta
 				if demo_entries==2 { demo_segment_early=c.wallrun.lock_ticks>0 && c.wallrun.surface==13 }
 			}
 			when WALLRUN_GEOMETRY_DEMO==6 {
-				assert(c.wallrun.surface==u8(NUM_SOLID_BOXES+1) && g_towers!=nil && tower_core_exposed(&g_towers.towers[0]),"ore demo must attach to the exposed core")
+				assert(c.wallrun.surface==(WALLRUN_ORE_REVERSE_DEMO ? 15 : u8(NUM_SOLID_BOXES+1)) && g_towers!=nil && tower_core_exposed(&g_towers.towers[0]),"ore demo must attach to its expected first face")
 				assert(len_vec3(vec3{c.pos.x+62,c.pos.y+72,0})<2,"ore demo contact must be beside the course core")
 				demo_ore_entry_speed=wallrun_speed(c.vel)
 				when WALLRUN_ORE_FAST_DEMO { assert(abs(demo_ore_entry_speed-CHARACTER_MAX_SPEED)<0.01,"fast ore fixture must enter at the movement speed cap") }
@@ -190,11 +194,12 @@ wallrun_demo_geometry :: proc(gc: ^Game_Client, c: Character_State) -> Input_Sta
 			assert(abs(wallrun_speed(c.vel)-demo_ore_entry_speed)<0.01,"fast curved traversal must retain speed on every attached tick")
 		}
 		when WALLRUN_ORE_SEAM_DEMO {
-			assert(demo_entries==1 && c.wallrun.ticks==u8(demo_wall_ticks) && c.wallrun.lock_ticks==0 && c.wallrun.grace_ticks==0,"ore-to-flat seam must retain one uninterrupted run")
-			assert(abs(wallrun_speed(c.vel)-demo_ore_entry_speed)<0.01,"ore-to-flat seam must neither lose speed nor add an entry boost")
-			if c.wallrun.surface==15 && !demo_ore_seam_crossed {
+			assert(demo_entries==1 && c.wallrun.ticks==u8(demo_wall_ticks) && c.wallrun.lock_ticks==0 && c.wallrun.grace_ticks==0,"ore seam must retain one uninterrupted run")
+			assert(abs(wallrun_speed(c.vel)-demo_ore_entry_speed)<0.01,"ore seam must neither lose speed nor add an entry boost")
+			when WALLRUN_ORE_REVERSE_DEMO { if c.wallrun.surface==u8(NUM_SOLID_BOXES+1) { demo_ore_curve_ticks+=1 } }
+			if c.wallrun.surface==(WALLRUN_ORE_REVERSE_DEMO ? u8(NUM_SOLID_BOXES+1) : 15) && !demo_ore_seam_crossed {
 				demo_ore_seam_crossed=true
-				fmt.printf("[Ore seam] crossed=true wall_tick=%d speed=%.3f\n",c.wallrun.ticks,wallrun_speed(c.vel))
+				fmt.printf("[Ore seam] reverse=%v crossed=true wall_tick=%d speed=%.3f\n",WALLRUN_ORE_REVERSE_DEMO,c.wallrun.ticks,wallrun_speed(c.vel))
 			}
 		}
 	}
@@ -211,7 +216,7 @@ wallrun_demo_geometry :: proc(gc: ^Game_Client, c: Character_State) -> Input_Sta
 			demo_geometry_exit=demo_geometry_exit || (demo_segment_early && demo_entries==2 && c.vel.z>0 && dot_vec3(c.vel,demo_last_normal)>1)
 		} else when WALLRUN_GEOMETRY_DEMO==6 {
 			when !WALLRUN_ORE_BREAK_DEMO {
-				demo_geometry_exit=demo_geometry_exit || (demo_entries==1 && demo_wall_ticks>=((WALLRUN_ORE_FAST_DEMO || WALLRUN_ORE_SEAM_DEMO) ? 24 : 3) && (!WALLRUN_ORE_SEAM_DEMO || demo_ore_seam_crossed) && c.vel.z>0 && dot_vec3(c.vel,demo_last_normal)>1 && wallrun_speed(c.vel)>=min(demo_ore_entry_speed+WALLRUN.jump_boost,CHARACTER_MAX_SPEED)-0.01)
+				demo_geometry_exit=demo_geometry_exit || (demo_entries==1 && demo_wall_ticks>=WALLRUN_ORE_REQUIRED_TICKS && (!WALLRUN_ORE_SEAM_DEMO || demo_ore_seam_crossed) && (!WALLRUN_ORE_REVERSE_DEMO || demo_ore_curve_ticks>=3) && c.vel.z>0 && dot_vec3(c.vel,demo_last_normal)>1 && wallrun_speed(c.vel)>=min(demo_ore_entry_speed+WALLRUN.jump_boost,CHARACTER_MAX_SPEED)-0.01)
 			}
 		} else {
 			demo_geometry_exit=demo_geometry_exit || (c.pos.y> -41 && wallrun_speed(c.vel)<0.2)
@@ -228,7 +233,7 @@ wallrun_demo_geometry :: proc(gc: ^Game_Client, c: Character_State) -> Input_Sta
 		when WALLRUN_GEOMETRY_DEMO==5 { fmt.printf("[Geometry segments] second_during_lock=%v entries=%d\n",demo_segment_early,demo_entries) }
 		fmt.printf("[Geometry demo] ticks=%d route=%d wall_ticks=%d entries=%d exit=%v\n",demo_ticks,WALLRUN_GEOMETRY_DEMO,demo_wall_ticks,demo_entries,demo_geometry_exit)
 		wallrun_demo_report_peers()
-		minimum_wall_ticks:=(WALLRUN_ORE_FAST_DEMO || WALLRUN_ORE_SEAM_DEMO) ? 24 : WALLRUN_GEOMETRY_DEMO==6 ? 3 : 11
+		minimum_wall_ticks:=WALLRUN_GEOMETRY_DEMO==6 ? WALLRUN_ORE_REQUIRED_TICKS : 11
 		client_cleanup(); os.exit(demo_wall_ticks>=minimum_wall_ticks && demo_geometry_exit ? 0 : 1)
 	}
 	base_yaw:f32=0
@@ -242,10 +247,11 @@ wallrun_demo_geometry :: proc(gc: ^Game_Client, c: Character_State) -> Input_Sta
 	when WALLRUN_GEOMETRY_DEMO==5 { jump=jump || (c.wallrun.active && demo_entries==2 && c.wallrun.ticks>=18) }
 	when WALLRUN_GEOMETRY_DEMO==6 {
 		yaw=c.wallrun.active ? PI_F32/2 : PI_F32/2+0.1
+		when WALLRUN_ORE_REVERSE_DEMO { yaw= -PI_F32/2-0.1 }
 		jump=c.wallrun.active && c.wallrun.ticks>=3
 		when WALLRUN_ORE_FAST_DEMO || WALLRUN_ORE_SEAM_DEMO {
 			if c.wallrun.active { yaw=math.atan2(c.vel.y,c.vel.x) }
-			jump=c.wallrun.active && c.wallrun.ticks>=24 && (!WALLRUN_ORE_SEAM_DEMO || demo_ore_seam_crossed)
+			jump=c.wallrun.active && (WALLRUN_ORE_REVERSE_DEMO ? demo_ore_curve_ticks>=3 : c.wallrun.ticks>=24) && (!WALLRUN_ORE_SEAM_DEMO || demo_ore_seam_crossed)
 		}
 		when WALLRUN_ORE_BREAK_DEMO { jump=demo_ore_destroyed_seen && c.wallrun.grace_ticks>0 }
 	}
