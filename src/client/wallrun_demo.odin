@@ -67,6 +67,9 @@ demo_peer_seen, demo_peer_crouched, demo_peer_sliding, demo_peer_pose_smoothed: 
 demo_peer_unsafe_pose: int
 
 wallrun_demo_input :: proc(gc: ^Game_Client) -> Input_State {
+	when WALLRUN_SLIDE_CYCLE_COURSE {
+		if !gc.client_world.prediction.initialized { return {} }
+	}
 	demo_ticks += 1
 	c := gc.client_world.prediction.predicted_char
 	for remote in gc.client_world.remote_entities {
@@ -81,6 +84,7 @@ wallrun_demo_input :: proc(gc: ^Game_Client) -> Input_State {
 		}
 	}
 	when WALLRUN_TUNNEL_DEMO { return wallrun_demo_tunnel(gc,c) }
+	when WALLRUN_SLIDE_CYCLE_COURSE { return wallrun_demo_slide_cycle(gc,c) }
 	when WALLRUN_ORE_CHAIN_DEMO { return wallrun_demo_ore_chain(gc,c) }
 	when WALLRUN_GEOMETRY_DEMO>0 { return wallrun_demo_geometry(gc,c) }
 	if c.slide.active { demo_slide_ticks += 1 }
