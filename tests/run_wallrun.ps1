@@ -1,4 +1,5 @@
 param([switch]$BuildGame, [switch]$Autoplay, [switch]$Tunnel, [switch]$RemoteGaps, [switch]$BendInput, [switch]$BendJump, [switch]$StaleOwner, [switch]$OreBreak, [switch]$OreFast, [switch]$OreSeam, [switch]$OreReverse, [switch]$OreInput,
+    [ValidateSet('NextTick','LastGrace','Expired','Immediate')][string]$OreJumpTiming='NextTick',
     [ValidateSet('None','Angle','Short','Corner','Bend','Segments','Ore')][string]$Geometry='None')
 $ErrorActionPreference = 'Stop'
 if ($Geometry -ne 'None' -and $Tunnel) { throw '-Geometry cannot be combined with -Tunnel' }
@@ -12,6 +13,8 @@ if ($OreFast -and (-not $Autoplay -or $Geometry -ne 'Ore' -or $OreBreak)) { thro
 if ($OreSeam -and ($Geometry -ne 'Ore' -or $OreBreak)) { throw '-OreSeam requires -Geometry Ore and cannot be combined with -OreBreak' }
 if ($OreReverse -and -not $OreSeam) { throw '-OreReverse requires -OreSeam' }
 if ($OreInput -and (-not $Autoplay -or $Geometry -ne 'Ore' -or $OreBreak -or $OreSeam)) { throw '-OreInput requires -Autoplay -Geometry Ore and cannot combine with -OreBreak or -OreSeam' }
+if ($OreJumpTiming -ne 'NextTick' -and -not $OreInput) { throw '-OreJumpTiming requires -OreInput' }
+$OreJumpTimingId=@{NextTick=0;LastGrace=1;Expired=2;Immediate=3}[$OreJumpTiming]
 $GeometryId=@{None=0;Angle=1;Short=2;Corner=3;Bend=4;Segments=5;Ore=6}[$Geometry]
 $Root = Split-Path -Parent $PSScriptRoot
 $OdinRoot = if ($env:ODIN_ROOT) { $env:ODIN_ROOT } else { [Environment]::GetEnvironmentVariable('ODIN_ROOT','User') }
@@ -64,6 +67,7 @@ if ($BuildGame) {
         if ($Target -eq 'client_vk') {
             $AutoFlags += "-define:WALLRUN_AUTOPLAY=$($Autoplay.IsPresent.ToString().ToLower())"
             $AutoFlags += "-define:WALLRUN_ORE_INPUT_DEMO=$($OreInput.IsPresent.ToString().ToLower())"
+            $AutoFlags += "-define:WALLRUN_ORE_JUMP_TIMING=$OreJumpTimingId"
             $AutoFlags += "-define:WALLRUN_REMOTE_GAPS=$($RemoteGaps.IsPresent.ToString().ToLower())"
             $AutoFlags += "-define:WALLRUN_STALE_OWNER=$($StaleOwner.IsPresent.ToString().ToLower())"
             $AutoFlags += "-define:WALLRUN_BEND_INPUT_DEMO=$($BendInput.IsPresent.ToString().ToLower())"

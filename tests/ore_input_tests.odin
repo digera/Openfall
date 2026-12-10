@@ -9,6 +9,7 @@ test_ore_substep_input :: proc(reverse: bool = false) {
 	movement_ore_world.towers[0].base={}; g_towers=&movement_ore_world
 	speeds:=[3]f32{8,18,30}; directions:=[2]f32{1,-1}
 	cases,release_failures,jump_failures,replay_failures:int
+	priority_failures,grace_failures,held_failures,boundary_replay_failures:int
 	for speed in speeds { for direction in directions { for angle_index in 0..<16 {
 		angle:=f32(angle_index)*math.PI/8
 		n:=vec3{math.cos(angle),math.sin(angle),0}; tangent:=vec3{-n.y,n.x,0}*direction
@@ -49,6 +50,9 @@ test_ore_substep_input :: proc(reverse: bool = false) {
 		simulate_character_step(&c,input,SIMULATION_DT)
 		if c.wallrun.active || c.wallrun.grace_ticks!=WALLRUN.grace_ticks || c.wallrun.lock_ticks!=WALLRUN.lock_ticks || c.wallrun.ticks!=before.wallrun.ticks+1 || dot_vec3(c.wallrun.normal,next_n)<0.9999 || wallrun_speed(c.vel-before.vel)>0.002 || wallrun_speed(c.pos-(before.pos+before.vel*SIMULATION_DT))>0.002 || simulate_character_blocked(c.pos) { release_failures+=1 }
 		released:=c; release_input:=input
+		priority_ok,grace_ok,held_ok,boundary_replay_ok:=ore_input_jump_boundaries(before,released,release_input)
+		if !priority_ok { priority_failures+=1 }; if !grace_ok { grace_failures+=1 }; if !held_ok { held_failures+=1 }
+		if !boundary_replay_ok { boundary_replay_failures+=1 }
 		input.jump=true
 		if reverse { input.yaw=entry_input.yaw }
 		simulate_character_step(&c,input,SIMULATION_DT)
@@ -60,23 +64,56 @@ test_ore_substep_input :: proc(reverse: bool = false) {
 	expect(cases==(reverse ? 8 : 88) && release_failures==0,"new outward or reverse input during a curved sweep releases before steering and preserves free travel")
 	expect(jump_failures==0,"substep input release supplies the actual departure normal to the following grace jump")
 	expect(replay_failures==0,"delayed serialized release and grace-jump snapshots replay exact movement, including duplicate and reordered delivery")
+	fmt.printf("[Ore input timing] reverse=%v cases=%d priority_failures=%d grace_failures=%d held_failures=%d replay_failures=%d\n",reverse,cases,priority_failures,grace_failures,held_failures,boundary_replay_failures)
+	expect(priority_failures==0,"a fresh jump takes priority over curved input departure and launches from the opening face")
+	expect(grace_failures==0,"every curved departure grace tick accepts a jump and the first expired tick cannot launch")
+	expect(held_failures==0,"holding jump through a curved input release cannot consume grace or manufacture another press")
+	expect(boundary_replay_failures==0,"all curved grace boundaries replay exact movement and jump buffers after delayed reordered snapshots")
 }
 
-ore_input_replay :: proc(before,released,jumped: Character_State, release_input,jump_input: Input_State) -> bool {
+ore_input_jump_boundaries :: proc(before,released: Character_State, release_input: Input_State) -> (priority_ok,grace_ok,held_ok,replay_ok: bool) {
+	c:=before; input:=release_input; input.jump=true
+	simulate_character_step(&c,input,SIMULATION_DT)
+	priority_ok= !c.wallrun.active && c.wallrun.grace_ticks==0 && c.hop.buffer_ticks==0 && c.wallrun.ticks==before.wallrun.ticks && c.vel.z>0 && dot_vec3(c.wallrun.locked_normal,before.wallrun.normal)>0.9999 && dot_vec3(c.vel,before.wallrun.normal)>0 && !simulate_character_blocked(c.pos)
+	grace_ok=true; replay_ok=true
+	for delay in 1..=int(WALLRUN.grace_ticks)+1 {
+		c=released
+		for _ in 1..<delay { simulate_character_step(&c,{},SIMULATION_DT) }
+		assert(!c.on_ground && !c.wallrun.active,"grace boundary fixture must stay in free flight")
+		baseline:=c; simulate_character_step(&baseline,{},SIMULATION_DT)
+		simulate_character_step(&c,{jump=true},SIMULATION_DT)
+		if delay<=int(WALLRUN.grace_ticks) {
+			if c.wallrun.active || c.wallrun.grace_ticks!=0 || c.hop.buffer_ticks!=0 || c.vel.z<=0 || dot_vec3(c.wallrun.locked_normal,released.wallrun.normal)<0.9999 || dot_vec3(c.vel,released.wallrun.normal)<wallrun_speed(c.vel)*0.5 || abs(wallrun_speed(c.vel)-min(wallrun_speed(released.vel)+WALLRUN.jump_boost,CHARACTER_MAX_SPEED))>0.01 { grace_ok=false }
+		} else if len_vec3(c.pos-baseline.pos)>0.00001 || len_vec3(c.vel-baseline.vel)>0.00001 || c.wallrun.grace_ticks!=0 || c.hop.buffer_ticks!=HOP_GRACE_TICKS+1 { grace_ok=false }
+		if simulate_character_blocked(c.pos) { grace_ok=false }
+		if !ore_input_replay(before,released,c,release_input,Input_State{jump=true},delay) { replay_ok=false }
+	}
+	c=before; c.hop.jump_held=true
+	simulate_character_step(&c,input,SIMULATION_DT)
+	held_ok= !c.wallrun.active && c.wallrun.grace_ticks==WALLRUN.grace_ticks && c.hop.buffer_ticks==0 && dot_vec3(c.wallrun.normal,released.wallrun.normal)>0.9999
+	for _ in 0..<int(WALLRUN.grace_ticks)+1 {
+		simulate_character_step(&c,{jump=true},SIMULATION_DT)
+		if c.wallrun.active || c.vel.z>0 || c.hop.buffer_ticks!=0 || !c.hop.jump_held { held_ok=false }
+	}
+	return
+}
+
+ore_input_replay :: proc(before,released,jumped: Character_State, release_input,jump_input: Input_State, delay: int = 1) -> bool {
 	world:=&movement_wire_world; world^={}; world.local_entity_id=1
 	client_prediction_reconcile(&world.prediction,0,before)
 	client_prediction_step(&world.prediction,1,release_input)
-	client_prediction_step(&world.prediction,2,jump_input)
+	for tick in 2..=delay { client_prediction_step(&world.prediction,u32(tick),{}) }
+	client_prediction_step(&world.prediction,u32(delay+1),jump_input)
 	c:=jumped
-	for tick in 3..=12 {
+	for tick in delay+2..=delay+12 {
 		simulate_character_step(&c,{},SIMULATION_DT)
 		client_prediction_step(&world.prediction,u32(tick),{})
 	}
-	world.local_time=12*f64(SIMULATION_DT)
+	world.local_time=f64(delay+12)*f64(SIMULATION_DT)
 	buffer:[MAX_PACKET_SIZE]u8
-	// Release arrives ten ticks late, then the jump, a duplicate and the
+	// Release arrives late, then the jump (or expired press), a duplicate and the
 	// older release. Both acknowledged states must replay the same outcome.
-	acks:=[4]u32{1,2,2,1}
+	acks:=[4]u32{1,u32(delay+1),u32(delay+1),1}
 	for ack in acks {
 		snapshot:=movement_test_snapshot(ack==1 ? released : jumped,ack)
 		n:=serialize_server_snapshot(&snapshot,buffer[:]); decoded,ok:=deserialize_server_snapshot(buffer[:n])
