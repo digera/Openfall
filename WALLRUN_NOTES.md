@@ -4,7 +4,7 @@
 
 From the repository in PowerShell, run `./tests/play_wallrun_course.ps1`.
 Use `-Section Tunnel`, `-Section Angle`, `-Section Short`, `-Section Corner`,
-`-Section Bend`, or `-Section Segments`
+`-Section Bend`, `-Section Segments`, or `-Section Ore`
 to start at a specific obstacle; the default is `-Section Corridor`.
 It tests and builds the playable Vulkan course, opens a local server on 27126,
 and stops that server when you close the game. Choose a team and click to
@@ -17,6 +17,8 @@ Space after a ground jump does not automatically jump off the wall.
 Releasing movement or pressing against
 travel exits a run. The east section has angled and short walls; the north end
 has corners. Debug lines show movement state, horizontal speed, normal and timers.
+The Ore section starts on a raised platform: sprint north off its end, aim
+slightly toward the core on your left, then press Space while attached.
 
 Automated checks: `./tests/run_wallrun.ps1 -BuildGame -Autoplay`, then
 `./tests/run_wallrun_game.ps1` (optionally `-PacketLoss`). Autoplay is an explicit
@@ -24,7 +26,7 @@ build flag; the playable launcher rebuilds with it disabled. Normal arena builds
 use `./build.ps1 -Target server -Release` and `-Target client_vk -Release`.
 Both ends need the same protocol version (currently 23) and matching course/arena builds.
 For live geometry checks, add `-Geometry Angle`, `-Geometry Short`,
-`-Geometry Corner`, `-Geometry Bend`, or `-Geometry Segments` to the autoplay
+`-Geometry Corner`, `-Geometry Bend`, `-Geometry Segments`, or `-Geometry Ore` to the autoplay
 build command, then run the same smoke runner.
 Add `-BendInput` with `-Autoplay -Geometry Bend` to verify immediate input-driven
 departure at the joined face and the following grace jump in the live client.
@@ -1082,3 +1084,40 @@ Remaining: add a playable ore-core section and a targeted live entry/jump route,
 then exercise tower removal through authoritative snapshots. Distinct ore
 towers still use the fallback plane lock rather than static-solid identity.
 Human visual feel remains unverified for the desktop-access reason in pass 29.
+
+## Pass 38 — playable ore course and curved-contact anticipation
+
+Added the selectable Ore section, with a raised approach platform and a real
+ore tower reduced to its surviving crown and exposed core. Both client and
+server initialize/reset the same opt-in tower data; normal arena towers remain
+unchanged. The manual launcher faces north and the HUD explains the approach.
+The autoplay walks off the platform, attaches airborne, holds three attached
+ticks and jumps outward through the normal input/network/controller paths.
+
+The new traversal exposed a further movement issue: a straight tangent step
+drifts outward on a curved surface, causing a valid core run to drop after two
+ticks. Non-box contacts now anticipate a fraction of the observed normal turn
+before choosing the next velocity tangent. The centralized `curve_lead` defaults
+to half a tick and is compile-time bounded. Speed is preserved, position is never
+repositioned, and swept collision still handles the movement. Actual contact
+normals continue to govern input, jumping and camera bank. Static box faces keep
+their existing tangent handling.
+
+Verification: 641 behavioral checks and 13 invalid-tuning checks passed. The
+playable approach fixture launches correctly; two 24-tick curved-core runs at
+6 and 8 m/s retain attachment, speed and clearance. The eighth serialized replay
+route executes the ore entry/jump with delayed, reordered, missing and duplicate
+snapshots, retaining exact movement on every tick with zero corrections.
+
+Actual Vulkan Ore run with 5% loss: one three-tick attachment at 8.23 m/s and a
+verified outward jump at 9.03 m/s; 0.2% corrections, clean stderr and live
+camera/hull assertions. This is now targeted runtime evidence for ore, in
+addition to the previous collision tests. All normal binaries and package/diff
+checks passed. The opt-in tower initialization hooks exist solely to make this
+movement course reproducible across client/server joins and resets.
+
+Remaining: test destruction arriving through an authoritative tower snapshot.
+Tower node updates are currently applied after owner reconciliation, which may
+replay movement against obsolete collision for that update. Distinct ore towers
+still share the fallback plane identity. Human visual feel remains unverified
+for the desktop-access reason in pass 29.

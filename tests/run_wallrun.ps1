@@ -1,5 +1,5 @@
 param([switch]$BuildGame, [switch]$Autoplay, [switch]$Tunnel, [switch]$RemoteGaps, [switch]$BendInput, [switch]$BendJump, [switch]$StaleOwner,
-    [ValidateSet('None','Angle','Short','Corner','Bend','Segments')][string]$Geometry='None')
+    [ValidateSet('None','Angle','Short','Corner','Bend','Segments','Ore')][string]$Geometry='None')
 $ErrorActionPreference = 'Stop'
 if ($Geometry -ne 'None' -and $Tunnel) { throw '-Geometry cannot be combined with -Tunnel' }
 if ($RemoteGaps -and -not $Autoplay) { throw '-RemoteGaps requires -Autoplay' }
@@ -7,7 +7,7 @@ if ($StaleOwner -and -not $Autoplay) { throw '-StaleOwner requires -Autoplay' }
 if ($BendInput -and (-not $Autoplay -or $Geometry -ne 'Bend')) { throw '-BendInput requires -Autoplay -Geometry Bend' }
 if ($BendJump -and (-not $Autoplay -or $Geometry -ne 'Bend')) { throw '-BendJump requires -Autoplay -Geometry Bend' }
 if ($BendInput -and $BendJump) { throw 'Choose either -BendInput or -BendJump' }
-$GeometryId=@{None=0;Angle=1;Short=2;Corner=3;Bend=4;Segments=5}[$Geometry]
+$GeometryId=@{None=0;Angle=1;Short=2;Corner=3;Bend=4;Segments=5;Ore=6}[$Geometry]
 $Root = Split-Path -Parent $PSScriptRoot
 $OdinRoot = if ($env:ODIN_ROOT) { $env:ODIN_ROOT } else { [Environment]::GetEnvironmentVariable('ODIN_ROOT','User') }
 $Odin = Join-Path $OdinRoot 'odin.exe'

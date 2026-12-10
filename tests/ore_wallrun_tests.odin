@@ -1,6 +1,7 @@
 package main
 
 import "core:math"
+import "core:fmt"
 
 movement_ore_world: Tower_World
 
@@ -60,4 +61,44 @@ test_ore_wallrun :: proc() {
 	normal:=norm_vec3(vec3{1,0,0.5})
 	n=world_surface_normal(center+normal*1.25,center+normal*1.219,CHARACTER_RADIUS_M,true)
 	expect(dot_vec3(n,normal)>0.999 && n.z>WALLRUN.max_normal_z,"actual sloped ore contact keeps its sphere normal and wall-run slope rejection")
+	test_ore_course()
+}
+
+test_ore_course :: proc() {
+	wallrun_course_init()
+	wallrun_ore_course_init(&movement_ore_world)
+	c:=runner(); c.pos=WALLRUN_ORE_SPAWN; c.vel={}; c.on_ground=true
+	wall_ticks,entries:int; previous,launched:bool
+	last_normal:vec3
+	for tick in 1..=180 {
+		input:=Input_State{move_fwd=1,sprint=true,yaw=c.wallrun.active ? math.PI/2 : math.PI/2+0.1,jump=c.wallrun.active && c.wallrun.ticks>=3}
+		simulate_character_step(&c,input_quantize(input),SIMULATION_DT)
+		assert(!simulate_character_blocked(c.pos),"ore course traversal must keep the hull clear")
+		if c.wallrun.active {
+			wall_ticks+=1; last_normal=c.wallrun.normal
+			if !previous { entries+=1 }
+			assert(c.wallrun.surface==0,"ore course must attach to ore rather than the approach platform")
+		}
+		if previous && !c.wallrun.active { launched=launched || (c.vel.z>0 && dot_vec3(c.vel,last_normal)>1) }
+		previous=c.wallrun.active
+	}
+	fmt.printf("[Ore course] entries=%d wall_ticks=%d launched=%v\n",entries,wall_ticks,launched)
+	expect(entries==1 && wall_ticks>=3 && launched,"playable ore approach reaches the core airborne and jumps outward")
+	speeds:=[2]f32{6,8}
+	for speed in speeds {
+		c=runner(); c.pos=movement_ore_world.towers[0].base+vec3{0.934,-0.1,3.19}; c.vel={-0.2,speed,0}
+		attached,clear,kept_speed:=true,true,true
+		pace:f32=0
+		for tick in 0..<24 {
+			before:=c.pos
+			input:=Input_State{move_fwd=1,yaw=math.atan2(c.vel.y,c.vel.x)}
+			simulate_character_step(&c,input_quantize(input),SIMULATION_DT)
+			if tick==0 { pace=wallrun_speed(c.vel) }
+			attached=attached && c.wallrun.active
+			clear=clear && !simulate_character_blocked(c.pos) && len_vec3(c.pos-before)<len_vec3(c.vel)*SIMULATION_DT+0.002
+			kept_speed=kept_speed && abs(wallrun_speed(c.vel)-pace)<0.005
+		}
+		fmt.printf("[Ore curve] speed=%.1f attached=%v clear=%v kept_speed=%v\n",speed,attached,clear,kept_speed)
+		expect(attached && clear && kept_speed,"following a curved ore core keeps contact and momentum without repositioning")
+	}
 }
