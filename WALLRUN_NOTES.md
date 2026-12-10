@@ -26,6 +26,8 @@ Both ends need the same protocol version (currently 23) and matching course/aren
 For live geometry checks, add `-Geometry Angle`, `-Geometry Short`,
 `-Geometry Corner`, `-Geometry Bend`, or `-Geometry Segments` to the autoplay
 build command, then run the same smoke runner.
+Add `-BendInput` with `-Autoplay -Geometry Bend` to verify immediate input-driven
+departure at the joined face and the following grace jump in the live client.
 After a normal corridor autoplay build, `./tests/run_wallrun_game.ps1 -Clients 2 -PacketLoss`
 also checks that both clients observe remote crouch/slide state and stance easing.
 Add `-RemoteGaps` to the autoplay build to withhold remote records for 20 ticks
@@ -920,3 +922,34 @@ Remaining: sustain input rejection still compares against the previous wall
 normal and velocity heading before following a new face. Test outward/reverse
 input exactly as a shallow seam changes those directions. Visual feel remains
 unverified as recorded in pass 29.
+
+## Pass 33 — judge bend input against the current contact
+
+Reproduced a one-tick error in six rotated seam fixtures: outward or reverse
+input was accepted using the previous face/heading, then velocity was steered
+onto the new face before the next tick could reject it. The converse also exists:
+input sustainable on the new face could be rejected by the old one.
+
+Sustained movement now resolves the current contact and its prospective tangent
+before judging input. Rejection preserves the incoming velocity; acceptance
+still projects at unchanged speed. A valid new contact is recorded before
+departure so the grace jump and lock identity correspond to the face actually
+beside the player. Missing/incompatible contacts retain their previous grace
+behavior. No tuning, protocol or unrelated system changes.
+
+Verification: 560 checks passed. Twelve seam fixtures cover both acceptance and
+rejection, outward/reverse input and three world orientations; six follow-up
+grace jumps check outward and forward components against the new face. Existing
+368-case cap, 54-case bend, stress and serialized replay coverage also passes.
+The new opt-in `-BendInput` autoplay identifies the live shallow transition and
+submits input that the old face accepts but the current face rejects. With 5%
+packet loss it observed immediate release after 38 attached ticks at unchanged
+8.022 m/s, then a verified grace jump at 8.822 m/s. Corrections were 0.2%, stderr
+was empty and live hull/camera assertions passed. All normal binaries were
+rebuilt and package checks passed.
+
+Remaining: an active jump press is still handled before sampling this tick's
+wall contact, so a jump exactly on a bend may use the previous face even though
+input-driven departure now uses the present one. Test that ordering while
+preserving a jump at the very last contact tick. Human visual feel remains
+unverified for the desktop-access reason in pass 29.
