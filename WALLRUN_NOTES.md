@@ -3,7 +3,8 @@
 ## Try the course
 
 From the repository in PowerShell, run `./tests/play_wallrun_course.ps1`.
-Use `-Section Tunnel`, `-Section Angle`, `-Section Short`, `-Section Corner`, or `-Section Bend`
+Use `-Section Tunnel`, `-Section Angle`, `-Section Short`, `-Section Corner`,
+`-Section Bend`, or `-Section Segments`
 to start at a specific obstacle; the default is `-Section Corridor`.
 It tests and builds the playable Vulkan course, opens a local server on 27126,
 and stops that server when you close the game. Choose a team and click to
@@ -21,9 +22,10 @@ Automated checks: `./tests/run_wallrun.ps1 -BuildGame -Autoplay`, then
 `./tests/run_wallrun_game.ps1` (optionally `-PacketLoss`). Autoplay is an explicit
 build flag; the playable launcher rebuilds with it disabled. Normal arena builds
 use `./build.ps1 -Target server -Release` and `-Target client_vk -Release`.
-Both ends need the same protocol version and matching course/arena builds.
+Both ends need the same protocol version (currently 23) and matching course/arena builds.
 For live geometry checks, add `-Geometry Angle`, `-Geometry Short`,
-`-Geometry Corner`, or `-Geometry Bend` to the autoplay build command, then run the same smoke runner.
+`-Geometry Corner`, `-Geometry Bend`, or `-Geometry Segments` to the autoplay
+build command, then run the same smoke runner.
 After a normal corridor autoplay build, `./tests/run_wallrun_game.ps1 -Clients 2 -PacketLoss`
 also checks that both clients observe remote crouch/slide state and stance easing.
 Add `-RemoteGaps` to the autoplay build to withhold remote records for 20 ticks
@@ -841,3 +843,42 @@ wall identity. Test whether jumping between separate coplanar short walls is
 incorrectly treated as re-grabbing the departed wall, while preserving lockout
 across connected shallow faces. Native visual assessment remains unavailable as
 recorded in pass 29; numerical camera and live render checks are not a substitute.
+
+## Pass 31 — distinct wall identity and short-segment continuity
+
+Reproduced two lockout errors: a separate coplanar short wall inherited the
+departed wall's lock, while a connected bent face could escape it by moving
+beyond the old plane tolerance. Static contacts now carry a solid index and
+departure records the touching component as a bit mask. Rotated-box separating
+axes distinguish real joins from overlapping axis bounds. Opposite-facing
+contacts remain immediately eligible; floor/ore contacts retain the plane fallback.
+Join tolerance and same-solid corner matching are centralized with validity guards.
+
+The new west Segments course exposed issues missed by the first unit fixture.
+One live attempt dropped the incoming rounded cap; allowing same-solid curvature
+then followed the outgoing cap behind the wall. A trailing radial contact now
+releases when input points away, preserving the forward velocity and grace time.
+Probes select the nearest body sample rather than the first sample in array order,
+so a farther cap cannot override the flat face beside the player. Incoming and
+outgoing end-cap regressions both pass without repositioning the character.
+
+Network changes are required for authoritative replay of the new lock identity:
+protocol 23 carries three additional owner bytes. Worst snapshot size is 1382 of
+1400 bytes; entity capacity remains unchanged. Bounds, mask bits, truncation,
+old-protocol rejection and exact movement-state round trips are tested. The
+optional world-query output only exposes the solid already selected by collision.
+
+Verification: 544 behavioral checks and 12 invalid-tuning checks passed, including
+the existing 51,840-tick stress matrix and five 600-tick serialized routes with
+zero drift/corrections. Actual Vulkan Segments run with 5% loss: two entries,
+second entry during the first wall's lock, 37 attached ticks and a verified
+outward jump at 9.47 m/s; 0.2% corrections. Two corridor clients with 5% loss and
+20-tick remote gaps each completed six entries, four chains, five jumps and 40
+slide ticks; zero unsafe remote poses and 0.3%/0.2% corrections. Stderr and live
+camera assertions passed. All three normal binaries were rebuilt; package checks
+and diff whitespace checks passed.
+
+Remaining: incoming/outgoing rounded-cap coverage is still concentrated on one
+axis and speed. Expand across rotated walls, both directions, grazing offsets
+and high speed; verify that probe sample selection stays stable at those edges.
+Human visual feel remains unverified for the desktop-access reason in pass 29.

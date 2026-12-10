@@ -6,8 +6,8 @@ WALLRUN_COURSE :: #config(WALLRUN_COURSE, false)
 WALLRUN_DEBUG :: #config(WALLRUN_DEBUG, WALLRUN_COURSE)
 WALLRUN_TUNNEL_DEMO :: #config(WALLRUN_TUNNEL_DEMO, false)
 #assert(!WALLRUN_TUNNEL_DEMO || WALLRUN_COURSE)
-WALLRUN_GEOMETRY_DEMO :: #config(WALLRUN_GEOMETRY_DEMO, 0) // 1 angled, 2 short, 3 corner, 4 bend
-#assert(WALLRUN_GEOMETRY_DEMO>=0 && WALLRUN_GEOMETRY_DEMO<=4)
+WALLRUN_GEOMETRY_DEMO :: #config(WALLRUN_GEOMETRY_DEMO, 0) // 1 angled, 2 short, 3 corner, 4 bend, 5 segments
+#assert(WALLRUN_GEOMETRY_DEMO>=0 && WALLRUN_GEOMETRY_DEMO<=5)
 #assert(WALLRUN_GEOMETRY_DEMO==0 || (WALLRUN_COURSE && !WALLRUN_TUNNEL_DEMO))
 
 Wallrun_State :: struct {
@@ -16,6 +16,48 @@ Wallrun_State :: struct {
 	locked_normal: vec3,
 	locked_plane: f32,
 	ticks, lock_ticks, grace_ticks: u8,
+	surface: u8, // static solid index + 1; zero keeps the plane fallback
+	locked_surfaces: u16, // connected solid pieces of the departed wall
+}
+
+#assert(NUM_SOLID_BOXES<=16)
+WALLRUN_SURFACE_BITS :: u16((u32(1)<<NUM_SOLID_BOXES)-1)
+
+wallrun_solids_touch :: proc(a,b: ^World_Box) -> bool {
+	tolerance:=WALLRUN.surface_join_tolerance
+	if abs(a.center.z-b.center.z)>a.half.z+b.half.z+tolerance { return false }
+	ax:=vec3{math.cos(a.yaw),math.sin(a.yaw),0}; ay:=vec3{-ax.y,ax.x,0}
+	bx:=vec3{math.cos(b.yaw),math.sin(b.yaw),0}; by:=vec3{-bx.y,bx.x,0}
+	axes:=[4]vec3{ax,ay,bx,by}
+	d:=b.center-a.center
+	for axis in axes {
+		ra:=a.half.x*abs(dot_vec3(ax,axis))+a.half.y*abs(dot_vec3(ay,axis))
+		rb:=b.half.x*abs(dot_vec3(bx,axis))+b.half.y*abs(dot_vec3(by,axis))
+		if abs(dot_vec3(d,axis))>ra+rb+tolerance { return false }
+	}
+	return true
+}
+
+// Static solids are few, so compute their touching component only on departure.
+// A bit mask makes every subsequent lock test constant-time and replayable.
+wallrun_surface_component :: proc(surface: u8) -> u16 {
+	if surface==0 || int(surface)>NUM_SOLID_BOXES { return 0 }
+	mask:=u16(1)<<uint(surface-1)
+	visited:u16=0
+	for _ in 0..<NUM_SOLID_BOXES {
+		index:= -1
+		for i in 0..<NUM_SOLID_BOXES {
+			bit:=u16(1)<<uint(i)
+			if mask&bit!=0 && visited&bit==0 { index=i; break }
+		}
+		if index<0 { break }
+		visited|=u16(1)<<uint(index)
+		for i in 0..<NUM_SOLID_BOXES {
+			bit:=u16(1)<<uint(i)
+			if mask&bit==0 && wallrun_solids_touch(&world_solid_boxes[index],&world_solid_boxes[i]) { mask|=bit }
+		}
+	}
+	return mask
 }
 
 wallrun_speed :: proc(v: vec3) -> f32 { return math.sqrt(v.x*v.x + v.y*v.y) }
@@ -26,9 +68,10 @@ wallrun_wish :: proc(input: Input_State) -> vec3 {
 
 // Probe the same cylinder samples used for movement. The returned face normal
 // comes from collision geometry, not from camera direction or a guessed axis.
-wallrun_probe :: proc(pos, dir: vec3, reach: f32) -> (normal: vec3, ok: bool) {
+wallrun_probe :: proc(pos, dir: vec3, reach: f32) -> (normal: vec3, surface: u8, ok: bool) {
 	heights := [2]f32{CHARACTER_HEIGHT_M*0.45, CHARACTER_HEIGHT_M*0.88}
 	offsets := [3]f32{0, CHARACTER_RADIUS_M*0.7, -CHARACTER_RADIUS_M*0.7}
+	nearest:f32=2
 	for z in heights {
 		for x in offsets {
 			from := pos + vec3{x, 0, z}
@@ -41,9 +84,12 @@ wallrun_probe :: proc(pos, dir: vec3, reach: f32) -> (normal: vec3, ok: bool) {
 					mid:=(lo+hi)*0.5
 					if world_point_free(lerpv3(from,to,mid),CHARACTER_RADIUS_M,true) { lo=mid } else { hi=mid }
 				}
-				n := world_surface_normal(lerpv3(from,to,lo), lerpv3(from,to,hi), CHARACTER_RADIUS_M, true)
-				if abs(n.z) <= WALLRUN.max_normal_z {
-					return norm_vec3(vec3{n.x, n.y, 0}), true
+				candidate:u8
+				n := world_surface_normal(lerpv3(from,to,lo), lerpv3(from,to,hi), CHARACTER_RADIUS_M, true, &candidate)
+				if abs(n.z) <= WALLRUN.max_normal_z && hi<nearest {
+					// Sample order must not select a farther rounded cap over
+					// the flat face already nearest to another body sample.
+					nearest=hi; normal=norm_vec3(vec3{n.x,n.y,0}); surface=candidate; ok=true
 				}
 			}
 		}
@@ -57,16 +103,37 @@ wallrun_leave :: proc(char: ^Character_State, grace: bool) {
 	w.active = false
 	w.locked_normal = w.normal
 	w.locked_plane = dot_vec3(char.pos, w.normal)
+	w.locked_surfaces = wallrun_surface_component(w.surface)
 	w.lock_ticks = WALLRUN.lock_ticks
 	w.grace_ticks = grace ? WALLRUN.grace_ticks : 0
 }
 
-wallrun_locked :: proc(char: ^Character_State, n: vec3) -> bool {
+wallrun_locked :: proc(char: ^Character_State, n: vec3, surface: u8 = 0) -> bool {
 	w := &char.wallrun
+	if w.lock_ticks==0 { return false }
+	if surface>0 && int(surface)<=NUM_SOLID_BOXES && w.locked_surfaces!=0 {
+		return w.locked_surfaces&(u16(1)<<uint(surface-1))!=0 && dot_vec3(n,w.locked_normal)>=WALLRUN.corner_normal_match
+	}
 	// The plane was recorded in locked_normal's basis. Testing it with a new
 	// normal makes a shallow face change depend on distance from world origin.
-	return w.lock_ticks > 0 && dot_vec3(n, w.locked_normal) > WALLRUN.normal_match &&
-	       abs(dot_vec3(char.pos, w.locked_normal) - w.locked_plane) < WALLRUN.plane_match
+	return dot_vec3(n,w.locked_normal)>WALLRUN.normal_match && abs(dot_vec3(char.pos, w.locked_normal) - w.locked_plane) < WALLRUN.plane_match
+}
+
+wallrun_contact_matches :: proc(w: Wallrun_State,n: vec3,surface: u8,wish: vec3 = {}) -> bool {
+	// A rounded cap and its flat side are one solid surface. Different solids
+	// still use the shallow-bend tolerance, and sharp turns remain rejected.
+	same_solid:=surface>0 && surface==w.surface && int(surface)<=NUM_SOLID_BOXES
+	if same_solid {
+		b:=&world_solid_boxes[int(surface)-1]
+		c,s:=math.cos(b.yaw),math.sin(b.yaw)
+		local_x,local_y:=c*n.x+s*n.y,-s*n.x+c*n.y
+		// A radial end-cap normal has both local components. Straight input
+		// must leave a trailing cap before tangent projection turns it behind
+		// the wall; an incoming cap may still settle onto its flat side.
+		if abs(local_x)>1e-4 && abs(local_y)>1e-4 && dot_vec3(wish,n)>WALLRUN.approach_dot { return false }
+	}
+	threshold:=same_solid ? WALLRUN.corner_normal_match : WALLRUN.normal_match
+	return dot_vec3(n,w.normal)>=threshold
 }
 
 wallrun_jump :: proc(char: ^Character_State) {
@@ -83,12 +150,12 @@ wallrun_jump :: proc(char: ^Character_State) {
 	char.hop.buffer_ticks = 0
 }
 
-wallrun_enter :: proc(char: ^Character_State, input: Input_State, n: vec3) -> bool {
+wallrun_enter :: proc(char: ^Character_State, input: Input_State, n: vec3, surface: u8 = 0) -> bool {
 	w := &char.wallrun
 	pace := wallrun_speed(char.vel)
 	wish := wallrun_wish(input)
 	if char.on_ground || char.dead || char.slide.crouched || pace < WALLRUN.min_speed || len2_vec3(wish) < 0.5 ||
-	   abs(n.z) > WALLRUN.max_normal_z || wallrun_locked(char,n) { return false }
+	   abs(n.z) > WALLRUN.max_normal_z || wallrun_locked(char,n,surface) { return false }
 	heading := vec3{char.vel.x,char.vel.y,0}/pace
 	tangent := heading-n*dot_vec3(heading,n)
 	if dot_vec3(heading,n) > WALLRUN.approach_dot || len_vec3(tangent) < WALLRUN.min_tangent ||
@@ -97,6 +164,7 @@ wallrun_enter :: proc(char: ^Character_State, input: Input_State, n: vec3) -> bo
 	// surviving tangent: inward speed can mask reversal on a steep approach.
 	if dot_vec3(wish,norm_vec3(tangent)) < WALLRUN.reverse_dot { return false }
 	w.active=true; w.normal=n; w.ticks=1; w.grace_ticks=0 // entry is the first attached tick
+	w.surface=surface
 	tangent=norm_vec3(tangent)*min(pace+WALLRUN.entry_boost,CHARACTER_MAX_SPEED)
 	char.vel.x=tangent.x; char.vel.y=tangent.y
 	char.vel.z=max(char.vel.z,-WALLRUN.entry_fall)
@@ -115,9 +183,9 @@ wallrun_tick :: proc(char: ^Character_State, input: Input_State, pressed: bool, 
 	if pressed && w.active { wallrun_jump(char); return }
 	wish := wallrun_wish(input)
 	if w.active {
-		n, contact := wallrun_probe(char.pos, -w.normal, WALLRUN.probe)
+		n, surface, contact := wallrun_probe(char.pos, -w.normal, WALLRUN.probe)
 		heading := norm_vec3(vec3{char.vel.x,char.vel.y,0})
-		if !contact || dot_vec3(n, w.normal) < WALLRUN.normal_match ||
+		if !contact || !wallrun_contact_matches(w^,n,surface,wish) ||
 		   w.ticks >= WALLRUN.max_ticks || len2_vec3(wish) < 0.5 ||
 		   dot_vec3(wish, w.normal) > WALLRUN.leave_input || dot_vec3(wish,heading) < WALLRUN.reverse_dot {
 			wallrun_leave(char, true)
@@ -125,6 +193,7 @@ wallrun_tick :: proc(char: ^Character_State, input: Input_State, pressed: bool, 
 		}
 		w.ticks += 1
 		w.normal = n // follow shallow face changes; the camera eases separately
+		w.surface=surface
 		// A receding face produces no collision to turn us. Follow its tangent
 		// while contact is valid, preserving pace instead of drifting off it.
 		v:=vec3{char.vel.x,char.vel.y,0}
@@ -146,13 +215,14 @@ wallrun_try_contact :: proc(char: ^Character_State, input: Input_State, dt: f32)
 	// approaches before the swept collision has a chance to remove momentum.
 	dirs := [3]vec3{heading, camera_right(input.yaw), -camera_right(input.yaw)}
 	for dir in dirs {
-		n, found := wallrun_probe(char.pos, dir, WALLRUN.probe + pace*dt)
-		if !found || wallrun_locked(char, n) || dot_vec3(heading, n) > WALLRUN.approach_dot { continue }
+		n, _, found := wallrun_probe(char.pos, dir, WALLRUN.probe + pace*dt)
+		if !found || dot_vec3(heading, n) > WALLRUN.approach_dot { continue }
 		tangent := heading - n*dot_vec3(heading, n)
 		if len_vec3(tangent) < WALLRUN.min_tangent || dot_vec3(wish, n) > WALLRUN.leave_input { continue }
 		// Only attach within the short contact probe, never magnetize across a gap.
-		if _, near := wallrun_probe(char.pos, -n, WALLRUN.probe); !near { continue }
-		if wallrun_enter(char,input,n) { return true }
+		near_normal,surface,near:=wallrun_probe(char.pos,-n,WALLRUN.probe)
+		if !near { continue }
+		if wallrun_enter(char,input,near_normal,surface) { return true }
 	}
 	return false
 }
@@ -160,11 +230,12 @@ wallrun_try_contact :: proc(char: ^Character_State, input: Input_State, dt: f32)
 // Locate a contact using exactly the cylinder samples used by blocked().
 // A binary search closes only the free part of a swept substep. Remaining
 // travel slides along the actual face, avoiding stair-stepping on rotated boxes.
-wallrun_collision_normal :: proc(from, blocked: vec3, height: f32) -> vec3 {
+wallrun_collision_normal :: proc(from, blocked: vec3, height: f32, surface: ^u8 = nil) -> vec3 {
+	if surface!=nil { surface^=0 }
 	for sample in CHARACTER_COLLISION_SAMPLES {
 		o:=character_collision_sample(sample,height)
 		if !world_point_free(blocked+o,CHARACTER_RADIUS_M,true) {
-			return world_surface_normal(from+o,blocked+o,CHARACTER_RADIUS_M,true)
+			return world_surface_normal(from+o,blocked+o,CHARACTER_RADIUS_M,true,surface)
 		}
 	}
 	return {}
@@ -187,15 +258,16 @@ character_sweep_xy :: proc(char: ^Character_State, input: Input_State, velocity:
 				mid:=(lo+hi)*0.5
 				if simulate_character_blocked(char.pos+step*mid,height) { hi=mid } else { lo=mid }
 			}
-			n:=wallrun_collision_normal(char.pos+step*lo,char.pos+step*hi,height)
+			surface:u8
+			n:=wallrun_collision_normal(char.pos+step*lo,char.pos+step*hi,height,&surface)
 			char.pos+=step*lo
 			remaining*=1-lo
 			if abs(n.z)>WALLRUN.max_normal_z { char.vel.x=0; char.vel.y=0; break }
 			n=norm_vec3(vec3{n.x,n.y,0})
-			if char.wallrun.active && dot_vec3(n,char.wallrun.normal)<WALLRUN.normal_match {
+			if char.wallrun.active && !wallrun_contact_matches(char.wallrun,n,surface,wallrun_wish(input)) {
 				wallrun_leave(char,true)
 			}
-			if !char.wallrun.active && wallrun_enter(char,input,n) { continue }
+			if !char.wallrun.active && wallrun_enter(char,input,n,surface) { continue }
 			slide:=v-n*min(dot_vec3(v,n),0)
 			if char.wallrun.active && len2_vec3(slide)>1e-6 {
 				slide=norm_vec3(slide)*wallrun_speed(v)
@@ -245,4 +317,6 @@ wallrun_course_init :: proc() {
 	world_solid_boxes[9] = {center={-45,-52.5,4},half={10,0.5,4}}
 	world_solid_boxes[10] = {half={10,0.5,4},yaw=-0.14}
 	world_solid_boxes[10].center=vec3{-35,-52,4}+box_unrot(&world_solid_boxes[10],{10,-0.5,0})
+	world_solid_boxes[11]={center={-46,-64.5,4},half={2,0.5,4}}
+	world_solid_boxes[12]={center={-40,-64.5,4},half={2,0.5,4}}
 }

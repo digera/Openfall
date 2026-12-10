@@ -193,7 +193,8 @@ box_exit_depth :: proc(b: ^World_Box, p: vec3, pad: f32) -> vec3 {
 
 // Outward normal of the surface something just ran into: `from` is the last
 // point that passed world_point_free, `blocked` the first one that didn't.
-world_surface_normal :: proc(from, blocked: vec3, pad: f32, round_xy: bool = false) -> vec3 {
+world_surface_normal :: proc(from, blocked: vec3, pad: f32, round_xy: bool = false, solid_id: ^u8 = nil) -> vec3 {
+	if solid_id!=nil { solid_id^=0 } // zero denotes floor/ore/unknown geometry
 	// Ore first, from the occupied cell face, so a spell that glances off a
 	// tower leaves along the rock it actually hit.
 	if g_towers != nil {
@@ -208,6 +209,7 @@ world_surface_normal :: proc(from, blocked: vec3, pad: f32, round_xy: bool = fal
 		if !box_contains(b, blocked, pad, round_xy) {
 			continue
 		}
+		if solid_id!=nil { solid_id^=u8(i+1) }
 		l := box_local(b, blocked)
 		depth := vec3{
 			(b.half.x + pad) - abs(l.x),
@@ -381,6 +383,7 @@ team_spawn_position :: proc(team: Team_ID, slot: int) -> vec3 {
 	when WALLRUN_GEOMETRY_DEMO==2 { return {39.3,-55.2,WORLD_FLOOR_Z} }
 	when WALLRUN_GEOMETRY_DEMO==3 { return {71.05,-46,WORLD_FLOOR_Z} }
 	when WALLRUN_GEOMETRY_DEMO==4 { return {-41,-51.7,WORLD_FLOOR_Z} }
+	when WALLRUN_GEOMETRY_DEMO==5 { return {-47.5,-63.7,WORLD_FLOOR_Z} }
 	when WALLRUN_COURSE { return {-3, -72.8, WORLD_FLOOR_Z} }
 	if team == .None || team == .Spectator {
 		return {0, 0, WORLD_FLOOR_Z}

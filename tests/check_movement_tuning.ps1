@@ -15,6 +15,8 @@ $cases=@(
     @{Name='zero-probe';Block='WALLRUN';Field='probe';Value='0'},
     @{Name='floor-entry';Block='WALLRUN';Field='max_normal_z';Value='1'},
     @{Name='lock-disabled';Block='WALLRUN';Field='normal_match';Value='1'},
+    @{Name='invalid-corner-match';Block='WALLRUN';Field='corner_normal_match';Value='0'},
+    @{Name='negative-surface-gap';Block='WALLRUN';Field='surface_join_tolerance';Value='-0.1'},
     @{Name='tilt-diverge';Block='WALLRUN';Field='tilt_rate';Value='-1'},
     @{Name='slide-loss';Block='SLIDE';Field='entry_boost';Value='-0.1'},
     @{Name='slide-accelerate';Block='SLIDE';Field='drag';Value='-1'},

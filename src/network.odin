@@ -34,7 +34,7 @@ import "core:strconv"
 // two towers that changed this tick so cover you are standing in does not
 // wait on the HUD packet.
 
-PROTOCOL_VERSION :: u8(22)  // Crouch input, stance flags and owner slide state
+PROTOCOL_VERSION :: u8(23)  // Owner wall contact identity and connected-surface lock mask
 MAX_PACKET_SIZE  :: 1400
 
 Packet_Type :: enum u8 {
@@ -355,6 +355,7 @@ bw_wallrun :: proc(w: ^Byte_Writer, v: Wallrun_State) {
 	bw_f32(w, v.normal.x); bw_f32(w, v.normal.y)
 	bw_f32(w, v.locked_normal.x); bw_f32(w, v.locked_normal.y)
 	bw_f32(w, v.locked_plane)
+	bw_u8(w,v.surface); bw_u16(w,v.locked_surfaces)
 }
 
 bw_slide :: proc(w: ^Byte_Writer, s: Slide_State) {
@@ -375,6 +376,8 @@ br_wallrun :: proc(r: ^Byte_Reader) -> (v: Wallrun_State) {
 	v.normal.x = br_f32(r); v.normal.y = br_f32(r)
 	v.locked_normal.x = br_f32(r); v.locked_normal.y = br_f32(r)
 	v.locked_plane = br_f32(r)
+	v.surface=br_u8(r); v.locked_surfaces=br_u16(r)
+	if int(v.surface)>NUM_SOLID_BOXES || v.locked_surfaces&~WALLRUN_SURFACE_BITS!=0 { r.ok=false }
 	return
 }
 
@@ -805,7 +808,7 @@ deserialize_server_welcome :: proc(buffer: []u8) -> (packet: Server_Welcome_Pack
 // crowded fight where it matters most. Spelling the budget out as constants
 // rather than a comment means adding a field to a snapshot record breaks the
 // build here instead of breaking the game at sixteen players.
-WALLRUN_WIRE_BYTES :: 24 // active, three timers, two XY normals and locked plane
+WALLRUN_WIRE_BYTES :: 27 // active/timers, XY normals, plane, contact id and connected-solid mask
 SLIDE_WIRE_BYTES :: 3 // stance/edge flags, duration and boost cooldown
 SNAPSHOT_HEADER_BYTES :: 2 + 4 + 4 + 1 + WALLRUN_WIRE_BYTES + SLIDE_WIRE_BYTES + 9
 SNAPSHOT_ENTITY_BYTES :: 1 + 12 + 12 + 2 + 2 + 1 + 2 + 2 + 2 + 1 + 1 + 2 + 4
