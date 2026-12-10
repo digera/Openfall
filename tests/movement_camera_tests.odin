@@ -37,6 +37,7 @@ test_movement_camera :: proc() {
 	test_combined_camera_bank()
 	test_camera_corner_clearance()
 	test_camera_ore_clearance()
+	test_camera_floor_clearance()
 }
 
 test_combined_camera_bank :: proc() {

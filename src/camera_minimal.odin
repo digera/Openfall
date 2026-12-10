@@ -116,6 +116,30 @@ camera_ore_interval :: proc(world:^Tower_World, from,to:vec3, pad:f32) -> (enter
 	return
 }
 
+camera_floor_gap :: proc(from,to:vec3, pad:f32) -> (enter,leave:f32, hit:bool) {
+	// Floors are a union of inward-padded boxes. Find the end of connected
+	// coverage from the anchor, not merely the exit of its first floor box.
+	intervals:[NUM_FLOOR_BOXES]struct { enter,leave:f32 }
+	for &box,index in world_floor_boxes {
+		a,b,ok:=camera_box_interval(&box,from,to,-pad)
+		intervals[index]=ok ? {a,b} : {2,0}
+	}
+	covered:f32
+	for _ in 0..<NUM_FLOOR_BOXES {
+		previous:=covered
+		for span in intervals {
+			if span.enter<=covered { covered=max(covered,span.leave) }
+		}
+		if covered>=1 { return 1,1,false }
+		if covered==previous { break }
+	}
+	next:f32=1
+	for span in intervals {
+		if span.enter>covered { next=min(next,span.enter) }
+	}
+	return covered,next,true
+}
+
 camera_safe_eye :: proc(c: Character_State, desired: vec3) -> vec3 {
 	// Start at a point already checked by the physical hull, rather than a
 	// potentially displaced render position. Sweep the whole segment: its far
@@ -133,8 +157,10 @@ camera_safe_eye :: proc(c: Character_State, desired: vec3) -> vec3 {
 	}
 	if g_towers!=nil {
 		enter,leave,hit:=camera_ore_interval(g_towers,anchor,desired,MOVEMENT_CAMERA.clearance)
-		if hit && enter<nearest { target=anchor+(desired-anchor)*((enter+leave)*0.5) }
+		if hit && enter<nearest { nearest=enter; target=anchor+(desired-anchor)*((enter+leave)*0.5) }
 	}
+	enter,leave,hit:=camera_floor_gap(anchor,desired,MOVEMENT_CAMERA.clearance)
+	if hit && enter<nearest { target=anchor+(desired-anchor)*((enter+leave)*0.5) }
 	delta:=target-anchor
 	steps:=max(int(math.ceil(len_vec3(delta)/MOVEMENT_CAMERA.clearance)),1)
 	last:=anchor
