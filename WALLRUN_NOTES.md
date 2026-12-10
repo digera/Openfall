@@ -479,3 +479,28 @@ Remaining: measure actual run duration from first attachment through timeout,
 rather than only setting a timer to its limit in a fixture. Review tick counting
 against slide duration, lockout and jump-buffer boundaries. Refresh normal
 executables again after the next mechanics pass.
+
+## Pass 18 — exact run duration and tuning guards
+
+Issue: entry simulated an attached tick while leaving its timer at zero, making
+a configured 120-tick run last 121 ticks. The end-to-end duration regression
+failed even though the previous timer-at-limit fixture passed.
+
+Changes: entry counts as attached tick one. Slide duration already counted its
+entry correctly and remains unchanged. Add compile-time guards for invalid
+duration, jump fraction, gravity, stance dimensions and camera clearance so
+central tuning cannot silently introduce division by zero or invalid geometry.
+
+Verification: 290 checks passed. A natural run now lasts exactly 120 ticks and
+then grants lock/grace; a slide lasts exactly 90. The existing exact buffer,
+lockout and grace-boundary tests still pass. Temporary invalid tuning builds
+rejected zero duration and a jump-out fraction of 1.1, then restored the staged
+configuration. Live graphical course with 5% loss completed five entries/four
+airborne chains/four wall jumps, including the angled wall, with 0.2% corrections
+and no stderr or camera failure.
+
+All three normal executables were refreshed. A 30-second arena network run
+completed 1,796 predictions, 0.1% corrections and 300 tower comparisons with zero
+drift; no stderr. Remaining: live tests still mostly use one local client.
+Exercise remote crouch/slide state and movement while two clients share the
+course, and keep human visual validation marked as pending.

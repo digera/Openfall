@@ -61,4 +61,20 @@ test_wall_entry_buffer :: proc() {
 			expect(wallrun_enter(&c,i,new_normal),"separate parallel face remains eligible after translating the same setup")
 		}
 	}
+	test_map(); c=runner(); i={move_fwd=1,yaw=-0.1}
+	attached_ticks:=0
+	for _ in 0..<int(WALLRUN.max_ticks)+1 {
+		simulate_character_step(&c,i,SIMULATION_DT)
+		if c.wallrun.active { attached_ticks+=1 }
+	}
+	expect(attached_ticks==int(WALLRUN.max_ticks),"wall-run duration counts the first attached tick and matches configured limit")
+	expect(!c.wallrun.active && c.wallrun.grace_ticks>0 && c.wallrun.lock_ticks>0,"natural timeout leaves with grace and face lock")
+	test_map(); world_solid_boxes[0].center.y=-20
+	c=runner(); c.pos={0,0,0}; c.vel={12,0,0}; c.on_ground=true; i={move_fwd=1,crouch=true}
+	slide_ticks:=0
+	for _ in 0..<int(SLIDE.max_ticks)+1 {
+		simulate_character_step(&c,i,SIMULATION_DT)
+		if c.slide.active { slide_ticks+=1 }
+	}
+	expect(slide_ticks==int(SLIDE.max_ticks) && c.slide.crouched,"slide duration also counts exactly the configured number of active ticks")
 }
