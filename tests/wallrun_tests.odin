@@ -258,6 +258,7 @@ main :: proc() {
 	test_remote_movement()
 	test_movement_camera()
 	test_wall_contact_corrections()
+	test_wall_slide_cycles()
 	test_movement_stress()
 	test_wall_bends()
 	test_wall_identity()

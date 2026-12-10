@@ -1921,3 +1921,43 @@ Remaining: sustained wall-jump-to-slide routes under simultaneous jump/crouch
 input and genuine collision changes still deserve broader physical/replay
 coverage. Continue feel and edge-case passes. Native visual feel remains
 unverified because desktop activation is denied.
+
+## Pass 59 — sustained wall-jump, slide and buffered-hop routes
+
+Remaining from pass 58: individual slide/wall transitions were covered, but
+longer physical loops with simultaneous jump/crouch and held landing input
+needed stronger coverage. Added 192 routes spanning 16 wall orientations,
+both travel directions, 8/18/30 m/s and ordinary versus buffered-hop landings.
+After initial setup, every route moves only through normal simulation/input;
+there are no intermediate body teleports or velocity edits.
+
+Each route must complete exactly four wall entries, four wall jumps, four
+ordinary landings, four slides and three slide jumps. The buffered variant
+also presses jump up to three ticks before each initial landing, verifies
+exactly four immediate landing hops, then holds jump through the following
+landing and early slide. Held input must not generate another hop. Wall jumps
+press crouch simultaneously; the follow-on ground slide retains that held
+crouch request. Collision-safe body and gameplay-eye checks run every tick.
+
+Speed assertions check the exact configured capped wall-entry, wall-jump and
+slide-entry boosts, unchanged slide-jump/landing-hop momentum, and the expected
+drag on every ordinary slide tick. These distinguish preserving momentum from
+accidentally adding repeated boosts. All routes also send full serialized
+snapshots through delayed, missing, duplicate and reordered delivery, verify
+that each transport condition actually occurred, and require exact position,
+velocity, wall/lock state, jump timers and stance with zero corrections.
+
+All 192 routes pass with zero route, momentum or replay failures. All 776
+movement checks and the server input-loss test pass. Rebuilt and ran the actual
+two-client Vulkan corridor with 5% loss and deliberate remote gaps. Each client
+completed 92 wall ticks, six entries, four chains, five jumps and 40 slide ticks;
+remote crouch/slide and smoothed poses were observed with no unsafe pose. Each
+lost 49 remote samples, with 45/46 capped extrapolation ticks respectively, and
+reported 0.2% prediction corrections. Camera/hull checks passed and client/
+server stderr was empty. Staged diff checks passed. This pass changes tests
+only; production code and tuning remain as verified in pass 58.
+
+Remaining: make the sustained loop an explicit playable/live autoplay course,
+including the buffered-hop variant, so these exact longer transitions can be
+inspected through networked rendering. Native visual feel remains unverified
+because desktop activation is denied.
