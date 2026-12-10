@@ -18,6 +18,8 @@ $cases=@(
     @{Name='invalid-corner-match';Block='WALLRUN';Field='corner_normal_match';Value='0'},
     @{Name='negative-surface-gap';Block='WALLRUN';Field='surface_join_tolerance';Value='-0.1'},
     @{Name='excessive-curve-lead';Block='WALLRUN';Field='curve_lead';Value='1.1'},
+    @{Name='zero-curve-step';Block='WALLRUN';Field='curve_step';Value='0'},
+    @{Name='excessive-curve-step';Block='WALLRUN';Field='curve_step';Value='0.31'},
     @{Name='tilt-diverge';Block='WALLRUN';Field='tilt_rate';Value='-1'},
     @{Name='slide-loss';Block='SLIDE';Field='entry_boost';Value='-0.1'},
     @{Name='slide-accelerate';Block='SLIDE';Field='drag';Value='-1'},

@@ -1192,3 +1192,43 @@ Remaining: retry native visual inspection, which has not been available since
 the desktop-access failure in pass 29. Numerical and live state checks establish
 movement invariants but cannot establish the subjective camera/movement feel.
 Continue geometry edge coverage if desktop access remains unavailable.
+
+## Pass 41 — short swept steps around fast curved walls
+
+Reproduced: the exposed core lost contact at 18 m/s because a full tick turned
+farther than the ordinary face-continuity tolerance. At 30 m/s a straight
+tangent step could also drift beyond the short contact probe. A larger normal
+tolerance and extra turn anticipation did not hold across orientations; those
+experiments were discarded. Attachment reach and face tolerance remain unchanged.
+
+Active ore runs now split XY travel into at most 0.10 m swept steps, configured
+by WALLRUN.curve_step. Between steps the controller samples the same tower,
+follows its actual normal and preserves speed using existing curvature lead.
+Loss of contact exits with ordinary grace. Timers and gravity still advance once
+per simulation tick. All movement remains collision swept, with no positional
+correction. Static walls retain their previous sweep path. No wire layout or
+unrelated systems changed.
+
+Verification: 662 checks passed. A 224-case matrix covers 16 starting directions,
+both travel directions and seven speeds from 4 to 30 m/s for all 120 attached
+ticks (26,880 ticks total). It checks clear hulls, velocity, minimum real travel,
+no excess displacement, continuous attachment and exact wall timers. Nine
+600-tick serialized routes replay exactly; the new capped-speed ore route holds
+24 wall ticks and jumps outward under delayed/reordered/lost/duplicate packets.
+All 15 invalid-config cases were rejected, including zero/oversized curve steps.
+
+Actual Vulkan ore course with 5% packet loss passed: 8.23 m/s entry, 9.03 m/s
+outward jump, three attached ticks, 0.2% corrections and clean stderr/camera/hull
+checks. This run exercises the shorter sweeps at ordinary entry speed. Normal
+server, Vulkan and headless clients rebuilt; package and diff checks passed.
+
+Native visual inspection was retried through the computer-use skill. Capture
+showed no usable game view, and activation failed twice (with refreshed window
+selection) with GetCursorPos Access is denied, 0x80070005. The owned playable
+client was deliberately terminated; its launcher reported exit -1 and cleaned
+up its server. Both stderr files were empty. No visual-feel claim is made.
+
+Remaining: exercise capped-speed curved traversal in the actual networked
+Vulkan game; it currently has automated geometry/replay coverage while the live
+ore route enters at ordinary sprint speed. Also inspect entry during a collision
+substep and transitions from ore to nearby static geometry.
