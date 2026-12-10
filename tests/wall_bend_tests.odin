@@ -50,6 +50,11 @@ test_wall_bend_input :: proc() {
 			assert(dot_vec3(wish,n)<WALLRUN.leave_input && dot_vec3(wish,next_forward)>WALLRUN.reverse_dot,"new face makes the same wish sustainable")
 		}
 		before_pos,before_vel:=c.pos,c.vel
+		jump:=c
+		wallrun_tick(&jump,input,true,SIMULATION_DT)
+		jump_speed:=min(wallrun_speed(before_vel)+WALLRUN.jump_boost,CHARACTER_MAX_SPEED)
+		expect(!jump.wallrun.active && jump.wallrun.grace_ticks==0 && jump.pos==before_pos && abs(wallrun_speed(jump.vel)-jump_speed)<0.005 && abs(dot_vec3(jump.vel,next_side)/jump_speed-WALLRUN.jump_out)<0.005 && jump.vel.z>=WALLRUN.jump_up,"jump on a bend uses the current face before input can reject the run")
+		expect(jump.wallrun.surface==2 && dot_vec3(jump.wallrun.locked_normal,next_side)>0.999 && jump.wallrun.locked_surfaces==3,"bend jump locks the current connected face rather than the previous sample")
 		wallrun_tick(&c,input,false,SIMULATION_DT)
 		passed:=c.pos==before_pos && dot_vec3(c.wallrun.normal,next_side)>0.999 && c.wallrun.surface==2
 		if kind<2 { passed=passed && !c.wallrun.active && c.wallrun.grace_ticks==WALLRUN.grace_ticks && c.vel==before_vel }
@@ -61,6 +66,12 @@ test_wall_bend_input :: proc() {
 		}
 	} }
 	expect(failures==0,"current wall face governs input rejection and acceptance before steering momentum")
+	test_map()
+	c:=runner(); c.pos={0,10,6}; c.vel={12,0,0}
+	c.wallrun={active=true,normal={0,1,0},surface=1,ticks=WALLRUN.max_ticks}
+	before:=c.pos
+	wallrun_tick(&c,{},true,SIMULATION_DT)
+	expect(!c.wallrun.active && c.pos==before && c.vel.z>=WALLRUN.jump_up && c.vel.x>0 && c.vel.y>0 && c.wallrun.grace_ticks==0,"jump keeps last contact when the wall disappears on the timeout tick even without movement input")
 }
 
 test_wall_bend_case :: proc(base,bend,speed:f32) {

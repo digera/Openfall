@@ -205,12 +205,17 @@ wallrun_tick :: proc(char: ^Character_State, input: Input_State, pressed: bool, 
 	w := &char.wallrun
 	if char.on_ground || char.dead { w^ = {}; return }
 	if w.lock_ticks > 0 { w.lock_ticks -= 1 }
-	if pressed && w.active { wallrun_jump(char); return }
 	wish := wallrun_wish(input)
 	if w.active {
 		n, surface, contact := wallrun_probe(char.pos, -w.normal, WALLRUN.probe)
 		n=wallrun_face_normal(char.pos,n,wish,surface)
-		if !contact || !wallrun_contact_matches(w^,n,surface,wish) {
+		valid:=contact && wallrun_contact_matches(w^,n,surface,wish)
+		if valid { w.normal=n; w.surface=surface }
+		// Jump uses a fresh compatible face when one exists. If contact just
+		// vanished, keep the last valid launch instead of losing the press.
+		// It still takes priority over input rejection and duration expiry.
+		if pressed { wallrun_jump(char); return }
+		if !valid {
 			wallrun_leave(char, true)
 			return
 		}
@@ -218,8 +223,6 @@ wallrun_tick :: proc(char: ^Character_State, input: Input_State, pressed: bool, 
 		// rotate momentum for one tick; grace jumps still use this real contact.
 		v:=vec3{char.vel.x,char.vel.y,0}
 		heading:=norm_vec3(v-n*dot_vec3(v,n))
-		w.normal=n
-		w.surface=surface
 		if w.ticks>=WALLRUN.max_ticks || len2_vec3(wish)<0.5 ||
 		   dot_vec3(wish,n)>WALLRUN.leave_input || dot_vec3(wish,heading)<WALLRUN.reverse_dot {
 			wallrun_leave(char,true)
