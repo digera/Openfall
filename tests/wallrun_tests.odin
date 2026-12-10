@@ -94,5 +94,47 @@ main :: proc() {
 	expect(size == SNAPSHOT_HEADER_BYTES, "snapshot byte accounting stays exact")
 	for n in 0..<size { _,valid:=deserialize_server_snapshot(buf[:n]); expect(!valid,"truncated snapshot rejected") }
 	expect(wallrun_roll_target(w,0) < 0, "camera banks away from left wall")
+	test_map()
+	c=runner(); c.pos.y=-0.99; c.vel={20,-20,0}; i={move_fwd=1,yaw=-math.PI/4}
+	before=wallrun_speed(c.vel)
+	simulate_character_step(&c,i,SIMULATION_DT)
+	expect(c.wallrun.active, "fast approach attaches at swept contact")
+	expect(wallrun_speed(c.vel)>=before && !simulate_character_blocked(c.pos), "fast entry preserves speed without penetration")
+	// Rotated walls at both handednesses and several incoming speeds.
+	angles := [5]f32{-0.7,-0.3,0.0,0.3,0.7}
+	speeds := [3]f32{5,15,29}
+	for angle in angles {
+		for speed in speeds {
+			test_map()
+			b:=&world_solid_boxes[0]; b.center={0,0,10}; b.yaw=angle
+			n:=box_unrot(b,{0,1,0}); tangent:=box_unrot(b,{1,0,0})
+			c=runner(); c.pos=n*(0.5+CHARACTER_RADIUS_M+abs(n.x)*CHARACTER_RADIUS_M*0.7+0.06); c.pos.z=6
+			c.vel=(tangent-n*0.1)*speed; i={move_fwd=1,yaw=angle-0.1}
+			before=wallrun_speed(c.vel)
+			start:=c.pos
+			for _ in 0..<30 { simulate_character_step(&c,i,SIMULATION_DT) }
+			expect(c.wallrun.active && !simulate_character_blocked(c.pos), "rotated-wall run remains attached and outside geometry")
+			expect(wallrun_speed(c.vel)>=before-0.001, "rotated-wall run preserves speed")
+			expect(dot_vec3(c.pos-start,tangent)>speed*0.5*0.95,"rotated-wall position advances without collision jitter")
+		}
+	}
+	// A physical chain: no position/velocity edits between the two wall entries.
+	test_map(); world_solid_boxes[1]={center={0,2,10},half={100,0.5,10}}
+	c=runner(); i={move_fwd=1,yaw=-0.1}
+	simulate_character_step(&c,i,SIMULATION_DT)
+	i.jump=true; simulate_character_step(&c,i,SIMULATION_DT)
+	i.jump=false; i.yaw=0.5
+	chained:=false; grounded:=false
+	for _ in 0..<90 {
+		simulate_character_step(&c,i,SIMULATION_DT)
+		grounded=grounded || c.on_ground
+		if c.wallrun.active && c.wallrun.normal.y < -0.99 { chained=true; break }
+	}
+	expect(chained && !grounded, "wall jump physically chains to opposite wall without landing")
+	// A corner must stop an impossible head-on path safely, not teleport through it.
+	test_map(); world_solid_boxes[1]={center={4,0,10},half={0.5,10,10}}
+	c=runner(); i={move_fwd=1,yaw=-0.1}
+	for _ in 0..<60 { simulate_character_step(&c,i,SIMULATION_DT); assert(!simulate_character_blocked(c.pos),"corner penetration") }
+	expect(c.pos.x < 3.5 && !c.wallrun.active,"inside corner terminates obstructed run without clipping")
 	fmt.printf("WALLRUN: %d checks passed\n",checks)
 }
