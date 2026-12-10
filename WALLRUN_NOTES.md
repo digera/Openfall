@@ -28,6 +28,8 @@ For live geometry checks, add `-Geometry Angle`, `-Geometry Short`,
 build command, then run the same smoke runner.
 Add `-BendInput` with `-Autoplay -Geometry Bend` to verify immediate input-driven
 departure at the joined face and the following grace jump in the live client.
+Use `-BendJump` instead to press jump exactly when the contact changes; the two
+bend action flags are mutually exclusive.
 After a normal corridor autoplay build, `./tests/run_wallrun_game.ps1 -Clients 2 -PacketLoss`
 also checks that both clients observe remote crouch/slide state and stance easing.
 Add `-RemoteGaps` to the autoplay build to withhold remote records for 20 ticks
@@ -953,3 +955,32 @@ wall contact, so a jump exactly on a bend may use the previous face even though
 input-driven departure now uses the present one. Test that ordering while
 preserving a jump at the very last contact tick. Human visual feel remains
 unverified for the desktop-access reason in pass 29.
+
+## Pass 34 — sample the current wall before an active jump
+
+Reproduced: a jump on a shallow face transition still launched against the old
+normal, giving the wrong outward/forward split even though total speed survived.
+Active jump handling now samples the contact first and updates a compatible
+face before launching. If contact has vanished or become incompatible, the last
+valid wall still supplies the jump. A press retains priority over timeout and
+outward/reverse/no-movement input; this avoids losing a last-contact jump.
+
+Verification: 585 checks passed. Twelve rotated bend/input cases check exact
+outward fraction, speed boost, upward launch, unchanged position and the new
+connected-face lock. A missing-contact case also jumps on the timeout tick with
+no movement input. Existing grace, chaining, stress, geometry and wire replay
+coverage remains green.
+
+The new `-BendJump` autoplay presses jump at the detected live face transition.
+With 5% loss the Vulkan client used the current face, launched immediately at
+8.822 m/s after 38 attached ticks, and recorded 0.3% corrections. The refactored
+shared action harness also reran `-BendInput`: immediate speed-preserving release
+and grace jump passed, with 0.2% corrections. Both runs had clean stderr and
+passed live hull/camera checks. All normal binaries and package checks passed.
+Only movement ordering, its tests and opt-in verification harness changed.
+
+Remaining: the exact seam input and jump routes now have live checks, but the
+serialized deterministic replay suite still exercises the ordinary bend route.
+Replay both new action sequences through delayed, reordered and missing owner
+snapshots to check the contact/lock state at the transition. Human visual feel
+remains unverified for the desktop-access reason in pass 29.

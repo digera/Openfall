@@ -13,10 +13,12 @@ WALLRUN_REMOTE_GAPS :: #config(WALLRUN_REMOTE_GAPS, false)
 #assert(!WALLRUN_REMOTE_GAPS || WALLRUN_AUTOPLAY)
 WALLRUN_BEND_INPUT_DEMO :: #config(WALLRUN_BEND_INPUT_DEMO,false)
 #assert(!WALLRUN_BEND_INPUT_DEMO || (WALLRUN_AUTOPLAY && WALLRUN_GEOMETRY_DEMO==4))
-demo_bend_input_tick: int
+WALLRUN_BEND_JUMP_DEMO :: #config(WALLRUN_BEND_JUMP_DEMO,false)
+#assert(!WALLRUN_BEND_JUMP_DEMO || (WALLRUN_AUTOPLAY && WALLRUN_GEOMETRY_DEMO==4 && !WALLRUN_BEND_INPUT_DEMO))
+demo_bend_action_tick: int
 demo_bend_input_released: bool
-demo_bend_input_normal: vec3
-demo_bend_input_speed: f32
+demo_bend_action_normal: vec3
+demo_bend_action_speed: f32
 demo_peer_dropped, demo_peer_extrap_ticks: int
 demo_ticks: int
 demo_wall_ticks: int
@@ -111,16 +113,25 @@ wallrun_demo_geometry :: proc(gc: ^Game_Client, c: Character_State) -> Input_Sta
 		assert(!simulate_character_blocked(c.pos,character_height(c)),"geometry demo physical hull penetrated")
 	}
 	when WALLRUN_BEND_INPUT_DEMO {
-		if demo_bend_input_tick>0 && demo_ticks>demo_bend_input_tick && !demo_bend_input_released {
+		if demo_bend_action_tick>0 && demo_ticks>demo_bend_action_tick && !demo_bend_input_released {
 			assert(!c.wallrun.active && c.wallrun.grace_ticks>0,"new-face outward input must release on its first tick")
-			assert(wallrun_speed(c.vel)>=demo_bend_input_speed-0.01,"new-face release must preserve speed")
-			assert(dot_vec3(c.wallrun.normal,demo_bend_input_normal)>0.999,"grace must retain the present contact normal")
+			assert(wallrun_speed(c.vel)>=demo_bend_action_speed-0.01,"new-face release must preserve speed")
+			assert(dot_vec3(c.wallrun.normal,demo_bend_action_normal)>0.999,"grace must retain the present contact normal")
 			demo_bend_input_released=true
 		}
-		if demo_bend_input_released && demo_ticks>demo_bend_input_tick+1 && !demo_geometry_exit {
-			assert(!c.wallrun.active && c.wallrun.grace_ticks==0 && c.vel.z>0 && dot_vec3(c.vel,demo_bend_input_normal)>1,"new-face departure must permit an outward grace jump")
+		if demo_bend_input_released && demo_ticks>demo_bend_action_tick+1 && !demo_geometry_exit {
+			assert(!c.wallrun.active && c.wallrun.grace_ticks==0 && c.vel.z>0 && dot_vec3(c.vel,demo_bend_action_normal)>1,"new-face departure must permit an outward grace jump")
 			demo_geometry_exit=true
 			fmt.printf("[Bend input] immediate_release=true grace_jump=true speed=%.3f\n",wallrun_speed(c.vel))
+		}
+	}
+	when WALLRUN_BEND_JUMP_DEMO {
+		if demo_bend_action_tick>0 && demo_ticks>demo_bend_action_tick && !demo_geometry_exit {
+			assert(!c.wallrun.active && c.wallrun.grace_ticks==0 && c.vel.z>0,"jump on the face transition must launch immediately")
+			assert(dot_vec3(c.wallrun.locked_normal,demo_bend_action_normal)>0.999,"bend jump must lock the present face")
+			assert(dot_vec3(c.vel,demo_bend_action_normal)>1 && wallrun_speed(c.vel)>=demo_bend_action_speed+WALLRUN.jump_boost-0.01,"bend jump must carry momentum outward")
+			demo_geometry_exit=true
+			fmt.printf("[Bend jump] current_face=true immediate_launch=true speed=%.3f\n",wallrun_speed(c.vel))
 		}
 	}
 	if c.wallrun.active {
@@ -147,7 +158,7 @@ wallrun_demo_geometry :: proc(gc: ^Game_Client, c: Character_State) -> Input_Sta
 		} else when WALLRUN_GEOMETRY_DEMO==2 {
 			demo_geometry_exit=demo_geometry_exit || (!c.on_ground && c.pos.x>46.2 && c.wallrun.grace_ticks>0 && demo_last_wall_ticks<WALLRUN.max_ticks)
 		} else when WALLRUN_GEOMETRY_DEMO==4 {
-			when !WALLRUN_BEND_INPUT_DEMO {
+			when !WALLRUN_BEND_INPUT_DEMO && !WALLRUN_BEND_JUMP_DEMO {
 				demo_geometry_exit=demo_geometry_exit || (demo_geometry_bend && demo_entries==1 && c.vel.z>0 && dot_vec3(c.vel,demo_last_normal)>1 && demo_bend_min_speed>=demo_bend_entry_speed-0.1)
 			}
 		} else when WALLRUN_GEOMETRY_DEMO==5 {
@@ -172,19 +183,21 @@ wallrun_demo_geometry :: proc(gc: ^Game_Client, c: Character_State) -> Input_Sta
 	yaw:=c.wallrun.active ? base_yaw : base_yaw-0.1
 	jump:=demo_ticks==12
 	when WALLRUN_GEOMETRY_DEMO==1 { jump=jump || (c.wallrun.active && c.wallrun.ticks>=30) }
-	when WALLRUN_GEOMETRY_DEMO==4 && !WALLRUN_BEND_INPUT_DEMO { jump=jump || (c.wallrun.active && c.pos.x> -30) }
+	when WALLRUN_GEOMETRY_DEMO==4 && !WALLRUN_BEND_INPUT_DEMO && !WALLRUN_BEND_JUMP_DEMO { jump=jump || (c.wallrun.active && c.pos.x> -30) }
 	when WALLRUN_GEOMETRY_DEMO==5 { jump=jump || (c.wallrun.active && demo_entries==2 && c.wallrun.ticks>=18) }
-	when WALLRUN_BEND_INPUT_DEMO {
-		if c.wallrun.active && demo_bend_input_tick==0 {
+	when WALLRUN_BEND_INPUT_DEMO || WALLRUN_BEND_JUMP_DEMO {
+		if c.wallrun.active && demo_bend_action_tick==0 {
 			n,id,found:=wallrun_probe(c.pos,-c.wallrun.normal,WALLRUN.probe)
 			n=wallrun_face_normal(c.pos,n,wallrun_wish({move_fwd=1,yaw=base_yaw}),id)
 			match:=dot_vec3(n,c.wallrun.normal)
 			if found && match>=WALLRUN.normal_match && match<0.999 {
-				middle:=norm_vec3(n+c.wallrun.normal)
-				wish:=middle*WALLRUN.leave_input+vec3{middle.y,-middle.x,0}*math.sqrt(1-WALLRUN.leave_input*WALLRUN.leave_input)
-				assert(dot_vec3(wish,c.wallrun.normal)<WALLRUN.leave_input && dot_vec3(wish,n)>WALLRUN.leave_input,"live bend fixture must distinguish previous and present face input")
-				yaw=math.atan2(wish.y,wish.x)
-				demo_bend_input_tick=demo_ticks; demo_bend_input_normal=n; demo_bend_input_speed=wallrun_speed(c.vel)
+				when WALLRUN_BEND_INPUT_DEMO {
+					middle:=norm_vec3(n+c.wallrun.normal)
+					wish:=middle*WALLRUN.leave_input+vec3{middle.y,-middle.x,0}*math.sqrt(1-WALLRUN.leave_input*WALLRUN.leave_input)
+					assert(dot_vec3(wish,c.wallrun.normal)<WALLRUN.leave_input && dot_vec3(wish,n)>WALLRUN.leave_input,"live bend fixture must distinguish previous and present face input")
+					yaw=math.atan2(wish.y,wish.x)
+				} else { jump=true }
+				demo_bend_action_tick=demo_ticks; demo_bend_action_normal=n; demo_bend_action_speed=wallrun_speed(c.vel)
 			}
 		}
 		if demo_bend_input_released && !demo_geometry_exit { jump=true }
