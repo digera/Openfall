@@ -344,3 +344,29 @@ Remaining: the physical firing/targeting eye still uses nominal stance height.
 Check that its origin also stays clear at tight ceilings, so camera clearance
 does not leave a shot spawning inside overhead geometry. Human visual feel
 assessment remains pending; geometry assertions do not replace it.
+
+## Pass 13 — clear gameplay eyes at movement contacts
+
+Issue: fixing the rendered camera alone left authoritative casts and client
+targeting at the nominal eye height, which could still be inside a tight roof.
+
+Change: add `character_eye_position` using the same geometric clearance with
+no view bob or render interpolation. Server casts, beams and mining, client
+target/cast/aim-lock checks, beam tracing, and bot/test-client eye calculations
+now share it. These adjacent combat-origin changes are required so low-clearance
+movement does not make a visible shot originate inside cover. No spell damage,
+range, aim direction, or movement tuning changed.
+
+Verification: 252 checks passed. The actual authoritative beam tick hits a
+target while the caster is pressed against the thin ceiling, and hits another
+target from crouched tunnel cover. Clear crouched origins retain the configured
+height. Release graphical movement run with 5% packet loss and per-frame camera
+clearance: three entries, two chains, three wall jumps, 0.3% corrections, no
+stderr. Desktop inspection was retried, but the tool session had expired before
+capture; visual playtesting is still outstanding.
+
+Remaining: examine jump-input timing just before wall attachment. Current
+wall jumps accept an active run or departure grace, but a press immediately
+before the first contact may be lost even though ground jumps are buffered.
+Keep checking narrow corridors, timers and cleanup without changing unrelated
+combat behavior.

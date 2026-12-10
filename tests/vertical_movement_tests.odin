@@ -31,6 +31,15 @@ test_vertical_movement :: proc() {
 	expect(!c.on_ground && c.vel.z==0 && c.pos.z>1.43 && c.pos.z<1.44 && c.vel.x==9,"upward sweep closes the ceiling gap without snapping or losing XY speed")
 	eye:=camera_safe_eye(c,c.pos+vec3{0,0,CHARACTER_EYE_HEIGHT_M})
 	expect(world_point_free(eye,0.05),"standing camera stays clear at tight ceiling contact")
+	origin:=character_eye_position(c)
+	expect(world_point_free(origin,MOVEMENT_CAMERA.clearance) && origin==eye,"gameplay eye matches clear camera origin at ceiling contact")
+	entities:=entity_world_init()
+	shooter:=entity_spawn(&entities,c.pos,.Alpha)
+	target:=entity_spawn(&entities,c.pos+vec3{4,0,0},.Beta)
+	entities.characters[shooter].yaw=0
+	entities.spell_states[shooter].channel_spell=.Thunderbolt
+	beams_tick(&entities,SIMULATION_DT,true)
+	expect(entities.spell_states[shooter].beam.hit==target,"authoritative beam can fire below a tight ceiling instead of starting inside it")
 	c=runner(); c.pos={0,0,3.12}; c.vel={9,0,-30}
 	simulate_character_step(&c,{jump=true},SIMULATION_DT)
 	expect(!c.on_ground && c.pos.z>3 && c.vel.z==CHARACTER_JUMP_VELOCITY && c.vel.x==9,"buffered jump fires on swept touchdown and retains momentum")
@@ -52,4 +61,11 @@ test_vertical_movement :: proc() {
 	c.pos={5,0,0}; c.slide.crouched=true
 	eye=camera_safe_eye(c,c.pos+vec3{0,0,CHARACTER_EYE_HEIGHT_M})
 	expect(world_point_free(eye,MOVEMENT_CAMERA.clearance) && eye.z>SLIDE.eye_height,"crouch camera easing is constrained at the low roof")
+	origin=character_eye_position(c)
+	expect(origin==c.pos+vec3{0,0,SLIDE.eye_height},"crouched gameplay eye keeps its configured height when clear")
+	entities=entity_world_init(); shooter=entity_spawn(&entities,c.pos,.Alpha); target=entity_spawn(&entities,{9,0,0},.Beta)
+	entities.characters[shooter].slide.crouched=true
+	entities.characters[shooter].yaw=0; entities.spell_states[shooter].channel_spell=.Thunderbolt
+	beams_tick(&entities,SIMULATION_DT,true)
+	expect(entities.spell_states[shooter].beam.hit==target,"authoritative crouched beam fires out from below tunnel cover")
 }
