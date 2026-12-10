@@ -17,7 +17,7 @@ try {
     $client.Refresh()
     $log=Get-Content "$Root\bin\wallrun-client.log" -Raw
     Write-Output $log
-    if ($client.ExitCode -ne 0 -or $log -notmatch '\[(Wallrun|Tunnel) demo\] ticks=600 ') {
+    if ($client.ExitCode -ne 0 -or $log -notmatch '\[(Wallrun|Tunnel|Geometry) demo\] ticks=600 ') {
         Get-Content "$Root\bin\wallrun-client.err"
         throw "Graphical smoke test failed ($($client.ExitCode))"
     }

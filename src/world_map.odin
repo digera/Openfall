@@ -358,6 +358,9 @@ team_spawn_yaw :: proc(team: Team_ID) -> f32 {
 
 team_spawn_position :: proc(team: Team_ID, slot: int) -> vec3 {
 	when WALLRUN_TUNNEL_DEMO { return {34,-82,WORLD_FLOOR_Z} }
+	when WALLRUN_GEOMETRY_DEMO==1 { return {31.8,-72.5,WORLD_FLOOR_Z} }
+	when WALLRUN_GEOMETRY_DEMO==2 { return {39.3,-55.2,WORLD_FLOOR_Z} }
+	when WALLRUN_GEOMETRY_DEMO==3 { return {71.05,-46,WORLD_FLOOR_Z} }
 	when WALLRUN_COURSE { return {-3, -72.8, WORLD_FLOOR_Z} }
 	if team == .None || team == .Spectator {
 		return {0, 0, WORLD_FLOOR_Z}

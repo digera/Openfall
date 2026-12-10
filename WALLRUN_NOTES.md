@@ -20,6 +20,8 @@ Automated checks: `./tests/run_wallrun.ps1 -BuildGame -Autoplay`, then
 build flag; the playable launcher rebuilds with it disabled. Normal arena builds
 use `./build.ps1 -Target server -Release` and `-Target client_vk -Release`.
 Both ends need the same protocol version and matching course/arena builds.
+For live geometry checks, add `-Geometry Angle`, `-Geometry Short`, or
+`-Geometry Corner` to the autoplay build command, then run the same smoke runner.
 
 ## Pass 1 — shared movement and playable course
 
@@ -399,3 +401,28 @@ Remaining: extend real graphical autoplay to the angled, short-wall and corner
 sections. Their isolated physics coverage is good, but the current live chain
 route mostly exercises the parallel corridor. Visual feel testing remains
 pending, and passing tests do not establish Titanfall 2 equivalence.
+
+## Pass 15 — live angled-wall, short-wall and corner routes
+
+Issue: the live driver mostly covered the parallel corridor; other sections
+were exercised only by isolated physics fixtures.
+
+Changes: add explicitly selected autoplay routes and matching course spawns for
+the 30-degree wall, short wall and inside corner. They use normal input, server
+authority and prediction, without runtime teleports. Each requires actual wall
+attachment and its intended exit condition, plus per-tick physical clearance
+and the existing per-frame camera-clearance check.
+
+Verification: 263 automated checks passed before each release build. All three
+graphical routes ran with 5% packet loss and no stderr. Angled wall: normal
+(-0.500, 0.866), 30 attached ticks, 8.02 m/s entry and 8.82 m/s outward jump.
+Short wall: 43 attached ticks, 8.02 m/s preserved at the edge, all seven grace
+ticks available. Inside corner: 30 attached ticks, stopped safely at
+(71.13, -40.72) on the head-on obstruction, with no penetration. A head-on
+inside corner intentionally stops forward travel rather than forcing an
+impossible turn through geometry. Each reported 0.2% prediction corrections.
+
+Remaining: manual launch currently always starts at the parallel corridor;
+make the other sections easy to select for human feel testing. A desktop capture
+retry returned wallpaper instead of the game surface, so it does not count as
+visual verification. Continue checking production builds and test-runner cleanup.
