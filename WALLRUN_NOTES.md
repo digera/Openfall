@@ -88,3 +88,29 @@ Remaining: upward motion on a long uninterrupted run may float too much;
 external launch/teleport transitions, shallow corners, very short walls, packet
 loss and reproducible course launching need another pass. Camera tilt direction
 is unit-tested but still merits an active-run visual inspection.
+
+## Pass 4 — vertical arcs and external movement
+
+Issues: entering while rising could float upward for most of a run; a Gust or
+blast could inherit attachment/grace; Blink could carry a wall jump from its
+origin to its destination. Shallow normal changes needed to follow the surface.
+
+Changes: rising wall runs use 0.65 normal gravity, then enter the existing curved
+downward drift. Upward wall-jump speed is 9.5 m/s to keep repeated corridor
+crossings viable with the shorter rising phase. External throws interrupt the
+run and consume grace without modifying their impulse. Blink clears wall state.
+Those adjacent movement hooks are required to avoid stale wall-jump authority.
+Shallow face changes update the physics normal without resetting the run timer;
+camera roll still eases independently.
+
+Verification: 147 assertions passed, including upward-entry apex, blast/Gust,
+respawn, arena boundary walls, short-segment exit, floor/ceiling rejection and
+speed-cap entry/jump. Release game rebuilt and run with simulated 5% packet loss.
+The graphical smoke test requires a real airborne chain and no stderr.
+Result: five entries including the 30-degree wall, four uninterrupted chains,
+three wall jumps, 0.0% prediction corrections, no stderr.
+
+Remaining: user-friendly course launch, stricter collision corner cases,
+momentum/input reversal, and running the normal arena with the new protocol.
+Perceived feel still needs human playtesting; automated checks establish the
+mechanics, not equivalence to Titanfall 2's controller.

@@ -1321,6 +1321,7 @@ server_handle_spell_cast :: proc(
 			}
 		}
 		char.pos = best
+		char.wallrun = {} // a teleport cannot borrow jump grace from its origin
 		char.vel.x = blink_dir.x * 3.0
 		char.vel.y = blink_dir.y * 3.0
 

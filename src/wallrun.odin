@@ -12,6 +12,7 @@ WALLRUN :: struct {
 	max_normal_z: f32,          // reject floors, ceilings and steeply sloped faces
 	gravity_start: f32,         // gravity fraction at entry
 	gravity_end: f32,           // gravity fraction at timeout, quadratic ramp
+	rise_gravity: f32,          // gravity fraction while rising; prevents floating upward
 	entry_fall: f32,            // maximum initial downward speed, m/s
 	max_fall: f32,              // terminal downward drift during a run, m/s
 	max_ticks: u8,              // maximum continuous time on one wall
@@ -28,9 +29,10 @@ WALLRUN :: struct {
 }{
 	min_speed = 4.0, entry_boost = 0.65, min_tangent = 0.30,
 	probe = 0.14, max_normal_z = 0.15,
-	gravity_start = 0.035, gravity_end = 0.22, entry_fall = 1.0, max_fall = 3.5,
+	gravity_start = 0.035, gravity_end = 0.22, rise_gravity = 0.65,
+	entry_fall = 1.0, max_fall = 3.5,
 	max_ticks = 120, lock_ticks = 24, grace_ticks = 7,
-	jump_out = 0.58, jump_boost = 0.8, jump_up = 8.5,
+	jump_out = 0.58, jump_boost = 0.8, jump_up = 9.5,
 	leave_input = 0.65, normal_match = 0.96, plane_match = 0.55,
 	tilt_radians = 0.085, tilt_rate = 10.0,
 }
@@ -137,6 +139,7 @@ wallrun_tick :: proc(char: ^Character_State, input: Input_State, pressed: bool, 
 			return
 		}
 		w.ticks += 1
+		w.normal = n // follow shallow face changes; the camera eases separately
 		return
 	}
 	pace := wallrun_speed(char.vel)
@@ -205,6 +208,13 @@ wallrun_sweep_xy :: proc(char: ^Character_State, input: Input_State, velocity: v
 wallrun_gravity :: proc(w: Wallrun_State) -> f32 {
 	t := clampf(f32(w.ticks)/f32(WALLRUN.max_ticks), 0, 1)
 	return CHARACTER_GRAVITY*(WALLRUN.gravity_start + (WALLRUN.gravity_end-WALLRUN.gravity_start)*t*t)
+}
+
+// External throws interrupt attachment and consume coyote time. Keeping the
+// departed-face lock prevents a blast from being swallowed by an instant grab.
+wallrun_interrupt :: proc(char: ^Character_State) {
+	wallrun_leave(char,false)
+	char.wallrun.grace_ticks=0
 }
 
 wallrun_roll_target :: proc(w: Wallrun_State, yaw: f32) -> f32 {

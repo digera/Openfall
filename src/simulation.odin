@@ -296,6 +296,7 @@ simulate_character_move_z :: proc(char: ^Character_State, input: Input_State, dt
 
 	if !char.on_ground {
 		gravity := char.wallrun.active ? wallrun_gravity(char.wallrun) : CHARACTER_GRAVITY
+		if char.wallrun.active && char.vel.z > 0 { gravity = CHARACTER_GRAVITY*WALLRUN.rise_gravity }
 		char.vel.z -= gravity * dt
 		if char.wallrun.active { char.vel.z = max(char.vel.z, -WALLRUN.max_fall) }
 		try := char.pos
@@ -410,6 +411,7 @@ character_apply_blast :: proc(char: ^Character_State, dir: vec3, strength: f32) 
 
 // Up off the floor now, so the next tick flies rather than grips.
 character_leave_ground :: proc(char: ^Character_State) {
+	wallrun_interrupt(char)
 	char.on_ground = false
 	char.hop.ground_ticks = 0
 	if char.pos.z <= WORLD_FLOOR_Z {
