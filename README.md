@@ -1,6 +1,6 @@
 # Openfall
 
-Competitive first-person spell-slinger arena (Odin). Headless 60Hz server + Sokol client with prediction, Dominion capture, and projectile combat.
+Competitive first-person spell-slinger arena (Odin). Headless 60Hz server + SDL3/Vulkan client with prediction, Dominion capture, and projectile combat.
 
 MIT-licensed — see [LICENSE](LICENSE) and [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidelines. Design docs (minions, towers, HUD) are in `docs/`; test harnesses are in `tests/`.
 
@@ -9,31 +9,30 @@ Three teams (Ember / Tide / Verdant) fight over seven obelisks on a three-lane m
 ## Requirements (Windows)
 
 - [Odin](https://odin-lang.org/) (dev-2026-07 or newer)
-- Visual Studio 2022/2026 x64 toolchain (sokol C libs)
-- `sokol-shdc`
+- Visual Studio 2022/2026 x64 C++ build tools and Windows SDK (linker)
+- A Vulkan-capable graphics driver
+- `glslangValidator` from the Vulkan SDK, or a standalone glslang build
 
-Example tool layout (adjust paths for your installation):
-
-| Tool | Path |
-|---|---|
-| Odin | `C:\Users\lusr\tools\odin\odin.exe` |
-| sokol-shdc | `C:\Users\lusr\tools\sokol-shdc\sokol-shdc.exe` |
-
-`third_party/sokol-odin` is gitignored. First-time D3D11 libs: `third_party\build_sokol_d3d11.cmd` from an x64 VS prompt (or use the existing yearning copy).
+Set `ODIN_ROOT` to your Odin installation directory, or put `odin.exe` on PATH.
+Set `GLSLANG` to the shader compiler executable, or install the Vulkan SDK / put
+`glslangValidator` on PATH. The Windows scripts also read saved user values for
+`ODIN_ROOT` and `GLSLANG`, so a terminal opened before installation still works.
+SDL3.dll is copied from Odin's vendor directory beside the client automatically.
+**Sokol is not required for the default build or movement tests.**
 
 ## Build
 
 ```powershell
-.\build.ps1                 # server + graphical client
+.\build.ps1                 # server + Vulkan client
 .\build.ps1 -Target server
-.\build.ps1 -Target client
+.\build.ps1 -Target client_vk
 .\build.ps1 -Release
 ```
 
 Output:
 
 - `bin\nexus_server.exe` (Windows dedicated server)
-- `bin\nexus_client.exe`
+- `bin\nexus_client_vk.exe` and `bin\SDL3.dll`
 
 ### Source layout
 
@@ -42,7 +41,7 @@ Every target is one Odin package built from the shared game code in `src/*.odin`
 | Target | Folders on top of `src/` |
 |---|---|
 | Server | `src/server` |
-| Graphical client | `src/client`, `src/client/sokol` |
+| Legacy Sokol client | `src/client`, `src/client/sokol` |
 | Vulkan client | `src/client`, `src/client/vk` |
 | Headless test client | `src/test_client` |
 
@@ -53,7 +52,7 @@ Every target is one Odin package built from the shared game code in `src/*.odin`
 The graphical client defaults to `primord.io:27015`. Launch it after the dedicated server is up on that host:
 
 ```powershell
-.\bin\nexus_client.exe
+.\bin\nexus_client_vk.exe
 ```
 
 Local dedicated server (this machine):
@@ -61,7 +60,7 @@ Local dedicated server (this machine):
 ```powershell
 .\bin\nexus_server.exe
 $env:SERVER_IP = "127.0.0.1"
-.\bin\nexus_client.exe
+.\bin\nexus_client_vk.exe
 ```
 
 On connect the client shows a team-select screen with live player counts and a name field. Type a name of up to sixteen characters and press `Enter` to finish it, then `1` / `2` / `3` to join Ember / Tide / Verdant. The field has to be finished before the number keys mean teams rather than letters, and leaving it blank gets you a `Player-NN`. You cannot join the team that currently has strictly the most players.
@@ -76,7 +75,7 @@ Headless prediction/network test (joins the least-populated team, walks around f
 .\bin\nexus_client_test.exe
 ```
 
-`check.ps1` type-checks the server, client and test client without linking, which `build.ps1` cannot do while a server is holding `bin\`. `tests\run_wire_test.ps1` builds all three into `%TEMP%` and runs a server plus two named clients against each other end to end.
+`check.ps1` type-checks the server, Vulkan client and headless test client without linking, which `build.ps1` cannot do while a server is holding `bin\`. `tests\run_wire_test.ps1` builds all three into `%TEMP%` and runs a server plus two named clients against each other end to end.
 
 ## Configuration
 
@@ -217,7 +216,7 @@ The lock needs a healthy bar (20) to engage but runs until the bar is dry, so it
 
 Every hit in the game goes through one procedure on the server, `combat_apply_damage`, and every death through one transition in `entity_tick_death_respawn`. The scoreline and the combat log both read from those two places rather than from the spells, so a new damage source is scored and logged without touching either feature, and the two can never disagree about who hit whom.
 
-Who is playing, what they are called and how they are doing ride a **roster** packet at 2 Hz, separate from the snapshot. The snapshot is interest-managed — it carries the nearest fifteen bodies, because that is all you can see — and names and scores are the opposite shape: you need them for players you cannot see, and they change a few times a minute rather than sixty. Putting them in the snapshot would have meant paying for every name on every body thirty times a second and cutting the number of visible bodies to afford it. In their own packet they cost about a kilobyte every half second and the snapshot keeps its bodies. It also means the scoreboard behind `Tab` is the whole match rather than your neighbours, and a name stays put when its owner steps behind a wall.
+Who is playing, what they are called and how they are doing ride a **roster** packet at 2 Hz, separate from the snapshot. The snapshot is interest-managed — it carries the nearest fourteen bodies, because that is all you can see — and names and scores are the opposite shape: you need them for players you cannot see, and they change a few times a minute rather than sixty. Putting them in the snapshot would have meant paying for every name on every body thirty times a second and cutting the number of visible bodies to afford it. In their own packet they cost about a kilobyte every half second and the snapshot keeps its bodies. It also means the scoreboard behind `Tab` is the whole match rather than your neighbours, and a name stays put when its owner steps behind a wall.
 
 Combat events do belong in the snapshot: they are addressed to one player, they are wanted the instant they happen, and they are gone a second later. Each client is sent only the lines it is party to. Damage from the same attacker with the same spell inside a second is folded into one line whose tally climbs, named by a sequence number — without that a lit Thunderbolt would push sixty lines a second and nothing else would ever be readable. The same sequence number is how a line survives packet loss: the server replays it until it ages out, and a client that already has it updates it in place instead of printing it twice.
 
@@ -227,7 +226,7 @@ The snapshot and roster byte budgets are `#assert`ed against `MAX_PACKET_SIZE` f
 
 ## Rendering
 
-The client is a single fullscreen fragment shader (`shaders/scene.glsl`) that ray-traces the whole scene analytically: boxes for the arena, quadrics for everything else. There is no mesh pipeline. `build.ps1` regenerates `src/client/sokol/scene.odin` from the shader whenever it is newer.
+The client is a single fullscreen fragment shader (`shaders/scene.glsl`) that ray-traces the whole scene analytically: boxes for the arena, quadrics for everything else. There is no mesh pipeline. The default Windows build compiles its fragment stage to Vulkan SPIR-V. The optional legacy Sokol build regenerates `src/client/sokol/scene.odin` when the shader is newer.
 
 Other players are wisps: a hooded robe with nothing inside it but light, and three motes orbiting it. The hood is an ellipsoid leaned back so its peak droops behind, with an opening cut toward the front; through it is the dark lining and a face - two eyes and a smile - drawn as light on a disc, which is also where the wisp's light comes from. The body is two stacked open cones, shoulder to waist to hem, with an elliptical cross-section and pleats that displace the surface so the silhouette scallops. The cloth is simulated on the CPU per entity (`robe_simulate`, ported from the cloak in [blendi/oil-paint](https://patch.gg/blendi/oil-paint)): a tube of 10 x 6 points sewn to the shoulder ring and held together by threads that pull when stretched and barely push when slack, stepped at a fixed 120 Hz with Verlet integration. Gravity hangs it, the air it moves through drags it back and sends ripples down it that grow toward the hem, rubbing against the body settles a swing in one overshoot, a core of light keeps the front from swinging through the back, and the floor stops the hem. Travel lifts the hem out behind, a stop swings it forward past the body, a turn wrings it, and a Blink carries it along unchanged. Each step takes the shoulders where they were at that step's moment, so the result does not depend on the frame rate. The shader is handed the centres of the cloth's waist and hem rows, kept inside its bounding sphere, and how far the hem has been wrung round; it draws the surface through those two rings with two ray-cone intersections per wisp refined onto the pleats by two Newton steps, twists the pleats between the body's yaw and a lagging hem yaw, runs ripples down them, flutters the hem edge with a travelling wave that speeds up with the wearer, and stitches team-coloured trim along the hem and the hood's rim. It is all analytic - no marching - and only evaluated for rays that pass the wisp's bounding sphere.
 
@@ -235,7 +234,7 @@ A wisp that is killed swells where it fell, as though the light inside were fill
 
 ## Vulkan client
 
-The Vulkan client (`src/client/vk`) is the new renderer, on the way to standalone VR (OpenXR on Steam Frame and Quest). SDL3 owns the window and input; the renderer is Vulkan 1.1 with classic render passes, which is what mobile drivers support best and what multiview and fragment-density-map foveation attach to. For now it draws the scene with the same ray-tracing shader as the Sokol client (the fragment stage of `shaders/scene.glsl`, compiled to SPIR-V unchanged), so it plays and looks the same, and it times every frame on the GPU with timestamp queries: the HUD's top line and the `[Perf]` log show `gpu … ms`. The analytic renderer replaces that pass next and is measured against it.
+The Vulkan client (`src/client/vk`) is the default Windows renderer, on the way to standalone VR (OpenXR on Steam Frame and Quest). SDL3 owns the window and input; the renderer is Vulkan 1.1 with classic render passes, which is what mobile drivers support best and what multiview and fragment-density-map foveation attach to. For now it draws the scene with the same ray-tracing shader as the Sokol client (the fragment stage of `shaders/scene.glsl`, compiled to SPIR-V unchanged), so it plays and looks the same, and it times every frame on the GPU with timestamp queries: the HUD's top line and the `[Perf]` log show `gpu … ms`. The analytic renderer replaces that pass next and is measured against it.
 
 It needs SDL 3.4 (`libSDL3`), a Vulkan driver, and `glslangValidator` to build (`apt install glslang-tools`, or the Vulkan SDK on Windows). Debug builds turn on the Khronos validation layer when it is installed.
 
@@ -247,6 +246,16 @@ SERVER_IP=127.0.0.1 ./bin/nexus_client_vk
 ```powershell
 .\build.ps1 -Target client_vk            # bin\nexus_client_vk.exe, with SDL3.dll beside it
 ```
+
+### Optional legacy Sokol backend
+
+`build.ps1 -Target client` builds `bin/nexus_client.exe` using Sokol/D3D11.
+Only this legacy target needs `third_party/sokol-odin` and `sokol-shdc` on PATH
+(or `SOKOL_SHDC` set to its executable). Build its C libraries with
+`third_party/build_sokol_d3d11.cmd` from an x64 VS prompt.
+`check.ps1 -LegacySokol` adds this backend to the default checks.
+The existing deployment script below still publishes this legacy client; local
+movement development uses Vulkan and does not require that deployment path.
 
 ## Linux
 

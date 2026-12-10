@@ -557,3 +557,30 @@ Remaining: the default Windows build instructions still lead through Sokol,
 despite this task using the Vulkan backend and the user's earlier correction
 that Sokol is no longer required. Align the default build/check path and README
 with the verified backend so the movement work is straightforward to run.
+
+## Pass 21 — default Windows workflow uses Vulkan
+
+Issue: the default build/check scripts and README still required Sokol despite
+all movement work using SDL3/Vulkan and the user's earlier dependency correction.
+This adjacent tooling change makes the implemented controller straightforward to
+build and play. No gameplay or deployment behavior was changed.
+
+Changes: default `build.ps1` builds server + Vulkan; `check.ps1` checks server,
+Vulkan and headless client. Legacy Sokol remains explicit (`-Target client` /
+`-LegacySokol`). Odin resolves through process/user ODIN_ROOT or PATH, and the
+shader compiler also reads saved user GLSLANG. Identical SDL DLLs are not recopied,
+so another running client need not block an otherwise valid build. README lists
+the current dependencies, outputs and legacy deployment distinction. Its snapshot
+body count was also corrected to the protocol's existing fourteen-body limit.
+
+Verification: default release build and default checks succeeded using installed
+user settings, without manually injecting environment values and without Sokol.
+All 294 movement checks passed. Two graphical clients ran the wall course with
+5% packet loss: six entries/four chains each, 40 slide ticks each, remote stance
+observed and zero unsafe peer poses. Corrections were 0.3%/0.2%; all stderr and
+camera checks passed. Normal server/Vulkan executables now include pass 20.
+The optional legacy backend was not built; its dependencies are not installed.
+
+Remaining: remote extrapolation during longer snapshot gaps still moves straight
+by velocity. Test collision clearance when a missing snapshot would otherwise
+hide a wall contact; human visual feel validation remains pending.
