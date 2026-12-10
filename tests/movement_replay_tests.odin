@@ -138,4 +138,65 @@ test_movement_wire_replay :: proc() {
 			expect(delivered>0 && reordered>0 && dropped>0 && duplicates>0,"seam replay actually exercises delayed reordered missing and duplicate snapshots")
 		}
 	}
+	test_stale_movement_snapshot()
+}
+
+test_stale_movement_snapshot :: proc() {
+	test_map()
+	c:=runner()
+	input:=input_quantize(Input_State{move_fwd=1,yaw=0})
+	simulate_character_step(&c,input,SIMULATION_DT)
+	assert(c.wallrun.active,"stale fixture must capture an attached owner")
+	world:=&movement_wire_world; world^={}; world.local_entity_id=1
+	old:=movement_test_snapshot(c,1)
+	old.pad_count=1; old.pads[0]={id=1,team=.Alpha,pos={50,50,1},life=5}
+	old_bytes:[MAX_PACKET_SIZE]u8
+	old_size:=serialize_server_snapshot(&old,old_bytes[:])
+	initial,ok:=deserialize_server_snapshot(old_bytes[:old_size]); assert(ok)
+	world.local_time=1.0/60
+	client_world_apply_snapshot(world,&initial)
+	latest:Server_Snapshot_Packet
+	buf:[MAX_PACKET_SIZE]u8
+	for tick in 2..=220 {
+		simulate_character_step(&c,input,SIMULATION_DT)
+		client_prediction_step(&world.prediction,u32(tick),input)
+		world.local_time=f64(tick)/60
+		if tick%6==0 {
+			p:=movement_test_snapshot(c,u32(tick))
+			p.pad_count=1; p.pads[0]={id=2,team=.Alpha,pos={70,70,1},life=4}
+			size:=serialize_server_snapshot(&p,buf[:])
+			latest,ok=deserialize_server_snapshot(buf[:size]); assert(ok)
+			client_world_apply_snapshot(world,&latest)
+		}
+	}
+	assert(len_vec3(world.prediction.predicted_char.pos-c.pos)<0.00001,"stale fixture must be synchronized before the delayed packet")
+	before:=world.prediction.predicted_char
+	before_clock:=client_world_render_tick(world)
+	before_ack:=world.prediction.last_ack_tick
+	stale,decoded:=deserialize_server_snapshot(old_bytes[:old_size]); assert(decoded)
+	client_world_apply_snapshot(world,&stale)
+	fmt.printf("[Stale snapshot] age=219 retained_inputs=%d displacement=%.4f clock_change=%.1f\n",PREDICTION_BUFFER_SIZE,len_vec3(world.prediction.predicted_char.pos-before.pos),client_world_render_tick(world)-before_clock)
+	expect(world.prediction.predicted_char==before && world.prediction.last_ack_tick==before_ack,"snapshot older than retained input history cannot rewind current movement")
+	expect(client_world_render_tick(world)==before_clock,"stale snapshot cannot move the remote interpolation clock backward")
+	expect(world.prediction.pad_count==1 && world.prediction.pads[0].id==2,"stale snapshot cannot restore departed movement pads")
+	world.prediction.pads[0].ridden=true
+	client_world_apply_snapshot(world,&latest)
+	expect(world.prediction.predicted_char==before && world.prediction.pads[0].ridden,"duplicate snapshot cannot clear a predicted pad use or replay movement twice")
+	client_world_reset_session(world); world.local_entity_id=1
+	client_world_apply_snapshot(world,&initial)
+	expect(world.prediction.initialized && world.prediction.last_ack_tick==1 && world.latest_server_tick==1,"new session accepts a lower server tick after clearing snapshot ordering")
+	initial.tick_id=2; initial.ack_input_tick=2; initial.local_wallrun.ticks+=1
+	client_world_apply_snapshot(world,&initial)
+	expect(world.prediction.last_ack_tick==2 && world.prediction.predicted_char.wallrun.ticks==initial.local_wallrun.ticks,"new session continues accepting fresh snapshots after its first packet")
+	initial.tick_id=3; initial.local_wallrun={}; initial.entities[0].vel={3,4,5}
+	client_world_apply_snapshot(world,&initial)
+	expect(world.prediction.last_ack_tick==2 && world.prediction.predicted_char.vel==vec3{3,4,5} && !world.prediction.predicted_char.wallrun.active,"fresh server state is accepted even when no newer input has been acknowledged")
+	client_world_reset_session(world); world.local_entity_id=1
+	initial.tick_id=0; initial.ack_input_tick=0
+	client_world_apply_snapshot(world,&initial)
+	expect(world.prediction.initialized && world.have_server_tick && world.latest_server_tick==0,"the first snapshot at server tick zero is accepted")
+	before=world.prediction.predicted_char
+	initial.entities[0].vel={9,9,9}
+	client_world_apply_snapshot(world,&initial)
+	expect(world.prediction.predicted_char==before,"a duplicate of server tick zero is still ignored")
 }

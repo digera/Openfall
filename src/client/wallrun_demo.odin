@@ -11,6 +11,11 @@ WALLRUN_AUTOPLAY :: #config(WALLRUN_AUTOPLAY, false)
 #assert(!WALLRUN_AUTOPLAY || WALLRUN_COURSE)
 WALLRUN_REMOTE_GAPS :: #config(WALLRUN_REMOTE_GAPS, false)
 #assert(!WALLRUN_REMOTE_GAPS || WALLRUN_AUTOPLAY)
+WALLRUN_STALE_OWNER :: #config(WALLRUN_STALE_OWNER,false)
+#assert(!WALLRUN_STALE_OWNER || WALLRUN_AUTOPLAY)
+demo_stale_snapshot: Server_Snapshot_Packet
+demo_stale_captured,demo_stale_injected: bool
+demo_stale_age: u32
 WALLRUN_BEND_INPUT_DEMO :: #config(WALLRUN_BEND_INPUT_DEMO,false)
 #assert(!WALLRUN_BEND_INPUT_DEMO || (WALLRUN_AUTOPLAY && WALLRUN_GEOMETRY_DEMO==4))
 WALLRUN_BEND_JUMP_DEMO :: #config(WALLRUN_BEND_JUMP_DEMO,false)
@@ -212,6 +217,26 @@ wallrun_demo_report_peers :: proc() {
 		fmt.printf("[Movement gaps] dropped=%d capped_ticks=%d\n",demo_peer_dropped,demo_peer_extrap_ticks)
 		assert(demo_peer_dropped>0 && demo_peer_extrap_ticks>0,"remote gap smoke must reach the extrapolation horizon")
 	}
+	when WALLRUN_STALE_OWNER {
+		assert(demo_stale_injected,"live smoke must inject an owner snapshot older than prediction history")
+		fmt.printf("[Movement stale] age=%d ignored=true movement_unchanged=true clock_unchanged=true\n",demo_stale_age)
+	}
+}
+
+// Replay one genuinely received attached-owner packet after its inputs have
+// expired. The normal packet has already been applied by the real receive path.
+wallrun_demo_stale_owner :: proc(world: ^Client_World,snapshot: ^Server_Snapshot_Packet) {
+	if !demo_stale_captured && snapshot.local_wallrun.active {
+		demo_stale_snapshot=snapshot^; demo_stale_captured=true
+	}
+	if !demo_stale_captured || demo_stale_injected || snapshot.tick_id<=demo_stale_snapshot.tick_id+PREDICTION_BUFFER_SIZE+60 { return }
+	before:=world.prediction.predicted_char
+	before_clock:=client_world_render_tick(world)
+	before_ack:=world.prediction.last_ack_tick
+	client_world_apply_snapshot(world,&demo_stale_snapshot)
+	assert(world.prediction.predicted_char==before && world.prediction.last_ack_tick==before_ack,"stale owner packet must not rewind live movement")
+	assert(client_world_render_tick(world)==before_clock,"stale owner packet must not rewind the live render clock")
+	demo_stale_age=snapshot.tick_id-demo_stale_snapshot.tick_id; demo_stale_injected=true
 }
 
 // Test-only loss of remote entity records for 20 ticks every two seconds.

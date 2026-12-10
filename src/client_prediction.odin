@@ -586,6 +586,8 @@ client_world_reset_session :: proc(world: ^Client_World) {
 	world.seen_strike_head = 0
 	world.beam_count = 0
 	world.have_server_tick = false
+	world.latest_server_tick = 0
+	world.server_tick_offset = 0
 	world.have_game_state = false
 	world.target_id = INVALID_ENTITY
 	world.roster = {}
@@ -648,6 +650,11 @@ client_world_note_server_tick :: proc(world: ^Client_World, tick: u32) {
 }
 
 client_world_apply_snapshot :: proc(world: ^Client_World, snapshot: ^Server_Snapshot_Packet) {
+	// UDP can deliver duplicates or a packet older than our retained inputs.
+	// Replaying it would omit expired inputs and can snap the owner backward;
+	// replacing its pads/clock first would also corrupt subsequent movement.
+	// A session reset clears this watermark along with prediction history.
+	if world.have_server_tick && snapshot.tick_id<=world.latest_server_tick { return }
 	client_world_note_server_tick(world, snapshot.tick_id)
 
 	// Before the local body is reconciled: the replay rides these.

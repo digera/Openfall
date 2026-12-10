@@ -398,6 +398,7 @@ client_poll_network :: proc(gc: ^Game_Client) {
 				snap := packet.snapshot
 				when WALLRUN_REMOTE_GAPS { wallrun_demo_filter_peers(&snap,gc.client_world.local_entity_id) }
 				client_world_apply_snapshot(&gc.client_world, &snap)
+				when WALLRUN_STALE_OWNER { wallrun_demo_stale_owner(&gc.client_world,&snap) }
 			}
 
 		case .Server_GameState:

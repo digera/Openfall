@@ -1,8 +1,9 @@
-param([switch]$BuildGame, [switch]$Autoplay, [switch]$Tunnel, [switch]$RemoteGaps, [switch]$BendInput, [switch]$BendJump,
+param([switch]$BuildGame, [switch]$Autoplay, [switch]$Tunnel, [switch]$RemoteGaps, [switch]$BendInput, [switch]$BendJump, [switch]$StaleOwner,
     [ValidateSet('None','Angle','Short','Corner','Bend','Segments')][string]$Geometry='None')
 $ErrorActionPreference = 'Stop'
 if ($Geometry -ne 'None' -and $Tunnel) { throw '-Geometry cannot be combined with -Tunnel' }
 if ($RemoteGaps -and -not $Autoplay) { throw '-RemoteGaps requires -Autoplay' }
+if ($StaleOwner -and -not $Autoplay) { throw '-StaleOwner requires -Autoplay' }
 if ($BendInput -and (-not $Autoplay -or $Geometry -ne 'Bend')) { throw '-BendInput requires -Autoplay -Geometry Bend' }
 if ($BendJump -and (-not $Autoplay -or $Geometry -ne 'Bend')) { throw '-BendJump requires -Autoplay -Geometry Bend' }
 if ($BendInput -and $BendJump) { throw 'Choose either -BendInput or -BendJump' }
@@ -46,6 +47,7 @@ if ($BuildGame) {
         if ($Target -eq 'client_vk') {
             $AutoFlags += "-define:WALLRUN_AUTOPLAY=$($Autoplay.IsPresent.ToString().ToLower())"
             $AutoFlags += "-define:WALLRUN_REMOTE_GAPS=$($RemoteGaps.IsPresent.ToString().ToLower())"
+            $AutoFlags += "-define:WALLRUN_STALE_OWNER=$($StaleOwner.IsPresent.ToString().ToLower())"
             $AutoFlags += "-define:WALLRUN_BEND_INPUT_DEMO=$($BendInput.IsPresent.ToString().ToLower())"
             $AutoFlags += "-define:WALLRUN_BEND_JUMP_DEMO=$($BendJump.IsPresent.ToString().ToLower())"
         }

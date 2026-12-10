@@ -34,6 +34,7 @@ After a normal corridor autoplay build, `./tests/run_wallrun_game.ps1 -Clients 2
 also checks that both clients observe remote crouch/slide state and stance easing.
 Add `-RemoteGaps` to the autoplay build to withhold remote records for 20 ticks
 every two seconds; run with two clients to verify capped extrapolation/recovery.
+Add `-StaleOwner` to replay a received owner snapshot after its inputs expire.
 `./tests/check_movement_tuning.ps1` runs the behavioral suite and checks that
 invalid movement tuning fails compilation, restoring its staging copy afterward.
 
@@ -1010,3 +1011,38 @@ snapshot arriving after more than 128 prediction ticks may be replayed with
 missing inputs and cause a hard correction. Test truly stale owner snapshots
 after newer state has already been applied, including lock/grace state and
 movement-related pad data. Human visual feel remains unverified as in pass 29.
+
+## Pass 36 — reject stale snapshots before movement rewind
+
+Reproduced a real discontinuity: applying a 219-tick-old attached-owner packet
+after newer state had arrived moved the player backward 10.2963 metres and
+rewound the render clock by 219 ticks. Prediction retains only 128 input ticks,
+so replay from that obsolete state omitted part of the movement history.
+
+The client now rejects older or duplicate full snapshots before they update the
+clock, movement pads or owner prediction. The existing latest-server-tick value
+is the ordering watermark; session reset clears it and the clock offset. This
+adjacent network change is necessary for movement continuity: guarding only the
+character reconciliation would still let stale pad state change later movement
+and stale clock samples rewind remote rendering. Full packets are rejected
+coherently; combat mechanics and wire layout are unchanged.
+
+Verification: 609 checks passed. The original stale packet now produces exactly
+zero displacement and zero clock change. Regressions also retain the current pad
+set, prevent duplicate packets from clearing a predicted pad use, accept a
+fresh server tick with an unchanged input acknowledgement, and accept tick zero
+and lower ticks after session reset while rejecting their duplicates. All seven
+serialized routes remain exact on every tick under the existing disorder matrix.
+
+The new opt-in `-StaleOwner` harness replays an actual received packet after its
+input history expires. Two Vulkan clients with 5% loss and remote-update gaps
+both ignored a 190-tick-old attached snapshot without changing movement or the
+render clock. Each completed six entries, four chains, five jumps and 40 slide
+ticks, with zero unsafe remote poses and 0.3% corrections. Stderr and live
+camera/hull checks passed. Normal server, Vulkan and test-client binaries were
+rebuilt, and package/diff checks passed.
+
+Remaining: the contact matrices focus on static boxes. Destructible ore uses the
+fallback plane identity and different surface normals; exercise disappearing
+wall contact, exposed voxel corners and subsequent grace/chaining behavior.
+Human visual feel remains unverified for the desktop-access reason in pass 29.
