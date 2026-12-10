@@ -1402,3 +1402,39 @@ inside a sweep. The main tick rejects such input before steering; verify the
 mid-step path uses the same rule and retains the correct grace-jump normal.
 Native visual feel remains unverified because of the documented desktop access
 failure, although both seam directions now have playable course selections.
+
+## Pass 46 — input release inside curved sweeps
+
+Reproduced: all 88 outward-input fixtures continued steering around the core
+when the next short sweep made their held input point away from the wall. The
+opening tick already rejected this input correctly, but the curved substeps
+only checked face continuity. They could therefore retain attachment and rotate
+momentum after the input had become a departure command.
+
+The opening tick and curved substeps now share the same input acceptance rule.
+Each compatible substep records its actual contact normal and surface before
+rejecting outward or reverse input. Rejection grants the ordinary departure
+lock and grace window, preserves velocity, and still sweeps all remaining travel.
+It does not advance timers again or apply a second entry boost. No tuning,
+protocol, rendering, or unrelated gameplay systems changed.
+
+Verification: 703 checks pass, including 88 outward and eight reverse cases
+across orientations, directions and speeds. Each has a forward-input control
+that remains attached, checks unchanged XY travel/pace and clear geometry on
+release, then checks the next-tick grace jump uses the departure face. The cap
+fixtures compute their contact expectation after opening-tick projection and
+clamping: floating-point rounding can choose five or six short steps at exactly
+30 m/s. The initial test incorrectly assumed the pre-tick step count in 16
+cases; this was corrected without loosening normal or travel tolerances.
+
+All existing seam matrices, serialized movement routes and server input-loss
+checks pass. An actual Vulkan client completed the capped ore course with 5%
+packet loss: one 24-tick run, retained 30 m/s, outward jump, 0.2% corrections,
+clear camera/hull checks and empty stderr. Normal server, Vulkan and headless
+binaries rebuilt; package checks and diff checks passed.
+
+Remaining: exercise the new mid-sweep input release through serialized delayed
+replay and the actual networked autoplay route. The current live run verifies
+curved-following regressions, while the deliberate release is covered by shared
+simulation tests. Native visual feel remains unverified due the documented
+Windows desktop access failure.

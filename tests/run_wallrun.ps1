@@ -31,6 +31,7 @@ Copy-Item (Join-Path $PSScriptRoot 'wall_bend_tests.odin') $Stage -Force
 Copy-Item (Join-Path $PSScriptRoot 'wall_identity_tests.odin') $Stage -Force
 Copy-Item (Join-Path $PSScriptRoot 'ore_wallrun_tests.odin') $Stage -Force
 Copy-Item (Join-Path $PSScriptRoot 'ore_transition_tests.odin') $Stage -Force
+Copy-Item (Join-Path $PSScriptRoot 'ore_input_tests.odin') $Stage -Force
 & $Odin run $Stage "-out:$Root\bin\wallrun-tests.exe" -o:minimal
 if ($LASTEXITCODE -ne 0) { throw 'Wall-run behavioral tests failed' }
 if ($OreFast) {

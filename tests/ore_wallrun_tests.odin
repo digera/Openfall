@@ -94,6 +94,8 @@ test_ore_wallrun :: proc() {
 	test_ore_seam_course()
 	test_ore_seam_course(true)
 	test_ore_seam_gap()
+	test_ore_substep_input()
+	test_ore_substep_input(true)
 	test_ore_snapshot_destruction()
 	test_ore_wall_identity()
 }
