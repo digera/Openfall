@@ -2,42 +2,6 @@ package main
 
 import "core:math"
 
-// WALL RUN TUNING. Shared by authoritative movement and prediction; times are
-// fixed 60 Hz ticks so rewinding a snapshot cannot change a grace boundary.
-WALLRUN :: struct {
-	min_speed: f32,             // minimum horizontal entry speed, m/s
-	entry_boost: f32,           // additive entry boost; never reduces momentum
-	min_tangent: f32,           // minimum fraction of speed parallel to a wall
-	probe: f32,                 // reach beyond the collision hull, metres
-	max_normal_z: f32,          // reject floors, ceilings and steeply sloped faces
-	gravity_start: f32,         // gravity fraction at entry
-	gravity_end: f32,           // gravity fraction at timeout, quadratic ramp
-	rise_gravity: f32,          // gravity fraction while rising; prevents floating upward
-	entry_fall: f32,            // maximum initial downward speed, m/s
-	max_fall: f32,              // terminal downward drift during a run, m/s
-	max_ticks: u8,              // maximum continuous time on one wall
-	lock_ticks: u8,             // time before the departed face can be regrabbed
-	grace_ticks: u8,            // coyote jump after losing contact
-	jump_out: f32,              // outward component as fraction of jump XY speed
-	jump_boost: f32,            // additive horizontal speed on wall jump, m/s
-	jump_up: f32,               // minimum upward launch speed, m/s
-	leave_input: f32,           // deliberate wish direction away from the wall
-	reverse_dot: f32,           // wish against travel below this cosine detaches
-	normal_match: f32,          // cosine tolerance for face continuity/lockout
-	plane_match: f32,           // tolerance between parallel face planes, metres
-	tilt_radians: f32,          // camera bank away from wall, radians
-	tilt_rate: f32,             // exponential camera easing rate, 1/s
-}{
-	min_speed = 4.0, entry_boost = 0.65, min_tangent = 0.30,
-	probe = 0.14, max_normal_z = 0.15,
-	gravity_start = 0.035, gravity_end = 0.22, rise_gravity = 0.65,
-	entry_fall = 1.0, max_fall = 3.5,
-	max_ticks = 120, lock_ticks = 24, grace_ticks = 7,
-	jump_out = 0.58, jump_boost = 0.8, jump_up = 9.5,
-	leave_input = 0.65, reverse_dot = -0.25, normal_match = 0.96, plane_match = 0.55,
-	tilt_radians = 0.085, tilt_rate = 10.0,
-}
-
 WALLRUN_COURSE :: #config(WALLRUN_COURSE, false)
 WALLRUN_DEBUG :: #config(WALLRUN_DEBUG, WALLRUN_COURSE)
 
@@ -109,7 +73,7 @@ wallrun_enter :: proc(char: ^Character_State, input: Input_State, n: vec3) -> bo
 	w := &char.wallrun
 	pace := wallrun_speed(char.vel)
 	wish := wallrun_wish(input)
-	if char.on_ground || char.dead || pace < WALLRUN.min_speed || len2_vec3(wish) < 0.5 ||
+	if char.on_ground || char.dead || char.slide.crouched || pace < WALLRUN.min_speed || len2_vec3(wish) < 0.5 ||
 	   abs(n.z) > WALLRUN.max_normal_z || wallrun_locked(char,n) { return false }
 	heading := vec3{char.vel.x,char.vel.y,0}/pace
 	tangent := heading-n*dot_vec3(heading,n)
@@ -164,8 +128,9 @@ wallrun_tick :: proc(char: ^Character_State, input: Input_State, pressed: bool, 
 // Locate a contact using exactly the cylinder samples used by blocked().
 // A binary search closes only the free part of a swept substep. Remaining
 // travel slides along the actual face, avoiding stair-stepping on rotated boxes.
-wallrun_collision_normal :: proc(from, blocked: vec3) -> vec3 {
-	for o in CHARACTER_COLLISION_SAMPLES {
+wallrun_collision_normal :: proc(from, blocked: vec3, height: f32) -> vec3 {
+	for sample in CHARACTER_COLLISION_SAMPLES {
+		o:=character_collision_sample(sample,height)
 		if !world_point_free(blocked+o,CHARACTER_RADIUS_M) {
 			return world_surface_normal(from+o,blocked+o,CHARACTER_RADIUS_M)
 		}
@@ -175,6 +140,7 @@ wallrun_collision_normal :: proc(from, blocked: vec3) -> vec3 {
 
 wallrun_sweep_xy :: proc(char: ^Character_State, input: Input_State, velocity: vec3, dt: f32) {
 	char.vel.x=velocity.x; char.vel.y=velocity.y
+	height:=character_height(char^)
 	sweeps:=max(int(math.ceil(wallrun_speed(velocity)*dt/CHARACTER_SWEEP_STEP_M)),1)
 	for _ in 0..<sweeps {
 		remaining:=dt/f32(sweeps)
@@ -183,13 +149,13 @@ wallrun_sweep_xy :: proc(char: ^Character_State, input: Input_State, velocity: v
 			step:=v*remaining
 			if len2_vec3(step)<1e-12 { break }
 			end:=char.pos+step
-			if !simulate_character_blocked(end) { char.pos=end; break }
+			if !simulate_character_blocked(end,height) { char.pos=end; break }
 			lo: f32=0; hi: f32=1
 			for _ in 0..<12 {
 				mid:=(lo+hi)*0.5
-				if simulate_character_blocked(char.pos+step*mid) { hi=mid } else { lo=mid }
+				if simulate_character_blocked(char.pos+step*mid,height) { hi=mid } else { lo=mid }
 			}
-			n:=wallrun_collision_normal(char.pos+step*lo,char.pos+step*hi)
+			n:=wallrun_collision_normal(char.pos+step*lo,char.pos+step*hi,height)
 			char.pos+=step*lo
 			remaining*=1-lo
 			if abs(n.z)>WALLRUN.max_normal_z { char.vel.x=0; char.vel.y=0; break }
@@ -241,4 +207,5 @@ wallrun_course_init :: proc() {
 	world_solid_boxes[5] = {center={63,-56,4}, half={3,0.5,4}}
 	world_solid_boxes[6] = {center={72,-48,4}, half={0.5,8,4}}
 	world_solid_boxes[7] = {center={64,-40,4}, half={8,0.5,4}}
+	world_solid_boxes[8] = {center={42,-82,1.6}, half={5,2,0.3}} // low slide tunnel
 }

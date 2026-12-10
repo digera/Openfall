@@ -103,6 +103,7 @@ $env:BOTS_PER_TEAM = "3"
 | Mouse | Look |
 | WASD | Walk |
 | Shift | Sprint (drains stamina) |
+| Ctrl | Crouch; at speed, enter a slide. Jump out to keep momentum. |
 | Space | Jump. Press it again as your feet touch down to bunny-hop and keep your speed (see Movement) |
 | E | Gust: drop a wind rune a stride ahead that throws whoever steps on it |
 | 1–5 | Select spell (Missile / Orb / Lance / Bolt / Thunder) |
@@ -123,6 +124,16 @@ Pressing Esc while playing opens the game menu and releases the mouse. From the 
 Opening the menu lets go of every control: movement, aim lock, the current charge and the target. The match does not pause: your body stays in the lane and can still be hit, and the client keeps sending it hands-down inputs so the server does not time you out while the menu is open.
 
 ## Movement
+
+Wall running and sliding share tuning in `src/movement_config.odin`. Approach a
+wall at an angle while airborne to run along it; Space pushes outward and forward.
+The departed wall briefly locks out, while the opposite wall is immediately
+eligible. Ctrl enters a slide at speed or crouches when slow; standing requires
+clearance. A slide jump retains horizontal speed.
+
+For the dedicated parallel/angled/short-wall, corner and low-tunnel course, run
+`./tests/play_wallrun_course.ps1`. Behavioral and graphical verification commands
+and pass-by-pass results are in [WALLRUN_NOTES.md](WALLRUN_NOTES.md).
 
 Speed is something you pick up and then fight to keep. Nothing on the ground makes you faster than a sprint (7.8 m/s). A Gust rune, an Arcane Orb blast or a knockback throws you faster, and the rules below decide how much of that you keep. The cap is 30 m/s.
 

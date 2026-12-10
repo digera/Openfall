@@ -91,6 +91,7 @@ sokol_key :: proc(code: sapp.Keycode) -> (key: Key, ok: bool) {
 	case .S: return .S, true
 	case .D: return .D, true
 	case .LEFT_SHIFT, .RIGHT_SHIFT: return .Shift, true
+	case .LEFT_CONTROL, .RIGHT_CONTROL: return .Ctrl, true
 	case .TAB: return .Tab, true
 	case .ENTER, .KP_ENTER: return .Enter, true
 	case .BACKSPACE: return .Backspace, true

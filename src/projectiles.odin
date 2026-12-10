@@ -130,14 +130,14 @@ projectile_clear_all :: proc(world: ^Projectile_World) {
 
 // Sphere-vs-cylinder test against a character.
 @(private)
-projectile_hits_character :: proc(p: vec3, radius: f32, char_pos: vec3) -> bool {
+projectile_hits_character :: proc(p: vec3, radius: f32, char_pos: vec3, height: f32 = CHARACTER_HEIGHT_M) -> bool {
 	dx := p.x - char_pos.x
 	dy := p.y - char_pos.y
 	if dx * dx + dy * dy > (radius + CHARACTER_RADIUS_M) * (radius + CHARACTER_RADIUS_M) {
 		return false
 	}
 	dz := p.z - char_pos.z
-	return dz >= -radius && dz <= CHARACTER_HEIGHT_M + radius
+	return dz >= -radius && dz <= height + radius
 }
 
 // Nearest living enemy on the outgoing side of `n`, within
@@ -268,7 +268,7 @@ projectile_step_entities :: proc(world: ^Projectile_World, entity_world: ^Entity
 		if proj.pierced_mask & (u64(1) << u64(entity_idx)) != 0 {
 			continue
 		}
-		if !projectile_hits_character(at, proj.radius, entity_world.characters[entity_idx].pos) {
+		if !projectile_hits_character(at, proj.radius, entity_world.characters[entity_idx].pos,character_height(entity_world.characters[entity_idx])) {
 			continue
 		}
 

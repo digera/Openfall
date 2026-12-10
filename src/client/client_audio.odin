@@ -142,7 +142,7 @@ client_audio_play_at :: proc(cue: sfx.Cue, carry: Audio_Carry, pos: vec3, volume
 @(private = "file")
 client_audio_update_listener :: proc(gc: ^Game_Client) {
 	pred := &gc.client_world.prediction
-	eye := client_prediction_render_pos(pred, gc.render_alpha) + vec3{0, 0, PLAYER_EYE_M}
+	eye := client_prediction_render_pos(pred, gc.render_alpha) + vec3{0, 0, character_eye_height(pred.predicted_char)}
 	fwd := camera_forward(gc.view_yaw, gc.view_pitch)
 	sfx.set_listener(&client_audio.eng, {eye.x, eye.y, eye.z}, {fwd.x, fwd.y, fwd.z}, {0, 0, 1})
 }

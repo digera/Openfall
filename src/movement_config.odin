@@ -1,0 +1,56 @@
+package main
+
+// MOVEMENT TUNING. All new wall-run and slide feel values live in this block.
+// Shared by authoritative movement and prediction; times are
+// fixed 60 Hz ticks so rewinding a snapshot cannot change a grace boundary.
+WALLRUN :: struct {
+	min_speed: f32,             // minimum horizontal entry speed, m/s
+	entry_boost: f32,           // additive entry boost; never reduces momentum
+	min_tangent: f32,           // minimum fraction of speed parallel to a wall
+	probe: f32,                 // reach beyond the collision hull, metres
+	max_normal_z: f32,          // reject floors, ceilings and steeply sloped faces
+	gravity_start: f32,         // gravity fraction at entry
+	gravity_end: f32,           // gravity fraction at timeout, quadratic ramp
+	rise_gravity: f32,          // gravity fraction while rising; prevents floating upward
+	entry_fall: f32,            // maximum initial downward speed, m/s
+	max_fall: f32,              // terminal downward drift during a run, m/s
+	max_ticks: u8,              // maximum continuous time on one wall
+	lock_ticks: u8,             // time before the departed face can be regrabbed
+	grace_ticks: u8,            // coyote jump after losing contact
+	jump_out: f32,              // outward component as fraction of jump XY speed
+	jump_boost: f32,            // additive horizontal speed on wall jump, m/s
+	jump_up: f32,               // minimum upward launch speed, m/s
+	leave_input: f32,           // deliberate wish direction away from the wall
+	reverse_dot: f32,           // wish against travel below this cosine detaches
+	normal_match: f32,          // cosine tolerance for face continuity/lockout
+	plane_match: f32,           // tolerance between parallel face planes, metres
+	tilt_radians: f32,          // camera bank away from wall, radians
+	tilt_rate: f32,             // exponential camera easing rate, 1/s
+}{
+	min_speed = 4.0, entry_boost = 0.65, min_tangent = 0.30,
+	probe = 0.14, max_normal_z = 0.15,
+	gravity_start = 0.035, gravity_end = 0.22, rise_gravity = 0.65,
+	entry_fall = 1.0, max_fall = 3.5,
+	max_ticks = 120, lock_ticks = 24, grace_ticks = 7,
+	jump_out = 0.58, jump_boost = 0.8, jump_up = 9.5,
+	leave_input = 0.65, reverse_dot = -0.25, normal_match = 0.96, plane_match = 0.55,
+	tilt_radians = 0.085, tilt_rate = 10.0,
+}
+
+SLIDE :: struct {
+	min_speed, end_speed: f32, // entry/exit horizontal thresholds, m/s
+	entry_boost: f32,         // one additive boost per cooldown, never a speed reset
+	drag: f32,                // flat-ground deceleration, m/s squared
+	steer_rate: f32,          // heading convergence, 1/s; keeps speed
+	brake: f32,               // extra deceleration for reverse input, m/s squared
+	max_ticks, cooldown_ticks: u8, // duration and boost cooldown at 60 Hz
+	height, eye_height: f32,  // crouched physical hull and eye, metres
+	walk_speed: f32,          // crouch speed after the slide ends, m/s
+	camera_rate: f32,         // exponential stance camera smoothing, 1/s
+}{
+	min_speed=6.0, end_speed=3.5, entry_boost=1.2,
+	drag=2.0, steer_rate=1.3, brake=10.0,
+	max_ticks=90, cooldown_ticks=72,
+	height=0.95, eye_height=0.80, walk_speed=2.7, camera_rate=14.0,
+}
+

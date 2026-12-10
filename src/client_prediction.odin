@@ -592,12 +592,14 @@ client_world_apply_snapshot :: proc(world: ^Client_World, snapshot: ^Server_Snap
 			slow_ticks    = entity.slow_ticks,
 			dead       = entity.dead,
 			carrying_ore = entity.carrying_ore,
+			slide = {crouched=entity.crouched,active=entity.sliding},
 		}
 
 		if entity.id == world.local_entity_id {
 			world.local_team = entity.team
 			state.hop = snapshot.local_hop
 			state.wallrun = snapshot.local_wallrun
+			state.slide = snapshot.local_slide
 			client_prediction_reconcile(&world.prediction, snapshot.ack_input_tick, state)
 			continue
 		}
@@ -971,7 +973,7 @@ client_world_beam_end :: proc(world: ^Client_World, def: ^Spell_Def, eye, look: 
 		if !teams_are_enemies(world.local_team, remote.team) {
 			continue
 		}
-		if dist, hit := ray_cylinder_hit(eye, look, remote.display_state.pos, CHARACTER_RADIUS_M, CHARACTER_HEIGHT_M, reach); hit {
+		if dist, hit := ray_cylinder_hit(eye, look, remote.display_state.pos, CHARACTER_RADIUS_M, character_height(remote.display_state), reach); hit {
 			reach = dist
 			on_body = true
 		}
@@ -1237,7 +1239,7 @@ client_world_hitscan_strike :: proc(world: ^Client_World, eye, look: vec3, range
 		if !teams_are_enemies(world.local_team, remote.team) {
 			continue
 		}
-		dist, hit := ray_cylinder_hit(eye, look, remote.display_state.pos, CHARACTER_RADIUS_M, CHARACTER_HEIGHT_M, reach)
+		dist, hit := ray_cylinder_hit(eye, look, remote.display_state.pos, CHARACTER_RADIUS_M, character_height(remote.display_state), reach)
 		if !hit {
 			continue
 		}
@@ -1288,7 +1290,7 @@ client_world_acquire_target :: proc(world: ^Client_World, eye: vec3, look_dir: v
 		}
 		dist, hit := ray_cylinder_hit(
 			eye, look_dir, remote.display_state.pos,
-			TARGET_RADIUS_M, CHARACTER_HEIGHT_M, best_dist,
+			TARGET_RADIUS_M, character_height(remote.display_state), best_dist,
 		)
 		if !hit {
 			continue

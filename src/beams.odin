@@ -22,7 +22,7 @@ beams_tick :: proc(world: ^Entity_World, dt: f32, allowed: bool) {
 		def := &SPELL_DEFS[state.channel_spell]
 		char := world.characters[i]
 
-		origin := vec3{char.pos.x, char.pos.y, char.pos.z + PLAYER_EYE_M}
+		origin := vec3{char.pos.x, char.pos.y, char.pos.z + character_eye_height(char)}
 		dir := camera_forward(char.yaw, char.pitch)
 
 		// Running dry ends the beam and rests it. Without the rest, holding
@@ -89,7 +89,7 @@ beam_trace :: proc(world: ^Entity_World, caster_id: Entity_ID, def: ^Spell_Def, 
 			continue
 		}
 		// Capping at the best distance so far keeps only the nearest body.
-		dist, ok := ray_cylinder_hit(origin, dir, world.characters[i].pos, CHARACTER_RADIUS_M, CHARACTER_HEIGHT_M, hit_dist)
+		dist, ok := ray_cylinder_hit(origin, dir, world.characters[i].pos, CHARACTER_RADIUS_M, character_height(world.characters[i]), hit_dist)
 		if ok {
 			hit = id
 			hit_dist = dist

@@ -153,7 +153,12 @@ render_scene_build :: proc(scene: ^Render_Scene, sb: ^Scene_Builder, gc: ^Game_C
 	right := camera_right(yaw)
 	bob_z := math.sin(fx.bob_phase * 2.0) * 0.032 * fx.bob_amount
 	bob_r := math.sin(fx.bob_phase) * 0.018 * fx.bob_amount
-	eye := base_pos + vec3{0, 0, PLAYER_EYE_M + bob_z + fx.land_dip} + right * bob_r
+	eye_height := PLAYER_EYE_M+(SLIDE.eye_height-PLAYER_EYE_M)*fx.crouch_blend
+	eye := base_pos + vec3{0, 0, eye_height + bob_z + fx.land_dip} + right * bob_r
+	if playing && pred.predicted_char.slide.crouched && !world_point_free(eye,0.05) {
+		// Camera easing cannot put the eye through a low lintel after the hull ducks.
+		eye,_ = world_last_free(base_pos+vec3{0,0,SLIDE.eye_height},eye,0.05)
+	}
 	pitch = clampf(pitch - fx.cast_kick + math.sin(fx.bob_phase * 2.0) * 0.003 * fx.bob_amount, -CAM_PITCH_MAX - 0.1, CAM_PITCH_MAX + 0.1)
 
 	fwd := camera_forward(yaw, pitch)
@@ -351,7 +356,7 @@ render_scene_build :: proc(scene: ^Render_Scene, sb: ^Scene_Builder, gc: ^Game_C
 			phase := f32(ids[k]) * 2.21
 			pos.x += 0.045 * math.sin(sb.world_t * 1.37 + phase)
 			pos.y += 0.045 * math.cos(sb.world_t * 1.11 + phase * 0.83)
-			pos.z += CHARACTER_HEIGHT_M * 0.50 + 0.06 * math.sin(sb.world_t * 2.07 + phase)
+			pos.z += character_height(remote.display_state) * 0.50 + 0.06 * math.sin(sb.world_t * 2.07 + phase)
 			scene.wisps[k] = {pos.x, pos.y, pos.z, f32(u8(remote.team)) + hp}
 
 			// The crosshair's target is framed where it is actually drawn, bob and
@@ -453,7 +458,7 @@ render_scene_build :: proc(scene: ^Render_Scene, sb: ^Scene_Builder, gc: ^Game_C
 				// Leaves the hand orb and lands where the crosshair says, traced
 				// this frame the way the server will trace it.
 				from = {scene.hand_pos.x, scene.hand_pos.y, scene.hand_pos.z}
-				trace_eye := base_pos + vec3{0, 0, PLAYER_EYE_M}
+				trace_eye := base_pos + vec3{0, 0, character_eye_height(pred.predicted_char)}
 				look := camera_forward(gc.view_yaw, gc.view_pitch)
 				to, on_body = client_world_beam_end(world, def, trace_eye, look)
 			} else {

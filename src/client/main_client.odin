@@ -484,6 +484,7 @@ client_handle_input :: proc(gc: ^Game_Client, dt: f32) {
 	gc.move_input.move_fwd = fwd
 	gc.move_input.move_str = str
 	gc.move_input.sprint = input.key_shift
+	gc.move_input.crouch = input.key_ctrl
 	// Hold Space to jump; also latch a press that landed between sim ticks.
 	if input_consume_jump() || input.key_space {
 		gc.move_input.jump = true
@@ -522,7 +523,7 @@ client_update_target :: proc(gc: ^Game_Client) {
 		return
 	}
 	// The cast origin the server will use, not the bobbing render camera.
-	eye := pred.predicted_char.pos + vec3{0, 0, PLAYER_EYE_M}
+	eye := pred.predicted_char.pos + vec3{0, 0, character_eye_height(pred.predicted_char)}
 	look := camera_forward(gc.view_yaw, gc.view_pitch)
 
 	spell := HOTBAR[gc.selected_slot]
@@ -658,7 +659,7 @@ client_decide_cast :: proc(gc: ^Game_Client) -> (cast_spell: Spell_ID, charge_sp
 	}
 
 	// The cast origin and look the server will judge a targeted spell by.
-	eye := pred.predicted_char.pos + vec3{0, 0, PLAYER_EYE_M}
+	eye := pred.predicted_char.pos + vec3{0, 0, character_eye_height(pred.predicted_char)}
 	look := camera_forward(gc.view_yaw, gc.view_pitch)
 	// C winds Friendly Heal and leaves the number row alone. LMB winds the
 	// selected slot.
@@ -877,7 +878,7 @@ client_apply_aim_lock :: proc(gc: ^Game_Client, dt: f32) -> bool {
 		return false
 	}
 
-	eye := pred.predicted_char.pos + vec3{0, 0, PLAYER_EYE_M}
+	eye := pred.predicted_char.pos + vec3{0, 0, character_eye_height(pred.predicted_char)}
 	to_target := strike_center(remote.display_state.pos) - eye
 	dist := len_vec3(to_target)
 	if dist < 0.5 {

@@ -199,7 +199,7 @@ server_tick :: proc(server: ^Server) {
 
 	for i in 1..<MAX_ENTITIES {
 		if server.world.characters[i].active {
-			lag_comp_record(&server.lag_comp, Entity_ID(i), server.world.characters[i].pos, server.tick_id)
+			lag_comp_record(&server.lag_comp, Entity_ID(i), server.world.characters[i].pos, server.tick_id,character_height(server.world.characters[i]))
 		}
 	}
 
@@ -765,6 +765,7 @@ server_send_snapshots :: proc(server: ^Server) {
 		if self_id != INVALID_ENTITY {
 			snapshot.local_hop = server.world.characters[self_id].hop
 			snapshot.local_wallrun = server.world.characters[self_id].wallrun
+			snapshot.local_slide = server.world.characters[self_id].slide
 		}
 
 		// Gather (dist², id) for active entities
@@ -818,6 +819,8 @@ server_send_snapshots :: proc(server: ^Server) {
 				mana          = char.mana,
 				stamina       = char.stamina,
 				sprint_active = char.sprint_active,
+				crouched      = char.slide.crouched,
+				sliding       = char.slide.active,
 				team          = server.world.teams[id],
 				slow_ticks    = char.slow_ticks,
 				channel_spell = spell_state.channel_spell,
@@ -1265,7 +1268,7 @@ server_handle_spell_cast :: proc(
 		return false
 	}
 
-	origin := vec3{char.pos.x, char.pos.y, char.pos.z + PLAYER_EYE_M}
+	origin := vec3{char.pos.x, char.pos.y, char.pos.z + character_eye_height(char)}
 	direction := camera_forward(char.yaw, char.pitch)
 
 	// A bolt with nobody under the release crosshair is refused before the
@@ -1322,6 +1325,7 @@ server_handle_spell_cast :: proc(
 		}
 		char.pos = best
 		char.wallrun = {} // a teleport cannot borrow jump grace from its origin
+		char.slide.active = false
 		char.vel.x = blink_dir.x * 3.0
 		char.vel.y = blink_dir.y * 3.0
 
@@ -1392,7 +1396,7 @@ server_strike_hitscan :: proc(server: ^Server, caster_id: Entity_ID, eye, look: 
 		if !teams_are_enemies(caster_team, server.world.teams[i]) {
 			continue
 		}
-		dist, hit := ray_cylinder_hit(eye, look, server.world.characters[i].pos, CHARACTER_RADIUS_M, CHARACTER_HEIGHT_M, best_dist)
+		dist, hit := ray_cylinder_hit(eye, look, server.world.characters[i].pos, CHARACTER_RADIUS_M, character_height(server.world.characters[i]), best_dist)
 		if !hit {
 			continue
 		}
