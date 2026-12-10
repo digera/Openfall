@@ -22,6 +22,7 @@ try {
         throw "Graphical smoke test failed ($($client.ExitCode))"
     }
     if ((Get-Item "$Root\bin\wallrun-client.err").Length -gt 0) { throw 'Graphical client wrote stderr' }
+    if ($server.HasExited -or (Get-Item "$Root\bin\wallrun-server.err").Length -gt 0) { throw 'Smoke server failed; inspect bin/wallrun-server.err' }
     Write-Output 'PASS graphical Vulkan wall-run smoke test'
 } finally {
     foreach ($p in @($client,$server)) { if ($p -and -not $p.HasExited) { Stop-Process -Id $p.Id -Force } }

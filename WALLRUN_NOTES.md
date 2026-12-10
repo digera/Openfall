@@ -3,6 +3,8 @@
 ## Try the course
 
 From the repository in PowerShell, run `./tests/play_wallrun_course.ps1`.
+Use `-Section Tunnel`, `-Section Angle`, `-Section Short`, or `-Section Corner`
+to start at a specific obstacle; the default is `-Section Corridor`.
 It tests and builds the playable Vulkan course, opens a local server on 27126,
 and stops that server when you close the game. Choose a team and click to
 capture the mouse. You face east down the parallel-wall corridor. Shift+W
@@ -426,3 +428,29 @@ Remaining: manual launch currently always starts at the parallel corridor;
 make the other sections easy to select for human feel testing. A desktop capture
 retry returned wallpaper instead of the game surface, so it does not count as
 visual verification. Continue checking production builds and test-runner cleanup.
+
+## Pass 16 — selectable playable sections and runner cleanup
+
+Changes: the playable launcher accepts `-Section Corridor|Tunnel|Angle|Short|Corner`.
+Angled and corner spawns face along their walls. Section selection no longer
+requires autoplay, and the launcher still builds with scripted input disabled.
+It reports an unexpected server exit and cleans up its client instead of leaving
+an orphaned session. The smoke runner now checks server stderr/liveness too.
+
+Verification: PowerShell parsing and all 263 movement checks passed. Live corner
+autoplay with packet loss completed its safe-stop condition with 0.3%
+corrections and no errors. The playable Angle build launched its Vulkan client
+to the team-selection lobby. Deliberately killing that owned test server caused
+the expected launcher error and cleanup of its client and UDP 27126; a separate
+check confirmed no course process or bound port remained. This was an injected
+failure test, not an unexplained runtime crash; manual in-game controls were
+not reverified because usable desktop capture remains unavailable.
+
+Normal arena server, Vulkan client and headless client were rebuilt with all
+current movement changes. A fresh 30-second network run completed 1,798 predicted
+steps, 0.1% corrections and 300 tower comparisons with zero drift; no stderr.
+
+Remaining: inspect face-lock identity when normals change slightly. Comparing
+a new normal against a plane stored in the old normal's basis may make re-grab
+behavior depend on map position. Also continue runtime/feel checks and keep
+normal executables current as mechanics change.

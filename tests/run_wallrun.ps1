@@ -1,8 +1,7 @@
 param([switch]$BuildGame, [switch]$Autoplay, [switch]$Tunnel,
     [ValidateSet('None','Angle','Short','Corner')][string]$Geometry='None')
 $ErrorActionPreference = 'Stop'
-if ($Tunnel -and -not $Autoplay) { throw '-Tunnel requires -Autoplay' }
-if ($Geometry -ne 'None' -and (-not $Autoplay -or $Tunnel)) { throw '-Geometry requires -Autoplay and cannot be combined with -Tunnel' }
+if ($Geometry -ne 'None' -and $Tunnel) { throw '-Geometry cannot be combined with -Tunnel' }
 $GeometryId=@{None=0;Angle=1;Short=2;Corner=3}[$Geometry]
 $Root = Split-Path -Parent $PSScriptRoot
 $OdinRoot = if ($env:ODIN_ROOT) { $env:ODIN_ROOT } else { [Environment]::GetEnvironmentVariable('ODIN_ROOT','User') }
