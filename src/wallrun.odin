@@ -86,6 +86,9 @@ wallrun_enter :: proc(char: ^Character_State, input: Input_State, n: vec3) -> bo
 	tangent := heading-n*dot_vec3(heading,n)
 	if dot_vec3(heading,n) > WALLRUN.approach_dot || len_vec3(tangent) < WALLRUN.min_tangent ||
 	   dot_vec3(wish,n) > WALLRUN.leave_input { return false }
+	// Entry must be sustainable with the same input. Compare against the
+	// surviving tangent: inward speed can mask reversal on a steep approach.
+	if dot_vec3(wish,norm_vec3(tangent)) < WALLRUN.reverse_dot { return false }
 	w.active=true; w.normal=n; w.ticks=1; w.grace_ticks=0 // entry is the first attached tick
 	tangent=norm_vec3(tangent)*min(pace+WALLRUN.entry_boost,CHARACTER_MAX_SPEED)
 	char.vel.x=tangent.x; char.vel.y=tangent.y

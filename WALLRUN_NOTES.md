@@ -694,3 +694,26 @@ Remaining: active wall runs detach on reverse input, but the entry predicate
 does not yet apply that same direction check. Verify an airborne player braking
 against their travel at first contact cannot get a one-tick boosted attachment.
 Human visual feel assessment remains pending.
+
+## Pass 26 — reverse input consistently declines wall attachment
+
+Issue reproduced: pressing against travel at first airborne contact still granted
+an entry boost and a one-tick wall run, even though the same input detached an
+already active run. A steep inward approach could also mask an opposed wish
+when compared against the pre-contact velocity.
+
+Change: entry tests the wish against the surviving wall tangent using the same
+reverse threshold as sustain. Rejected entry applies normal airborne braking,
+creates no artificial lock, and can attach immediately when forward input returns.
+Jump/grace priorities and the existing reverse threshold are unchanged.
+
+Verification: the pre-fix first-contact braking assertion failed. All 343 checks
+passed after the fix, including steep approach, both threshold sides, clearance,
+momentum braking and immediate recovery. A real Vulkan client completed the
+angled-wall route with 5% loss: 29 attached ticks, one entry and a successful
+outward exit, 0.3% corrections, no stderr or camera-clearance failure.
+
+Remaining: directed edge cases are extensive but do not yet stress combinations
+of angle, approach speed, rise/fall and changing jump/crouch/reverse input over
+long sequences. Add a deterministic matrix with physical/state invariants to
+look for interactions the individual fixtures miss. Visual feel is still pending.
