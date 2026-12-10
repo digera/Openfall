@@ -12,7 +12,9 @@ WALLRUN_AUTOPLAY :: #config(WALLRUN_AUTOPLAY, false)
 #assert(!WALLRUN_AUTOPLAY || WALLRUN_COURSE)
 #assert(!WALLRUN_ORE_BREAK_DEMO || WALLRUN_AUTOPLAY)
 #assert(!WALLRUN_ORE_FAST_DEMO || WALLRUN_AUTOPLAY)
-when !WALLRUN_ORE_REVERSE_DEMO && (WALLRUN_ORE_FAST_DEMO || WALLRUN_ORE_SEAM_DEMO) {
+WALLRUN_ORE_INPUT_DEMO :: #config(WALLRUN_ORE_INPUT_DEMO,false)
+#assert(!WALLRUN_ORE_INPUT_DEMO || (WALLRUN_AUTOPLAY && WALLRUN_GEOMETRY_DEMO==6 && !WALLRUN_ORE_BREAK_DEMO && !WALLRUN_ORE_SEAM_DEMO))
+when !WALLRUN_ORE_INPUT_DEMO && !WALLRUN_ORE_REVERSE_DEMO && (WALLRUN_ORE_FAST_DEMO || WALLRUN_ORE_SEAM_DEMO) {
 	WALLRUN_ORE_REQUIRED_TICKS :: 24
 } else { WALLRUN_ORE_REQUIRED_TICKS :: 3 }
 WALLRUN_REMOTE_GAPS :: #config(WALLRUN_REMOTE_GAPS, false)
@@ -50,6 +52,11 @@ demo_ore_entry_speed: f32
 demo_ore_turn: f32
 demo_ore_seam_crossed: bool
 demo_ore_curve_ticks: int
+demo_ore_input_tick: int
+demo_ore_input_normal,demo_ore_input_velocity,demo_ore_input_position: vec3
+demo_ore_input_wall_ticks: u8
+demo_ore_input_yaw: f32
+demo_ore_input_released: bool
 demo_ore_destroyed_seen: bool
 demo_bend_entry_speed, demo_bend_min_speed: f32
 demo_last_wall_ticks: u8
@@ -152,6 +159,21 @@ wallrun_demo_geometry :: proc(gc: ^Game_Client, c: Character_State) -> Input_Sta
 			fmt.printf("[Bend input] immediate_release=true grace_jump=true speed=%.3f\n",wallrun_speed(c.vel))
 		}
 	}
+	when WALLRUN_ORE_INPUT_DEMO {
+		if demo_ore_input_tick>0 && demo_ticks==demo_ore_input_tick+1 {
+			assert(!c.wallrun.active && c.wallrun.grace_ticks==WALLRUN.grace_ticks && c.wallrun.lock_ticks==WALLRUN.lock_ticks && c.wallrun.ticks==demo_ore_input_wall_ticks+1,"curved input must release within its first sweep tick")
+			assert(dot_vec3(c.wallrun.normal,demo_ore_input_normal)>0.9999,"curved release must retain the substep contact normal")
+			assert(wallrun_speed(c.vel-demo_ore_input_velocity)<0.002 && wallrun_speed(c.pos-(demo_ore_input_position+demo_ore_input_velocity*SIMULATION_DT))<0.002,"curved release must keep velocity and all remaining travel")
+			demo_ore_input_released=true
+		}
+		if demo_ore_input_released && demo_ticks==demo_ore_input_tick+2 {
+			assert(!c.wallrun.active && c.wallrun.grace_ticks==0 && c.hop.buffer_ticks==0 && c.vel.z>0,"curved release grace jump must launch once")
+			assert(dot_vec3(c.wallrun.locked_normal,demo_ore_input_normal)>0.9999 && dot_vec3(c.vel,demo_ore_input_normal)>wallrun_speed(c.vel)*0.5,"curved grace jump must push from the departure face")
+			assert(wallrun_speed(c.vel)>=min(wallrun_speed(demo_ore_input_velocity)+WALLRUN.jump_boost,CHARACTER_MAX_SPEED)-0.01,"curved grace jump must retain momentum")
+			demo_geometry_exit=true
+			fmt.printf("[Ore input] immediate_release=true free_travel=true current_normal=true grace_jump=true speed=%.3f\n",wallrun_speed(c.vel))
+		}
+	}
 	when WALLRUN_BEND_JUMP_DEMO {
 		if demo_bend_action_tick>0 && demo_ticks>demo_bend_action_tick && !demo_geometry_exit {
 			assert(!c.wallrun.active && c.wallrun.grace_ticks==0 && c.vel.z>0,"jump on the face transition must launch immediately")
@@ -215,7 +237,7 @@ wallrun_demo_geometry :: proc(gc: ^Game_Client, c: Character_State) -> Input_Sta
 		} else when WALLRUN_GEOMETRY_DEMO==5 {
 			demo_geometry_exit=demo_geometry_exit || (demo_segment_early && demo_entries==2 && c.vel.z>0 && dot_vec3(c.vel,demo_last_normal)>1)
 		} else when WALLRUN_GEOMETRY_DEMO==6 {
-			when !WALLRUN_ORE_BREAK_DEMO {
+			when !WALLRUN_ORE_BREAK_DEMO && !WALLRUN_ORE_INPUT_DEMO {
 				demo_geometry_exit=demo_geometry_exit || (demo_entries==1 && demo_wall_ticks>=WALLRUN_ORE_REQUIRED_TICKS && (!WALLRUN_ORE_SEAM_DEMO || demo_ore_seam_crossed) && (!WALLRUN_ORE_REVERSE_DEMO || demo_ore_curve_ticks>=3) && c.vel.z>0 && dot_vec3(c.vel,demo_last_normal)>1 && wallrun_speed(c.vel)>=min(demo_ore_entry_speed+WALLRUN.jump_boost,CHARACTER_MAX_SPEED)-0.01)
 			}
 		} else {
@@ -227,7 +249,7 @@ wallrun_demo_geometry :: proc(gc: ^Game_Client, c: Character_State) -> Input_Sta
 	if demo_ticks>=600 {
 		when WALLRUN_ORE_FAST_DEMO {
 			fmt.printf("[Ore fast] entry_speed=%.3f normal_turn=%.3f wall_ticks=%d\n",demo_ore_entry_speed,demo_ore_turn,demo_wall_ticks)
-			when !WALLRUN_ORE_SEAM_DEMO { assert(demo_ore_turn>=2*math.PI,"fast ore course must complete a full curved circuit") }
+			when !WALLRUN_ORE_SEAM_DEMO && !WALLRUN_ORE_INPUT_DEMO { assert(demo_ore_turn>=2*math.PI,"fast ore course must complete a full curved circuit") }
 		}
 		when WALLRUN_GEOMETRY_DEMO==4 { fmt.printf("[Geometry bend] crossed=%v entry_speed=%.3f min_speed=%.3f\n",demo_geometry_bend,demo_bend_entry_speed,demo_bend_min_speed) }
 		when WALLRUN_GEOMETRY_DEMO==5 { fmt.printf("[Geometry segments] second_during_lock=%v entries=%d\n",demo_segment_early,demo_entries) }
@@ -272,9 +294,24 @@ wallrun_demo_geometry :: proc(gc: ^Game_Client, c: Character_State) -> Input_Sta
 		}
 		if demo_bend_input_released && !demo_geometry_exit { jump=true }
 	}
+	when WALLRUN_ORE_INPUT_DEMO {
+		jump=false
+		if c.wallrun.active {
+			yaw=math.atan2(c.vel.y,c.vel.x)
+			if demo_ore_input_tick==0 && c.wallrun.ticks>=3 {
+				candidate,normal,velocity,found:=wallrun_ore_input_candidate(c)
+				if found {
+					yaw=candidate.yaw; demo_ore_input_yaw=yaw
+					demo_ore_input_tick=demo_ticks; demo_ore_input_wall_ticks=c.wallrun.ticks
+					demo_ore_input_normal=normal; demo_ore_input_velocity=velocity; demo_ore_input_position=c.pos
+				}
+			}
+		}
+		if demo_ore_input_released && !demo_geometry_exit { yaw=demo_ore_input_yaw; jump=true }
+	}
 	gc.view_yaw=yaw; gc.view_pitch=0
 	forward:f32=1
-	when WALLRUN_ORE_SEAM_DEMO { if demo_geometry_exit { forward=0 } }
+	when WALLRUN_ORE_SEAM_DEMO || WALLRUN_ORE_INPUT_DEMO { if demo_geometry_exit { forward=0 } }
 	return {move_fwd=forward,sprint=true,yaw=yaw,jump=jump}
 }
 

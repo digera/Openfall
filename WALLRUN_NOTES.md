@@ -50,6 +50,9 @@ Add `-OreSeam` to an ore build to test the curved-to-flat transition, optionally
 with `-OreFast`. The seam and destruction variants are mutually exclusive.
 Add `-OreReverse` with `-OreSeam` to test the opposite transition. Its fast fixture
 seeds the cap on the initial flat face, then preserves it through the curved run.
+Add `-OreInput` with `-Autoplay -Geometry Ore` to steer away during a curved
+substep and jump on the next tick. It supports normal sprint speed or `-OreFast`,
+and cannot combine with the seam or destruction variants.
 The ordinary test runner also runs `./tests/run_server_movement_inputs.ps1`,
 which checks the real server queue against redundant missing input packets.
 `./tests/check_movement_tuning.ps1` runs the behavioral suite and checks that
@@ -1438,3 +1441,37 @@ replay and the actual networked autoplay route. The current live run verifies
 curved-following regressions, while the deliberate release is covered by shared
 simulation tests. Native visual feel remains unverified due the documented
 Windows desktop access failure.
+
+## Pass 47 — networked curved input exits
+
+Remaining from pass 46: deliberate mid-sweep departures were verified in shared
+simulation, but live coverage only followed the curve with forward input. Added
+an explicit OreInput autoplay variant that chooses a quantized wish accepted at
+tick start and rejected at the first curved substep. It operates on a copied
+character to select the input; normal gameplay never calls the fixture helper.
+The real controller still performs the departure and jump.
+
+The live route checks immediate release, unchanged horizontal velocity and full
+remaining travel, exact lock/grace timers, the current departure normal, then a
+next-tick outward grace jump with retained speed. It stops steering after the
+verified jump. This test can run at ordinary sprint speed or with the existing
+explicit 30 m/s entry fixture. Invalid flag combinations are rejected.
+
+All 96 prior outward/reverse fixtures now also exercise delayed serialized
+snapshots. The release arrives ten ticks late, followed by the jump, a duplicate
+jump packet and the reordered old release. Position, velocity, wall state,
+slide state and jump timing must remain exact after each delivery, without a
+prediction correction. The suite passes 705 checks, the fast course fixture and
+the server redundant-input loss test.
+
+Actual Vulkan runs with 5% loss passed both variants. Sprint entry/release kept
+8.232 m/s and the grace jump reached 9.032 m/s. Capped entry, release and jump
+kept 30 m/s. Both exercised the input change after three attached ticks, reported
+all release/travel/normal/jump assertions true and finished 600 ticks with 0.2%
+corrections, clear camera/hull checks and empty stderr. Normal server, Vulkan
+and headless builds, package checks and diff checks passed. No movement tuning,
+protocol, or unrelated gameplay changed.
+
+Remaining: check simultaneous jump priority over a mid-sweep departure and the
+last valid/first expired grace ticks after this new release path. Native visual
+feel remains unverified due the documented Windows desktop access failure.
