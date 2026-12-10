@@ -248,5 +248,6 @@ main :: proc() {
 	test_sliding()
 	test_movement_wire_replay()
 	test_vertical_movement()
+	test_wall_entry_buffer()
 	fmt.printf("MOVEMENT: %d checks passed\n",checks)
 }

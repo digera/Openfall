@@ -41,7 +41,7 @@ test_movement_wire_replay :: proc() {
 			if route==0 {
 				if c.wallrun.active { last_normal=c.wallrun.normal; wall_ticks+=1 }
 				input={move_fwd=1,yaw=c.wallrun.active ? 0 : (last_normal.y>0 ? 0.6 : -0.6),jump=c.wallrun.active && c.wallrun.ticks>=18}
-				if tick==1 { input.yaw=-0.1 }
+				if tick==1 { input.yaw=-0.1; input.jump=true }
 			} else if route==1 {
 				input={move_fwd=1,crouch=tick<30,yaw=0}
 				if c.slide.active { slide_ticks+=1 }

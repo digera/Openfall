@@ -9,6 +9,8 @@ capture the mouse. You face east down the parallel-wall corridor. Shift+W
 sprints; jump toward a wall, then release and press Space to jump outward.
 Aim toward the opposite wall to chain. Ctrl crouches or slides at speed; jump
 out of the slide to carry momentum. A low tunnel lies southeast of the corridor.
+An airborne Space press up to 50 ms before wall contact is buffered; holding
+Space after a ground jump does not automatically jump off the wall.
 Releasing movement or pressing against
 travel exits a run. The east section has angled and short walls; the north end
 has corners. Debug lines show movement state, horizontal speed, normal and timers.
@@ -370,3 +372,30 @@ wall jumps accept an active run or departure grace, but a press immediately
 before the first contact may be lost even though ground jumps are buffered.
 Keep checking narrow corridors, timers and cleanup without changing unrelated
 combat behavior.
+
+## Pass 14 — buffered wall-entry jumps and fresh-contact priority
+
+Issues: an airborne Space press just before first contact was lost. In a narrow
+corridor, a jump at the opposite wall could use the previous wall's departure
+grace and push toward the new wall instead of away. Both regressions failed
+before their respective fixes.
+
+Changes: wall entry consumes the existing serialized jump buffer, shared with
+ground jumps. Its unchanged 50 ms timing and ground-grip grace now live in the
+central `JUMP_TIMING` config. Holding Space after a ground jump cannot auto-jump
+off a wall because that press was already consumed. A valid new contact is
+resolved before old-wall grace; absent new contact, the existing coyote jump
+still works. No new network fields or protocol version are needed.
+
+Verification: 263 checks passed. Added immediate/early/released/expired presses,
+held-key suppression, exact buffer boundaries, same-wall lockout, immediate
+opposite-wall entry jumps, and the narrow-corridor grace priority case. Full
+serialized replay now begins with a buffered entry jump and still has zero
+drift (194 attached ticks); the tunnel and arena routes also remain exact.
+Release graphical course with 5% packet loss: three entries, two airborne
+chains, three wall jumps, 0.3% corrections, no stderr or camera-clearance failure.
+
+Remaining: extend real graphical autoplay to the angled, short-wall and corner
+sections. Their isolated physics coverage is good, but the current live chain
+route mostly exercises the parallel corridor. Visual feel testing remains
+pending, and passing tests do not establish Titanfall 2 equivalence.

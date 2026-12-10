@@ -45,8 +45,8 @@ CHARACTER_JUMP_VELOCITY :: f32(6.6)
 //
 // Every landing faster than HOP_SAFE_SPEED costs health (landing_damage), so a
 // chain of hops is health traded for ground covered.
-HOP_SETTLE_TICKS  :: 3        // 50 ms of contact before the feet grip
-HOP_GRACE_TICKS   :: 3        // 50 ms: an early press waits this long for the ground
+HOP_SETTLE_TICKS  :: JUMP_TIMING.ground_grip_ticks
+HOP_GRACE_TICKS   :: JUMP_TIMING.buffer_ticks
 CHARACTER_AIR_TURN :: f32(2.5) // 1/s: how fast air steering bends momentum above run speed
 CHARACTER_MAX_SPEED :: f32(30.0)  // horizontal, m/s
 CHARACTER_MAX_RISE  :: f32(20.0)  // upward, m/s: the most any blast can throw a body skyward
@@ -117,7 +117,7 @@ simulate_character_step :: proc(char: ^Character_State, input: Input_State, dt: 
 	char.landing = {}
 
 	// A press is the edge, not the key being down. It waits in the buffer
-	// for up to HOP_GRACE_TICKS for feet to jump from.
+	// for up to HOP_GRACE_TICKS for ground or wall contact to jump from.
 	pressed := input.jump && !char.hop.jump_held
 	char.hop.jump_held = input.jump
 	if pressed {
