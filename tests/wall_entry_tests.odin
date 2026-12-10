@@ -1,0 +1,45 @@
+package main
+
+test_wall_entry_buffer :: proc() {
+	test_map()
+	c:=runner(); i:=Input_State{move_fwd=1,yaw=-0.1,jump=true}
+	simulate_character_step(&c,i,SIMULATION_DT)
+	expect(!c.wallrun.active && c.vel.y>0 && c.vel.z>0 && c.hop.buffer_ticks==0,"jump pressed on first wall contact launches immediately")
+	vz:=c.vel.z
+	simulate_character_step(&c,i,SIMULATION_DT)
+	expect(c.vel.z<vz && c.wallrun.lock_ticks>0,"held entry jump cannot repeat or bypass departed-face lock")
+	c=runner(); c.pos.y=-0.98; c.vel={10,-6,0}; i={move_fwd=1,yaw=-0.54,jump=true}
+	simulate_character_step(&c,i,SIMULATION_DT)
+	expect(!c.wallrun.active && c.hop.buffer_ticks>0 && c.vel.z<=0,"early airborne jump waits briefly for contact")
+	i.jump=false
+	for _ in 0..<3 { simulate_character_step(&c,i,SIMULATION_DT) }
+	expect(c.vel.y>0 && c.vel.z>0 && c.hop.buffer_ticks==0,"released early press is consumed on upcoming wall attachment")
+	c=runner(); c.pos.y=-0.5; c.vel={10,-6,0}; i.jump=true
+	for _ in 0..<8 { simulate_character_step(&c,i,SIMULATION_DT) }
+	expect(c.wallrun.active && c.vel.z<=0 && c.hop.buffer_ticks==0,"expired entry buffer cannot jump just because Space remains held")
+	c=runner(); c.wallrun={locked_normal={0,1,0},locked_plane=-1.2,lock_ticks=WALLRUN.lock_ticks}
+	i={move_fwd=1,yaw=-0.1,jump=true}
+	simulate_character_step(&c,i,SIMULATION_DT)
+	expect(!c.wallrun.active && c.vel.z<=0,"buffered jump cannot create contact on a locked wall")
+	world_solid_boxes[1]={center={0,2,10},half={100,0.5,10}}
+	c=runner(); c.pos.y=1.2; c.vel={10,2,0}; c.wallrun={locked_normal={0,1,0},locked_plane=-1.2,lock_ticks=WALLRUN.lock_ticks}
+	i={move_fwd=1,yaw=0.1,jump=true}
+	simulate_character_step(&c,i,SIMULATION_DT)
+	expect(c.vel.y<0 && c.vel.z>0 && c.wallrun.locked_normal.y<0,"buffered entry jump can chain from the opposite wall immediately")
+	c=runner(); c.pos.z=0; c.on_ground=true; i={move_fwd=1,yaw=-0.1,jump=true}
+	for _ in 0..<5 { simulate_character_step(&c,i,SIMULATION_DT) }
+	expect(c.wallrun.active && c.wallrun.lock_ticks==0 && c.vel.z<CHARACTER_JUMP_VELOCITY,"holding a ground jump enters a wall run without an automatic second jump")
+	c=runner(); c.hop.buffer_ticks=2; i.jump=false
+	simulate_character_step(&c,i,SIMULATION_DT)
+	expect(c.vel.z>0 && c.hop.buffer_ticks==0,"last accepted buffered tick still launches at wall entry")
+	c=runner(); c.hop.buffer_ticks=1
+	simulate_character_step(&c,i,SIMULATION_DT)
+	expect(c.wallrun.active && c.vel.z<=0,"wall-entry buffer expires at the same boundary as ground buffering")
+	test_map(); world_solid_boxes[0].center.y=-0.9
+	world_solid_boxes[1]={center={0,0.9,10},half={100,0.5,10}}
+	c=runner(); c.pos.y=0.1; c.vel={10,2,0}
+	c.wallrun={normal={0,1,0},locked_normal={0,1,0},locked_plane=-0.1,lock_ticks=20,grace_ticks=4}
+	i={move_fwd=1,yaw=0.1,jump=true}
+	simulate_character_step(&c,i,SIMULATION_DT)
+	expect(!c.wallrun.active && c.vel.y<0 && c.vel.z>0 && c.wallrun.locked_normal.y<0,"new opposite contact takes priority over old-wall grace in narrow corridors")
+}

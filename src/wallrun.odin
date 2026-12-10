@@ -85,17 +85,19 @@ wallrun_enter :: proc(char: ^Character_State, input: Input_State, n: vec3) -> bo
 	tangent=norm_vec3(tangent)*min(pace+WALLRUN.entry_boost,CHARACTER_MAX_SPEED)
 	char.vel.x=tangent.x; char.vel.y=tangent.y
 	char.vel.z=max(char.vel.z,-WALLRUN.entry_fall)
+	// An early press uses the same serialized buffer as a ground jump. A
+	// grounded jump already consumed it, so holding Space cannot auto-chain.
+	if char.hop.buffer_ticks>0 { wallrun_jump(char) }
 	return true
 }
 
-// Called before ordinary air steering, so entering never loses the incoming
-// speed to an axis collision. A jump consumes grace before an opposite grab.
+// Called before ordinary air steering, so entering never loses incoming speed.
+// A fresh valid opposite contact wins over grace from a departed wall.
 wallrun_tick :: proc(char: ^Character_State, input: Input_State, pressed: bool, dt: f32) {
 	w := &char.wallrun
 	if char.on_ground || char.dead { w^ = {}; return }
 	if w.lock_ticks > 0 { w.lock_ticks -= 1 }
-	if pressed && (w.active || w.grace_ticks > 0) { wallrun_jump(char); return }
-	if w.grace_ticks > 0 { w.grace_ticks -= 1 }
+	if pressed && w.active { wallrun_jump(char); return }
 	wish := wallrun_wish(input)
 	if w.active {
 		n, contact := wallrun_probe(char.pos, -w.normal, WALLRUN.probe)
@@ -110,11 +112,18 @@ wallrun_tick :: proc(char: ^Character_State, input: Input_State, pressed: bool, 
 		w.normal = n // follow shallow face changes; the camera eases separately
 		return
 	}
+	if wallrun_try_contact(char,input,dt) { return }
+	if pressed && w.grace_ticks>0 { wallrun_jump(char); return }
+	if w.grace_ticks>0 { w.grace_ticks-=1 }
+}
+
+wallrun_try_contact :: proc(char: ^Character_State, input: Input_State, dt: f32) -> bool {
 	pace := wallrun_speed(char.vel)
-	if pace < WALLRUN.min_speed || len2_vec3(wish) < 0.5 { return }
+	wish := wallrun_wish(input)
+	if pace < WALLRUN.min_speed || len2_vec3(wish) < 0.5 { return false }
 	heading := vec3{char.vel.x, char.vel.y, 0}/pace
 	// Include both sides for a grazing entry; the velocity probe catches fast
-// approaches before the swept collision has a chance to remove momentum.
+	// approaches before the swept collision has a chance to remove momentum.
 	dirs := [3]vec3{heading, camera_right(input.yaw), -camera_right(input.yaw)}
 	for dir in dirs {
 		n, found := wallrun_probe(char.pos, dir, WALLRUN.probe + pace*dt)
@@ -123,8 +132,9 @@ wallrun_tick :: proc(char: ^Character_State, input: Input_State, pressed: bool, 
 		if len_vec3(tangent) < WALLRUN.min_tangent || dot_vec3(wish, n) > WALLRUN.leave_input { continue }
 		// Only attach within the short contact probe, never magnetize across a gap.
 		if _, near := wallrun_probe(char.pos, -n, WALLRUN.probe); !near { continue }
-		if wallrun_enter(char,input,n) { return }
+		if wallrun_enter(char,input,n) { return true }
 	}
+	return false
 }
 
 // Locate a contact using exactly the cylinder samples used by blocked().

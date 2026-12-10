@@ -1,6 +1,6 @@
 package main
 
-// MOVEMENT TUNING. Wall-run, slide and movement-camera settings live here.
+// MOVEMENT TUNING. Wall-run, slide, jump and movement-camera settings live here.
 // Shared by authoritative movement and prediction; times are
 // fixed 60 Hz ticks so rewinding a snapshot cannot change a grace boundary.
 WALLRUN :: struct {
@@ -57,4 +57,9 @@ SLIDE :: struct {
 MOVEMENT_CAMERA :: struct {
 	clearance: f32, // eye collision padding and maximum sweep step, metres
 }{clearance=0.05}
+
+JUMP_TIMING :: struct {
+	buffer_ticks: u8,      // early press accepted before ground or wall contact, 60 Hz
+	ground_grip_ticks: u8, // landing/slide-exit grace before ground friction, 60 Hz
+}{buffer_ticks=3,ground_grip_ticks=3}
 
