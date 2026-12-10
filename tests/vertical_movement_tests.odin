@@ -29,6 +29,8 @@ test_vertical_movement :: proc() {
 	c=runner(); c.pos={0,0,1.3}; c.vel={9,0,CHARACTER_MAX_RISE}
 	simulate_character_step(&c,{},SIMULATION_DT)
 	expect(!c.on_ground && c.vel.z==0 && c.pos.z>1.43 && c.pos.z<1.44 && c.vel.x==9,"upward sweep closes the ceiling gap without snapping or losing XY speed")
+	eye:=camera_safe_eye(c,c.pos+vec3{0,0,CHARACTER_EYE_HEIGHT_M})
+	expect(world_point_free(eye,0.05),"standing camera stays clear at tight ceiling contact")
 	c=runner(); c.pos={0,0,3.12}; c.vel={9,0,-30}
 	simulate_character_step(&c,{jump=true},SIMULATION_DT)
 	expect(!c.on_ground && c.pos.z>3 && c.vel.z==CHARACTER_JUMP_VELOCITY && c.vel.x==9,"buffered jump fires on swept touchdown and retains momentum")
@@ -36,4 +38,18 @@ test_vertical_movement :: proc() {
 	simulate_character_step(&c,{},SIMULATION_DT); rest:=c.pos
 	for _ in 0..<60 { simulate_character_step(&c,{},SIMULATION_DT) }
 	expect(c.on_ground && c.pos==rest,"swept touchdown remains stable on a thin ledge")
+	test_map(); world_solid_boxes[0]={center={0,0,2},half={0.01,10,2}}
+	c=runner(); c.pos={-1,0,0}; c.on_ground=true
+	eye=camera_safe_eye(c,{1,0,CHARACTER_EYE_HEIGHT_M})
+	expect(eye.x<0 && world_point_free(eye,MOVEMENT_CAMERA.clearance),"camera sweep cannot cross a thin wall even when its desired endpoint is clear")
+	test_map(); world_solid_boxes[0]={center={0,0,2},half={1,1,2}}
+	c.pos={1.4,0.5,0}
+	eye=camera_safe_eye(c,{0.5,1.4,CHARACTER_EYE_HEIGHT_M})
+	expect(eye.x>1 && world_point_free(eye,MOVEMENT_CAMERA.clearance),"camera interpolation cannot cut through an outside corner")
+	desired:=c.pos+vec3{0,0,CHARACTER_EYE_HEIGHT_M}
+	expect(camera_safe_eye(c,desired)==desired,"unobstructed camera keeps exact intended position")
+	test_map(); world_solid_boxes[0]={center={5,0,1.6},half={2,2,0.3}}
+	c.pos={5,0,0}; c.slide.crouched=true
+	eye=camera_safe_eye(c,c.pos+vec3{0,0,CHARACTER_EYE_HEIGHT_M})
+	expect(world_point_free(eye,MOVEMENT_CAMERA.clearance) && eye.z>SLIDE.eye_height,"crouch camera easing is constrained at the low roof")
 }

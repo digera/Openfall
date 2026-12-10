@@ -318,3 +318,29 @@ Remaining: camera clearance needs its own check at the now-tighter ceiling
 contact. The standing eye sits slightly above the top collision sample, and
 the existing camera clamp only covers crouching. Also check render interpolation
 near corners and correction offsets before calling camera clipping handled.
+
+## Pass 12 — camera clearance through ceilings and interpolation
+
+Issue: the standing eye is above the upper hull sample, so a tight ceiling
+contact could put it inside the roof. The crouch-only endpoint clamp also
+could not detect a thin wall crossed by interpolation when the far endpoint
+was free. The standing-ceiling regression failed before the fix.
+
+Changes: sweep the desired rendered eye from the character's checked upper
+hull sample and stop at the first obstruction. This applies to both stances,
+camera easing, bob and prediction offsets. Unobstructed eye positions remain
+exact. Clearance is centralized in `MOVEMENT_CAMERA`; no physics state or aim
+direction is changed. The autoplay renderer asserts eye clearance every frame.
+
+Verification: 248 checks passed, including standing ceiling contact, a clear
+endpoint across a thin wall, interpolation across an outside corner, exact
+unobstructed positioning and low-roof crouch easing. Both release graphical
+scenarios ran with 5% packet loss and the per-frame camera assertion. Tunnel:
+successful traversal/stand-up, 0.3% corrections. Wall course: three entries,
+two chains, three jumps, 0.2% corrections. No stderr; both stayed near the
+existing 120 Hz presentation limit.
+
+Remaining: the physical firing/targeting eye still uses nominal stance height.
+Check that its origin also stays clear at tight ceilings, so camera clearance
+does not leave a shot spawning inside overhead geometry. Human visual feel
+assessment remains pending; geometry assertions do not replace it.
