@@ -1044,5 +1044,41 @@ rebuilt, and package/diff checks passed.
 
 Remaining: the contact matrices focus on static boxes. Destructible ore uses the
 fallback plane identity and different surface normals; exercise disappearing
-wall contact, exposed voxel corners and subsequent grace/chaining behavior.
+wall contact, exposed node boundaries and subsequent grace/chaining behavior.
+Human visual feel remains unverified for the desktop-access reason in pass 29.
+
+## Pass 37 — exact contact normals on destructible ore cores
+
+Ore collision is a union of analytic node spheres and, when exposed, a thin
+cylindrical core. Reproduced a vertical core hit receiving the sloped normal of
+a nearby surviving sphere that the player had not hit. The old normal lookup
+searched with an extra node radius, allowing that unrelated sphere to override
+the actual cylindrical contact and reject an otherwise valid wall entry.
+
+Player movement queries now pass their exact collision padding to the ore normal
+lookup. A sphere contributes a normal only if that padded contact actually hits
+it; otherwise the exposed core supplies its radial horizontal normal. The
+optional parameter preserves the previous nearest-node estimate for other
+callers. This adjacent collision-query change is necessary to align wall-run
+eligibility with the surface that blocked the player. Ore geometry, mining,
+rendering and tuning are unchanged.
+
+Verification: 633 checks passed. New tests cover the original core mismatch,
+airborne momentum-preserving entry, 16 height/orientation combinations, and a
+real sloping sphere whose normal must still reject a steep wall run. Removing
+the contacted node/core preserves speed and grace; both a subsequent grace jump
+and a jump on the destruction tick launch outward. Restoring the core cannot
+bypass same-face lockout, while its opposite face remains eligible. The restored
+face fixture also proves it can attach when the lock is cleared.
+
+The updated real Vulkan game passed a two-client corridor run with 5% loss,
+remote gaps and stale-owner injection: each had six entries, four chains, five
+jumps and 40 slide ticks, zero unsafe remote poses, and 0.5%/0.2% corrections.
+Stderr and live hull/camera checks passed. Normal binaries were rebuilt and
+package/diff checks passed. Ore-specific behavior in this pass is verified by
+the collision/simulation tests; the live corridor is a general regression run.
+
+Remaining: add a playable ore-core section and a targeted live entry/jump route,
+then exercise tower removal through authoritative snapshots. Distinct ore
+towers still use the fallback plane lock rather than static-solid identity.
 Human visual feel remains unverified for the desktop-access reason in pass 29.
