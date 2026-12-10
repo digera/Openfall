@@ -76,6 +76,57 @@ test_wall_contact_corrections :: proc() {
 	expect(eye_shifts==0,"camera clearance also preserves the final eye position across the tested wall-contact corrections")
 	expect(camera_failures==0,"corrected wall cameras stay clear while the offset decays without changing physical momentum")
 	test_correction_budget()
+	test_occluded_wall_corrections()
+}
+
+test_occluded_wall_corrections :: proc() {
+	speeds:=[3]f32{8,18,30}; directions:=[2]f32{-1,1}; delays:=[3]int{1,3,6}
+	cases,failures,clipped,released:int
+	max_distance,max_eye_jump:f32
+	for orientation in 0..<16 { for speed in speeds { for direction in directions { for delay in delays {
+		test_map()
+		a:=f32(orientation)*math.PI/8; n:=vec3{math.cos(a),math.sin(a),0}; tangent:=vec3{-n.y,n.x,0}*direction
+		b:=&world_solid_boxes[0]; b^={center={0,0,10},half={0.5,50,10},yaw=a}
+		x_offset:f32=abs(n.x)>0.001 ? (n.x>0 ? 1 : -1)*CHARACTER_RADIUS_M*0.7 : 0
+		authority:=runner(); authority.pos=n*(0.5+CHARACTER_RADIUS_M+0.01)+vec3{x_offset,0,3.19}; authority.vel=tangent*speed-n*0.2
+		input:=input_quantize(Input_State{move_fwd=1,yaw=math.atan2(tangent.y,tangent.x)})
+		simulate_character_step(&authority,input,SIMULATION_DT)
+		assert(authority.wallrun.active,"occluded correction must start attached")
+		acknowledged:=authority; local:=authority; local.pos-=n*2
+		assert(!simulate_character_blocked(local.pos),"both sides of occluded correction must have clear bodies")
+		world:=&movement_wire_world; world^={}; world.local_entity_id=1
+		client_prediction_reconcile(&world.prediction,0,local)
+		for tick in 1..=delay { simulate_character_step(&authority,input,SIMULATION_DT); client_prediction_step(&world.prediction,u32(tick),input) }
+		pred:=&world.prediction; before:=pred.predicted_char
+		alphas:=[3]f32{0,0.5,1}; old_render,old_eye:[3]vec3
+		for alpha,index in alphas {
+			old_render[index]=client_prediction_render_pos(pred,alpha)
+			old_eye[index]=camera_safe_eye(before,old_render[index]+vec3{0,0,character_eye_height(before)})
+		}
+		packet:=movement_test_snapshot(acknowledged,0); buffer:[MAX_PACKET_SIZE]u8
+		nbytes:=serialize_server_snapshot(&packet,buffer[:]); decoded,ok:=deserialize_server_snapshot(buffer[:nbytes]); assert(ok)
+		world.local_time=f64(delay)*f64(SIMULATION_DT); client_world_apply_snapshot(world,&decoded)
+		p:=pred.predicted_char; distance:=len_vec3(before.pos-p.pos); max_distance=max(max_distance,distance)
+		valid:=distance>1 && distance<MOVEMENT_CAMERA.correction_limit && !pred.teleported && pred.mispredict_count==1
+		valid=valid && len_vec3(p.pos-authority.pos)<0.00001 && len_vec3(p.vel-authority.vel)<0.00001 && p.wallrun==authority.wallrun && p.hop==authority.hop && p.slide==authority.slide
+		for alpha,index in alphas {
+			desired:=client_prediction_render_pos(pred,alpha)+vec3{0,0,character_eye_height(p)}
+			eye:=camera_safe_eye(p,desired)
+			valid=valid && len_vec3(client_prediction_render_pos(pred,alpha)-old_render[index])<0.00001 && world_point_free(eye,MOVEMENT_CAMERA.clearance) && box_local(b,eye).x>=0.5+MOVEMENT_CAMERA.clearance-0.00001
+			if len_vec3(eye-desired)>1 { clipped+=1 }
+			max_eye_jump=max(max_eye_jump,len_vec3(eye-old_eye[index]))
+		}
+		for frame in 0..<120 {
+			client_prediction_decay_offset(pred,1.0/120)
+			desired:=client_prediction_render_pos(pred,1)+vec3{0,0,character_eye_height(p)}; eye:=camera_safe_eye(p,desired)
+			valid=valid && world_point_free(eye,MOVEMENT_CAMERA.clearance) && box_local(b,eye).x>=0.5+MOVEMENT_CAMERA.clearance-0.00001 && pred.predicted_char==p
+			if frame==119 && eye==desired { released+=1 }
+		}
+		if !valid { failures+=1 }; cases+=1
+	} } } }
+	fmt.printf("[Occluded corrections] cases=%d failures=%d clipped_alphas=%d released=%d max_distance=%.6f max_eye_jump=%.6f\n",cases,failures,clipped,released,max_distance,max_eye_jump)
+	expect(cases==288 && failures==0,"occluded authoritative corrections replay exact movement and keep every sampled eye on the authoritative wall side")
+	expect(clipped==cases*3 && released==cases,"occluded correction offsets are constrained despite raw interpolation continuity and release after decay")
 }
 
 test_correction_budget :: proc() {

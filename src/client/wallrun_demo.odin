@@ -348,6 +348,10 @@ wallrun_demo_ore_jump_delay :: proc() -> int {
 wallrun_demo_report_peers :: proc() {
 	when WALLRUN_CAMERA_CLEARANCE { assert(demo_camera_frame==240,"live camera fixture must render every clearance and release phase") }
 	when WALLRUN_OWNER_CORRECTION { assert(demo_owner_error_injected && demo_owner_error_corrected,"live wall run must actually receive and smooth the injected prediction error") }
+	when WALLRUN_OCCLUDED_CORRECTION {
+		assert(demo_owner_clipped_frames>0 && demo_owner_released_frames>0,"actual occluded correction must constrain and release the rendered camera")
+		fmt.printf("[Occluded owner render] constrained=%d released=%d max_constraint=%.6f\n",demo_owner_clipped_frames,demo_owner_released_frames,demo_owner_max_eye_constraint)
+	}
 	fmt.printf("[Movement peers] seen=%v crouched=%v sliding=%v pose_smoothed=%v unsafe_pose=%d\n",demo_peer_seen,demo_peer_crouched,demo_peer_sliding,demo_peer_pose_smoothed,demo_peer_unsafe_pose)
 	when WALLRUN_REMOTE_GAPS {
 		fmt.printf("[Movement gaps] dropped=%d capped_ticks=%d\n",demo_peer_dropped,demo_peer_extrap_ticks)

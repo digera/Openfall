@@ -1876,3 +1876,48 @@ Remaining: combine an actual authoritative correction with an occluded or
 grazing wall transition, rather than independent render-offset injection.
 Continue testing precision and transition stability; native visual feel remains
 unverified because Windows desktop activation is denied.
+
+## Pass 58 — actual authority correction across an obstructing wall
+
+Remaining from pass 57: the rendered clearance fixtures used synthetic visual
+offsets independently of authoritative reconciliation. Added 288 serialized
+correction cases: a locally displaced attached player predicts on the wrong
+side of a wall, then receives an earlier authoritative state after 1/3/6 ticks.
+The matrix spans 16 wall orientations, both directions and 8/18/30 m/s. Replay
+must recover exact authoritative position, velocity, wall/lock state, jump
+timers and slide state. All three tested interpolation alphas preserve the raw
+render position, while the final eye stays clear on the authoritative side.
+Every case releases camera constraints after offset decay without changing
+physical movement. Maximum correction distance was 2.003832 m.
+
+Added explicit `-OwnerCorrection -OccludedCorrection` live mode. It displaces
+only local prediction two metres across the existing corridor wall. A separate
+unfaulted simulation consumes the same actual sent inputs; an actual received
+server snapshot must restore that state exactly. Unlike pass 57, normal scene
+geometry and the actual predicted player drive every rendered frame. The new
+render observation checks that the authoritative correction both constrains
+and releases the eye. The synthetic camera fixture cannot be combined with it.
+
+The live Vulkan run with 5% loss passed. The received correction was 2.000 m,
+raw interpolation jump was zero, and authority/momentum/wall state and camera
+easing history were restored or retained as appropriate. The camera required
+a 1.789836 m shift at reconciliation to get back onto the authoritative wall
+side; after frame decay, the largest rendered constraint was 1.391021 m. There
+were 16 constrained and 1,110 clear observed frames. This deliberately injected
+wrong-side error cannot preserve both the old view and collision safety; the
+test explicitly accepts that necessary camera shift and does not describe it
+as a snap-free normal wall transition. The unit matrix's largest forced eye
+shift was 1.876676 m.
+
+The live run still completed 92 wall ticks, six entries, four chains, five
+jumps and 40 slide ticks. Expected prediction corrections rose to 0.3%; camera/
+hull assertions passed and client/server stderr was empty. All 773 movement
+checks and server input-loss checks pass, as do normal server, Vulkan and
+headless builds, package checks and staged diff checks. Production movement,
+camera collision and tuning are unchanged; adjacent hooks are opt-in test
+instrumentation for real network and renderer verification.
+
+Remaining: sustained wall-jump-to-slide routes under simultaneous jump/crouch
+input and genuine collision changes still deserve broader physical/replay
+coverage. Continue feel and edge-case passes. Native visual feel remains
+unverified because desktop activation is denied.

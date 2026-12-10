@@ -168,7 +168,11 @@ render_scene_build_frame :: proc(scene: ^Render_Scene, sb: ^Scene_Builder, gc: ^
 	when WALLRUN_CAMERA_CLEARANCE {
 		if demo_camera_active { camera_character=demo_camera_character; eye=demo_camera_desired; yaw=0; pitch=0 }
 	}
-	if playing { eye=camera_safe_eye(camera_character,eye) }
+	if playing {
+		desired_eye:=eye
+		eye=camera_safe_eye(camera_character,eye)
+		when WALLRUN_OCCLUDED_CORRECTION { wallrun_demo_observe_occluded_eye(gc,desired_eye,eye) }
+	}
 	when WALLRUN_AUTOPLAY {
 		if playing { assert(world_point_free(eye,MOVEMENT_CAMERA.clearance),"rendered movement camera penetrated geometry") }
 	}

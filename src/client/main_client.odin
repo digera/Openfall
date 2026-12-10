@@ -579,7 +579,7 @@ client_step_simulation :: proc(gc: ^Game_Client, dt: f32, idle := false) {
 		}
 		gc.client_world.client_tick += 1
 		client_prediction_step(&gc.client_world.prediction, gc.client_world.client_tick, qinput)
-		when WALLRUN_OWNER_CORRECTION { wallrun_demo_inject_owner_error(gc) }
+		when WALLRUN_OWNER_CORRECTION { wallrun_demo_inject_owner_error(gc,qinput) }
 
 		// History shift (newest first)
 		for i := INPUT_REDUNDANCY - 1; i > 0; i -= 1 {
