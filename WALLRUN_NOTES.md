@@ -46,6 +46,9 @@ also checks that both clients observe remote crouch/slide state and stance easin
 Add `-RemoteGaps` to the autoplay build to withhold remote records for 20 ticks
 every two seconds; run with two clients to verify capped extrapolation/recovery.
 Add `-StaleOwner` to replay a received owner snapshot after its inputs expire.
+Add `-OwnerCorrection` to corridor autoplay to introduce a clear 1.2 m local
+prediction error during a wall run and verify that a real server snapshot
+corrects it without a render-position jump. It cannot combine with `-StaleOwner`.
 Add `-OreBreak` with `-Autoplay -Geometry Ore` to mine the supporting core on the
 server while attached, then verify the authoritative removal and grace jump.
 Use `-OreFast` instead to seed 30 m/s at ore entry on both endpoints and verify
@@ -1677,3 +1680,47 @@ package checks and diff checks passed. No protocol or collision behavior changed
 Remaining: camera/movement transitions under a real authoritative correction,
 rather than only exact deterministic replay, and continued edge-case checks.
 Native visual feel remains unverified because desktop activation is denied.
+
+## Pass 53 — smooth real wall-contact corrections
+
+Remaining from pass 52: most replay checks had identical client and authority
+states. Added 768 genuine missed/false-contact cases on flat walls and curved
+cores: 16 orientations, both directions, 8/18/30 m/s, and ordinary movement or a
+jump during the disagreement. The client starts 0.2 m nearer/farther from the
+wall; a delayed serialized authoritative state must replay the remaining inputs
+to exact position, velocity, wall/lock state, slide state and jump timing.
+
+This exposed an unnecessary visual snap in 256 cases. All corrections remained
+below the existing 2.5 m hard-snap boundary (maximum 1.922 m), but the separate
+one-metre smoothing cap discarded part of the correction immediately. The visual
+offset now uses the same 2.5 m budget as the hard-snap boundary. Larger individual
+corrections still snap; repeated ordinary corrections still have a bounded
+accumulated offset. The limit and existing decay rate (16 per second) now live
+in MOVEMENT_CAMERA. Non-positive render time leaves the offset unchanged.
+
+This adjacent prediction change is required to keep ordinary wall-entry and
+jump corrections smooth; physical authority, input replay, momentum and the
+protocol are unchanged. Camera clearance still runs after render interpolation.
+All 768 cases now preserve interpolated position at alpha 0/0.5/1, and the final
+collision-checked eye changes by at most about 0.000001 m on reconciliation.
+The offset decays without penetration or physical-velocity changes. Additional
+checks cover the inclusive budget boundary, hard snaps just beyond it, repeated
+correction accumulation and frame-partition-independent decay.
+
+Added an explicit OwnerCorrection live fixture. It introduces only a local
+prediction displacement along a clear flat wall; unchanged server simulation
+and an actual received snapshot must recover it. The live run with 5% packet
+loss corrected 1.200 m with render_jump=0.000000, unchanged momentum/wall state
+and retained camera easing history. It then completed four airborne chains,
+five wall jumps and 40 slide ticks. The expected extra correction raised the
+reported rate to 0.3%; camera/hull checks stayed clear and stderr was empty.
+
+Verification: 753 checks and the server input-loss test pass; all 19 invalid
+tuning configurations are rejected. Normal server, Vulkan and headless builds,
+package checks and staged diff checks passed. No normal gameplay fault injection
+runs unless the explicit autoplay flag is enabled.
+
+Remaining: corrections at joined corners or across occluded sight lines, where
+camera clearance may need to constrain an otherwise continuous interpolation.
+Native visual feel remains unverified because Windows desktop activation is
+denied, as rechecked in pass 52.
