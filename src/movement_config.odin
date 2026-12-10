@@ -7,6 +7,7 @@ WALLRUN :: struct {
 	min_speed: f32,             // minimum horizontal entry speed, m/s
 	entry_boost: f32,           // additive entry boost; never reduces momentum
 	min_tangent: f32,           // minimum fraction of speed parallel to a wall
+	approach_dot: f32,          // maximum outward heading component accepted at entry
 	probe: f32,                 // reach beyond the collision hull, metres
 	max_normal_z: f32,          // reject floors, ceilings and steeply sloped faces
 	gravity_start: f32,         // gravity fraction at entry
@@ -27,7 +28,7 @@ WALLRUN :: struct {
 	tilt_radians: f32,          // camera bank away from wall, radians
 	tilt_rate: f32,             // exponential camera easing rate, 1/s
 }{
-	min_speed = 4.0, entry_boost = 0.65, min_tangent = 0.30,
+	min_speed = 4.0, entry_boost = 0.65, min_tangent = 0.30, approach_dot = 0.05,
 	probe = 0.14, max_normal_z = 0.15,
 	gravity_start = 0.035, gravity_end = 0.22, rise_gravity = 0.65,
 	entry_fall = 1.0, max_fall = 3.5,
