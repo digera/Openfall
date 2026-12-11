@@ -48,6 +48,26 @@ client_hud_draw :: proc(gc: ^Game_Client, cols, rows: f32) {
 		hud_printf("   corr %.1f%% (%d)  last pkt %.0fms  tick %d", rate * 100, total, since, world.client_tick)
 	}
 	hud_puts("\n")
+	when WALLRUN_DEBUG {
+		hud_pos(0, 6) // below the objective strip, above the playfield
+		c := world.prediction.predicted_char
+		w := c.wallrun
+		state := c.slide.active ? "SLIDE" : (c.slide.crouched ? "CROUCH" : (c.on_ground ? "GROUND" : (w.active ? "WALL RUN" : (w.grace_ticks > 0 ? "GRACE" : "AIR"))))
+		hud_color3f(0.35, 0.95, 0.85)
+		hud_printf("%s  XY speed %.2f m/s  normal (%.2f %.2f)  wall %.2fs  lock %d  grace %d\n",
+		           state, wallrun_speed(c.vel), w.normal.x, w.normal.y, f32(w.ticks)*SIMULATION_DT, w.lock_ticks, w.grace_ticks)
+		hud_printf("slide %.2fs  cooldown %.2fs  jump buffer %d  air jumps %d/%d  Z speed %.2f m/s\n",
+		           f32(c.slide.ticks)*SIMULATION_DT,f32(c.slide.cooldown)*SIMULATION_DT,c.hop.buffer_ticks,
+		           AIR_JUMP.max_jumps-min(c.hop.air_jumps_used,AIR_JUMP.max_jumps),AIR_JUMP.max_jumps,c.vel.z)
+		hud_printf("camera bank %.2f deg  (wall %.2f / strafe %.2f)\n",(gc.fx.roll+gc.fx.wall_roll)*180/PI_F32,gc.fx.wall_roll*180/PI_F32,gc.fx.roll*180/PI_F32)
+		when WALLRUN_COURSE { hud_puts("COURSE: south parallel / east angled + short / north corner / west bend + segments\n") }
+		when WALLRUN_GEOMETRY_DEMO==6 {
+			when WALLRUN_ORE_CHAIN_DEMO { hud_puts("ORE CHAIN: sprint north onto the first core, then chain jumps across all three cores\n") }
+			else when WALLRUN_ORE_REVERSE_DEMO { hud_puts("ORE REVERSE: run south along the wall and around the core, then jump outward\n") }
+			else when WALLRUN_ORE_SEAM_DEMO { hud_puts("ORE SEAM: follow the core onto the flat wall, then jump outward\n") }
+			else { hud_puts("ORE: sprint off the platform toward the core, then jump outward\n") }
+		}
+	}
 
 	switch gc.phase {
 	case .Connecting:

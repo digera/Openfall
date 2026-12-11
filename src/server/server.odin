@@ -180,6 +180,7 @@ server_tick :: proc(server: ^Server) {
 	// free bite, and before the structure check so a bite that severs a slab is
 	// resolved in the same tick the player made it.
 	mining_beams_tick(&server.mining, &server.towers, &server.chunks, &server.world, SIMULATION_DT, live)
+	when WALLRUN_ORE_BREAK_DEMO { wallrun_demo_break_ore(server) }
 	tower_world_tick(&server.towers, &server.chunks, SIMULATION_DT)
 	ore_chunk_tick(&server.chunks, SIMULATION_DT)
 	if live {
@@ -199,7 +200,7 @@ server_tick :: proc(server: ^Server) {
 
 	for i in 1..<MAX_ENTITIES {
 		if server.world.characters[i].active {
-			lag_comp_record(&server.lag_comp, Entity_ID(i), server.world.characters[i].pos, server.tick_id)
+			lag_comp_record(&server.lag_comp, Entity_ID(i), server.world.characters[i].pos, server.tick_id,character_height(server.world.characters[i]))
 		}
 	}
 
@@ -415,8 +416,8 @@ client_queue_input :: proc(client: ^Client_Slot, tick: u32, input: Input_State) 
 	client.input_count += 1
 }
 
-// Consume one queued input per client per tick. If the buffer runs long,
-// skip ahead (keeping any cast intent); if it runs dry, repeat the last input.
+// Prime the jitter buffer once, then consume one queued input per client tick.
+// If it runs long, skip ahead (keeping cast intent); if it runs dry, repeat.
 server_apply_client_inputs :: proc(server: ^Server) {
 	for i in 0..<server.client_count {
 		client := &server.clients[i]
@@ -425,7 +426,11 @@ server_apply_client_inputs :: proc(server: ^Server) {
 			continue
 		}
 
-		if client.input_count == 0 {
+		if client.input_count == 0 || (!client.has_applied && client.input_count<INPUT_BUFFER_TARGET) {
+			// Starting on the first datagram leaves no reserve at steady cadence;
+			// even a redundant recoverable loss then repeats stale steering.
+			// Two initial ticks of reserve absorb those gaps without changing
+			// the simulation rate or replaying one input more than once.
 			server.world.inputs[id].cast_spell = .None
 			continue
 		}
@@ -647,7 +652,7 @@ server_apply_team_switch :: proc(server: ^Server, client: ^Client_Slot, team: Te
 	counts := server_human_counts(server)
 	spawn_slot := counts[team_index(team)]
 	spawn_pos := team_spawn_position(team, spawn_slot)
-	yaw := wrap_angle(team_angle(team) + 3.14159265)
+	yaw := team_spawn_yaw(team)
 	new_id := entity_spawn(&server.world, spawn_pos, team, yaw)
 	if new_id == INVALID_ENTITY {
 		fmt.eprintln("[Server] Failed to spawn player entity on team switch")
@@ -672,7 +677,7 @@ server_register_client :: proc(server: ^Server, addr: net.Endpoint, team: Team_I
 		counts := server_human_counts(server)
 		spawn_slot := counts[team_index(team)]
 		spawn_pos := team_spawn_position(team, spawn_slot)
-		yaw := wrap_angle(team_angle(team) + 3.14159265)
+		yaw := team_spawn_yaw(team)
 
 		player_id = entity_spawn(&server.world, spawn_pos, team, yaw)
 		if player_id == INVALID_ENTITY {
@@ -764,6 +769,8 @@ server_send_snapshots :: proc(server: ^Server) {
 		}
 		if self_id != INVALID_ENTITY {
 			snapshot.local_hop = server.world.characters[self_id].hop
+			snapshot.local_wallrun = server.world.characters[self_id].wallrun
+			snapshot.local_slide = server.world.characters[self_id].slide
 		}
 
 		// Gather (dist², id) for active entities
@@ -817,6 +824,8 @@ server_send_snapshots :: proc(server: ^Server) {
 				mana          = char.mana,
 				stamina       = char.stamina,
 				sprint_active = char.sprint_active,
+				crouched      = char.slide.crouched,
+				sliding       = char.slide.active,
 				team          = server.world.teams[id],
 				slow_ticks    = char.slow_ticks,
 				channel_spell = spell_state.channel_spell,
@@ -1264,7 +1273,7 @@ server_handle_spell_cast :: proc(
 		return false
 	}
 
-	origin := vec3{char.pos.x, char.pos.y, char.pos.z + PLAYER_EYE_M}
+	origin := character_eye_position(char)
 	direction := camera_forward(char.yaw, char.pitch)
 
 	// A bolt with nobody under the release crosshair is refused before the
@@ -1320,6 +1329,8 @@ server_handle_spell_cast :: proc(
 			}
 		}
 		char.pos = best
+		char.wallrun = {} // a teleport cannot borrow jump grace from its origin
+		char.slide.active = false
 		char.vel.x = blink_dir.x * 3.0
 		char.vel.y = blink_dir.y * 3.0
 
@@ -1390,7 +1401,7 @@ server_strike_hitscan :: proc(server: ^Server, caster_id: Entity_ID, eye, look: 
 		if !teams_are_enemies(caster_team, server.world.teams[i]) {
 			continue
 		}
-		dist, hit := ray_cylinder_hit(eye, look, server.world.characters[i].pos, CHARACTER_RADIUS_M, CHARACTER_HEIGHT_M, best_dist)
+		dist, hit := ray_cylinder_hit(eye, look, server.world.characters[i].pos, CHARACTER_RADIUS_M, character_height(server.world.characters[i]), best_dist)
 		if !hit {
 			continue
 		}

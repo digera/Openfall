@@ -8,6 +8,7 @@ HISTORY_SIZE :: 128  // ~2 seconds at 60Hz
 // Entity history for one entity
 Entity_History :: struct {
 	positions: [HISTORY_SIZE]vec3,
+	heights:   [HISTORY_SIZE]f32, // stance at the recorded tick, not today's stance
 	ticks:     [HISTORY_SIZE]u32,
 	write_idx: int,
 	count:     int,
@@ -23,7 +24,7 @@ lag_comp_init :: proc() -> Lag_Comp_State {
 }
 
 // Record entity position for this tick
-lag_comp_record :: proc(state: ^Lag_Comp_State, entity_id: Entity_ID, pos: vec3, tick: u32) {
+lag_comp_record :: proc(state: ^Lag_Comp_State, entity_id: Entity_ID, pos: vec3, tick: u32, height: f32 = CHARACTER_HEIGHT_M) {
 	if entity_id >= MAX_ENTITIES {
 		return
 	}
@@ -31,6 +32,7 @@ lag_comp_record :: proc(state: ^Lag_Comp_State, entity_id: Entity_ID, pos: vec3,
 	history := &state.entity_histories[entity_id]
 	
 	history.positions[history.write_idx] = pos
+	history.heights[history.write_idx] = height
 	history.ticks[history.write_idx] = tick
 	history.write_idx = (history.write_idx + 1) % HISTORY_SIZE
 	
@@ -85,6 +87,16 @@ lag_comp_get_position :: proc(state: ^Lag_Comp_State, entity_id: Entity_ID, tick
 }
 
 // Hitscan raycast with lag compensation
+lag_comp_get_height :: proc(state: ^Lag_Comp_State, id: Entity_ID, tick: u32, fallback: f32) -> f32 {
+	if id>=MAX_ENTITIES { return fallback }
+	h:=&state.entity_histories[id]
+	best:=-1
+	for i in 0..<h.count {
+		if h.ticks[i]<=tick && (best<0 || h.ticks[i]>h.ticks[best]) { best=i }
+	}
+	return best>=0 ? h.heights[best] : fallback
+}
+
 hitscan_check :: proc(
 	lag_comp: ^Lag_Comp_State,
 	entity_world: ^Entity_World,
@@ -122,7 +134,8 @@ hitscan_check :: proc(
 		}
 		
 		// Capping the ray at the best distance so far keeps only the nearest hit
-		dist, ok := ray_cylinder_hit(origin, direction, entity_pos, CHARACTER_RADIUS_M, CHARACTER_HEIGHT_M, closest_dist)
+		height:=lag_comp_get_height(lag_comp,Entity_ID(entity_idx),client_tick,character_height(entity_world.characters[entity_idx]))
+		dist, ok := ray_cylinder_hit(origin, direction, entity_pos, CHARACTER_RADIUS_M, height, closest_dist)
 		if !ok {
 			continue
 		}

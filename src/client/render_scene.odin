@@ -73,6 +73,7 @@ Scene_Records :: struct {
 Scene_Builder :: struct {
 	world_t: f32,
 	robes:   [MAX_ENTITIES]Robe_State,
+	stance_blends: [MAX_ENTITIES]f32,
 
 	// Where each wisp's cast orb ended up this frame. A beam pours out of the
 	// orb rather than out of the middle of the robe, and the beam pass runs
@@ -121,12 +122,20 @@ pack_box :: proc(b: ^World_Box) -> (a, c: vec4) {
 }
 
 // Build this frame's scene. `aspect` is the viewport's width over its height.
-render_scene_build :: proc(scene: ^Render_Scene, sb: ^Scene_Builder, gc: ^Game_Client, aspect: f32) {
+render_scene_build_frame :: proc(scene: ^Render_Scene, sb: ^Scene_Builder, gc: ^Game_Client, aspect: f32) {
 	scene^ = {}
 	dt := f32(platform_frame_duration())
 	sb.world_t += dt
 
 	world := &gc.client_world
+	for i in 1..<MAX_ENTITIES {
+		remote:=&world.remote_entities[i]
+		if !remote.active { sb.stance_blends[i]=0; continue }
+		sb.stance_blends[i]=slide_camera_step(sb.stance_blends[i],remote.display_state.slide.crouched,dt)
+		when WALLRUN_AUTOPLAY {
+			if remote.display_state.slide.crouched && sb.stance_blends[i]>0.5 { demo_peer_pose_smoothed=true }
+		}
+	}
 	pred := &world.prediction
 	fx := &gc.fx
 	in_match := gc.phase == .Playing || gc.phase == .In_Menu
@@ -153,20 +162,27 @@ render_scene_build :: proc(scene: ^Render_Scene, sb: ^Scene_Builder, gc: ^Game_C
 	right := camera_right(yaw)
 	bob_z := math.sin(fx.bob_phase * 2.0) * 0.032 * fx.bob_amount
 	bob_r := math.sin(fx.bob_phase) * 0.018 * fx.bob_amount
-	eye := base_pos + vec3{0, 0, PLAYER_EYE_M + bob_z + fx.land_dip} + right * bob_r
+	eye_height := PLAYER_EYE_M+(SLIDE.eye_height-PLAYER_EYE_M)*fx.crouch_blend
+	eye := base_pos + vec3{0, 0, eye_height + bob_z + fx.land_dip} + right * bob_r
+	camera_character:=pred.predicted_char
+	when WALLRUN_CAMERA_CLEARANCE {
+		if demo_camera_active { camera_character=demo_camera_character; eye=demo_camera_desired; yaw=0; pitch=0 }
+	}
+	if playing {
+		desired_eye:=eye
+		eye=camera_safe_eye(camera_character,eye)
+		when WALLRUN_OCCLUDED_CORRECTION { wallrun_demo_observe_occluded_eye(gc,desired_eye,eye) }
+	}
+	when WALLRUN_AUTOPLAY {
+		if playing { assert(world_point_free(eye,MOVEMENT_CAMERA.clearance),"rendered movement camera penetrated geometry") }
+	}
 	pitch = clampf(pitch - fx.cast_kick + math.sin(fx.bob_phase * 2.0) * 0.003 * fx.bob_amount, -CAM_PITCH_MAX - 0.1, CAM_PITCH_MAX + 0.1)
 
-	fwd := camera_forward(yaw, pitch)
-	up := norm_vec3(cross_vec3(right, fwd))
-	// Roll
-	if abs(fx.roll) > 1e-5 {
-		c := math.cos(fx.roll)
-		s := math.sin(fx.roll)
-		nr := right * c + up * s
-		nu := up * c - right * s
-		right = nr
-		up = nu
+	view_right, up, fwd := camera_view_basis(yaw,pitch,fx.roll+fx.wall_roll)
+	when WALLRUN_AUTOPLAY {
+		assert(abs(dot_vec3(view_right,up))<1e-6 && abs(dot_vec3(up,fwd))<1e-6 && abs(len_vec3(up)-1)<1e-6 && len_vec3(fwd-camera_forward(yaw,pitch))<1e-6,"live combined camera bank must preserve the rendered view basis and aim direction")
 	}
+	right = view_right
 
 	fov := CAM_FOV_DEG + fx.fov_kick * 9.0 + fx.sprint_blend * 5.0
 	half_h := math.tan(fov * math.PI / 360.0)
@@ -350,7 +366,8 @@ render_scene_build :: proc(scene: ^Render_Scene, sb: ^Scene_Builder, gc: ^Game_C
 			phase := f32(ids[k]) * 2.21
 			pos.x += 0.045 * math.sin(sb.world_t * 1.37 + phase)
 			pos.y += 0.045 * math.cos(sb.world_t * 1.11 + phase * 0.83)
-			pos.z += CHARACTER_HEIGHT_M * 0.50 + 0.06 * math.sin(sb.world_t * 2.07 + phase)
+			height:=CHARACTER_HEIGHT_M+(SLIDE.height-CHARACTER_HEIGHT_M)*sb.stance_blends[ids[k]]
+			pos.z += height * 0.50 + 0.06 * math.sin(sb.world_t * 2.07 + phase)
 			scene.wisps[k] = {pos.x, pos.y, pos.z, f32(u8(remote.team)) + hp}
 
 			// The crosshair's target is framed where it is actually drawn, bob and
@@ -452,7 +469,7 @@ render_scene_build :: proc(scene: ^Render_Scene, sb: ^Scene_Builder, gc: ^Game_C
 				// Leaves the hand orb and lands where the crosshair says, traced
 				// this frame the way the server will trace it.
 				from = {scene.hand_pos.x, scene.hand_pos.y, scene.hand_pos.z}
-				trace_eye := base_pos + vec3{0, 0, PLAYER_EYE_M}
+				trace_eye := character_eye_position(pred.predicted_char)
 				look := camera_forward(gc.view_yaw, gc.view_pitch)
 				to, on_body = client_world_beam_end(world, def, trace_eye, look)
 			} else {

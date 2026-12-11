@@ -33,6 +33,8 @@ Character_State :: struct {
 	// Bunny-hop timing. Stepped by the kernel and sent to the owning client, so
 	// a reconcile replays a hop exactly the way the server ran it.
 	hop: Hop_State,
+	wallrun: Wallrun_State, // owner-only snapshot state; replayed with movement
+	slide: Slide_State,
 
 	// What this tick's touchdown hit the ground with; zero on every other tick.
 	// Only the server reads it, to turn a hard landing into fall damage.
@@ -52,6 +54,7 @@ Input_State :: struct {
 	move_str:     f32,  // [-1, 1]
 	jump:         bool,
 	sprint:       bool,
+	crouch:       bool,  // hold Ctrl: crouch, or slide when moving fast on ground
 	aim_lock:     bool,
 	drop:         bool,  // edge: toss carried ore onto the floor this tick
 	yaw:          f32,  // absolute, wrapped to [-pi, pi]

@@ -135,7 +135,7 @@ bots_rebalance :: proc(server: ^Server) {
 				break
 			}
 			spawn := team_spawn_position(team, 5 + current[ti])
-			yaw := wrap_angle(team_angle(team) + f32(math.PI))
+			yaw := team_spawn_yaw(team)
 			id := entity_spawn(&server.world, spawn, team, yaw)
 			if id == INVALID_ENTITY {
 				break
@@ -214,7 +214,7 @@ bots_tick :: proc(server: ^Server, dt: f32) {
 
 @(private = "file")
 bot_update :: proc(server: ^Server, b: ^Bot, char: Character_State, dt: f32) {
-	eye := char.pos + vec3{0, 0, PLAYER_EYE_M}
+	eye := character_eye_position(char)
 
 	// --- Objective -------------------------------------------------------
 	b.objective_timer -= dt
@@ -499,7 +499,7 @@ bot_update :: proc(server: ^Server, b: ^Bot, char: Character_State, dt: f32) {
 			if b.charge_time >= def.cast_time {
 				if hitscan {
 					c := server.world.characters[b.id]
-					eye_now := vec3{c.pos.x, c.pos.y, c.pos.z + PLAYER_EYE_M}
+					eye_now := character_eye_position(c)
 					look_now := camera_forward(b.aim_yaw, b.aim_pitch)
 					hit, on := server_strike_hitscan(server, b.id, eye_now, look_now, def.range)
 					release = on && hit == b.target

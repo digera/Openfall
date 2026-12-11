@@ -75,7 +75,7 @@ mining_beams_tick :: proc(
 
 		def := &SPELL_DEFS[ss.channel_spell]
 		char := world.characters[i]
-		origin := vec3{char.pos.x, char.pos.y, char.pos.z + PLAYER_EYE_M}
+		origin := character_eye_position(char)
 		dir := camera_forward(char.yaw, char.pitch)
 
 		t, tower_id, _, hit := tower_raycast(towers, origin, dir, def.range)
@@ -124,7 +124,7 @@ body_blocks_beam :: proc(world: ^Entity_World, caster: Entity_ID, origin, dir: v
 		if !teams_are_enemies(team, world.teams[i]) {
 			continue
 		}
-		if _, ok := ray_cylinder_hit(origin, dir, world.characters[i].pos, CHARACTER_RADIUS_M, CHARACTER_HEIGHT_M, dist); ok {
+		if _, ok := ray_cylinder_hit(origin, dir, world.characters[i].pos, CHARACTER_RADIUS_M, character_height(world.characters[i]), dist); ok {
 			return true
 		}
 	}

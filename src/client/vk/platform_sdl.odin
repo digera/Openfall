@@ -122,6 +122,7 @@ sdl_key :: proc(code: sdl.Scancode) -> (key: Key, ok: bool) {
 	case .S: return .S, true
 	case .D: return .D, true
 	case .LSHIFT, .RSHIFT: return .Shift, true
+	case .LCTRL, .RCTRL: return .Ctrl, true
 	case .TAB: return .Tab, true
 	case .RETURN, .KP_ENTER: return .Enter, true
 	case .BACKSPACE: return .Backspace, true

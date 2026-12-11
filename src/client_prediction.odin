@@ -358,7 +358,7 @@ client_prediction_reconcile :: proc(pred: ^Client_Prediction, ack_input_tick: u3
 	if dist > 0.02 {
 		pred.mispredict_count += 1
 	}
-	if dist > 2.5 {
+	if dist > MOVEMENT_CAMERA.correction_limit {
 		// Blink / respawn / hard correction: snap
 		pred.smooth_offset = {}
 		pred.prev_char.pos = pred.predicted_char.pos
@@ -369,11 +369,13 @@ client_prediction_reconcile :: proc(pred: ^Client_Prediction, ack_input_tick: u3
 		// that is a respawn, not a heal, and it has its own flash.
 		pred.healed = 0
 	} else {
-		// Keep the rendered position continuous; the offset bleeds off over time
+		// Keep ordinary corrections continuous throughout the same distance
+		// budget used by the hard-snap boundary. A smaller cap snaps part of
+		// an otherwise smooth wall-contact correction immediately.
 		pred.smooth_offset += delta
 		l := len_vec3(pred.smooth_offset)
-		if l > 1.0 {
-			pred.smooth_offset = pred.smooth_offset * (1.0 / l)
+		if l > MOVEMENT_CAMERA.correction_limit {
+			pred.smooth_offset = pred.smooth_offset * (MOVEMENT_CAMERA.correction_limit / l)
 		}
 		pred.prev_char.pos -= delta
 	}
@@ -381,7 +383,8 @@ client_prediction_reconcile :: proc(pred: ^Client_Prediction, ack_input_tick: u3
 
 // Decay the visual correction offset. Called once per rendered frame.
 client_prediction_decay_offset :: proc(pred: ^Client_Prediction, dt: f32) {
-	k := math.exp(-dt * 16.0)
+	if dt<=0 { return }
+	k := math.exp(-dt * MOVEMENT_CAMERA.correction_rate)
 	pred.smooth_offset *= k
 	if len2_vec3(pred.smooth_offset) < 1e-6 {
 		pred.smooth_offset = {}
@@ -408,6 +411,19 @@ remote_entity_add_snapshot :: proc(remote: ^Remote_Entity, tick: u32, state: Cha
 	if remote.count > 0 && tick <= remote.ticks[0] {
 		return // out of order / duplicate
 	}
+	if remote.count>0 {
+		previous:=remote.states[0]
+		dt:=f32(tick-remote.ticks[0])*SIMULATION_DT
+		d:=state.pos-previous.pos
+		horizontal_limit:=CHARACTER_MAX_SPEED*dt+MOVEMENT_REMOTE.discontinuity_margin
+		// Falling is uncapped. Use both received velocities plus acceleration
+		// tolerance so a long packet gap or fast descent is not a teleport.
+		vertical_speed:=max(CHARACTER_MAX_RISE,max(abs(previous.vel.z),abs(state.vel.z)))
+		vertical_limit:=(vertical_speed+CHARACTER_GRAVITY*dt)*dt+MOVEMENT_REMOTE.discontinuity_margin
+		if (previous.dead && !state.dead) || wallrun_speed(d)>horizontal_limit || abs(d.z)>vertical_limit {
+			remote.count=0 // spawn/Blink/reset starts a new body path
+		}
+	}
 	for i := min(remote.count, INTERP_BUFFER_SIZE - 1); i > 0; i -= 1 {
 		remote.states[i] = remote.states[i - 1]
 		remote.ticks[i] = remote.ticks[i - 1]
@@ -425,11 +441,90 @@ lerp_angle :: proc(a, b, t: f32) -> f32 {
 @(private = "file")
 lerp_state :: proc(older, newer: Character_State, t: f32) -> Character_State {
 	out := newer
-	out.pos = lerpv3(older.pos, newer.pos, t)
+	out.pos = remote_interpolation_position(older,newer,t)
 	out.vel = lerpv3(older.vel, newer.vel, t)
 	out.yaw = lerp_angle(older.yaw, newer.yaw, t)
 	out.pitch = lerpf(older.pitch, newer.pitch, t)
+	// Duck early on entry, but do not unfold while the interpolated position
+	// is still behind the newer snapshot's cleared-roof position.
+	if t<1 { out.slide.crouched=older.slide.crouched || newer.slide.crouched }
 	return out
+}
+
+// Presentation-only sweep: remote input is unknown, so do not invent a wall
+// attachment, jump or landing. Close the first obstruction and wait for data.
+// Small steps catch thin cover even when the extrapolated endpoint is clear.
+remote_movement_position :: proc(s: Character_State, desired: vec3) -> vec3 {
+	from:=s.pos
+	height:=character_height(s)
+	if simulate_character_blocked(from,height) { return from }
+	distance:=desired-from
+	steps:=max(int(math.ceil(len_vec3(distance)/CHARACTER_SWEEP_STEP_M)),1)
+	step:=distance/f32(steps)
+	for _ in 0..<steps {
+		next:=from+step
+		next.z=max(next.z,WORLD_FLOOR_Z)
+		if simulate_character_blocked(next,height) {
+			lo:f32=0; hi:f32=1
+			for _ in 0..<12 {
+				mid:=(lo+hi)*0.5
+				if simulate_character_blocked(lerpv3(from,next,mid),height) { hi=mid } else { lo=mid }
+			}
+			return lerpv3(from,next,lo)
+		}
+		from=next
+	}
+	return from
+}
+
+// Missing intermediate snapshots can put two clear endpoints on opposite sides
+// of a corner. Infer a short two-leg route from their headings (or cardinal
+// legs if either body stopped), checking both complete legs before using it.
+// Arc-length timing keeps the position continuous through the bend/endpoints.
+remote_interpolation_position :: proc(older,newer: Character_State,t: f32) -> vec3 {
+	if t<=0 { return older.pos }
+	if t>=1 { return newer.pos }
+	s:=older; s.slide.crouched=older.slide.crouched || newer.slide.crouched
+	direct:=lerpv3(older.pos,newer.pos,t)
+	end:=remote_movement_position(s,newer.pos)
+	if len2_vec3(end-newer.pos)<1e-8 { return direct }
+	if older.dead || newer.dead { return remote_movement_position(s,direct) }
+	d:=newer.pos-older.pos
+	z:=(older.pos.z+newer.pos.z)*0.5
+	candidates:=[3]vec3{{older.pos.x,newer.pos.y,z},{newer.pos.x,older.pos.y,z},older.pos}
+	count:=2
+	u:=norm_vec3(vec3{older.vel.x,older.vel.y,0})
+	v:=norm_vec3(vec3{newer.vel.x,newer.vel.y,0})
+	det:=u.x*v.y-u.y*v.x
+	if abs(det)>0.001 {
+		a:=(d.x*v.y-d.y*v.x)/det
+		b:=(u.x*d.y-u.y*d.x)/det
+		if a>=0 && b>=0 && a+b>0.001 {
+			candidates[2]=older.pos+u*a
+			candidates[2].z=lerpf(older.pos.z,newer.pos.z,a/(a+b))
+			count=3
+		}
+	}
+	best:=len_vec3(d)*MOVEMENT_REMOTE.max_corner_ratio
+	corner:=vec3{}; found:=false
+	for i in 0..<count {
+		via:=candidates[i]
+		length:=len_vec3(via-older.pos)+len_vec3(newer.pos-via)
+		if length>best || length<0.001 { continue }
+		if len2_vec3(remote_movement_position(s,via)-via)>1e-8 { continue }
+		leg:=s; leg.pos=via
+		if len2_vec3(remote_movement_position(leg,newer.pos)-newer.pos)>1e-8 { continue }
+		corner=via; best=length; found=true
+	}
+	if found {
+		first:=len_vec3(corner-older.pos)
+		travel:=t*best
+		if travel<first { return lerpv3(older.pos,corner,travel/first) }
+		return lerpv3(corner,newer.pos,(travel-first)/max(best-first,0.00001))
+	}
+	// No justified path (e.g. teleport or multiple obstacles). Do not draw
+	// through solid geometry while waiting for the authoritative endpoint.
+	return remote_movement_position(s,direct)
 }
 
 // Compute display_state for the estimated server render tick.
@@ -444,14 +539,11 @@ remote_entity_interpolate :: proc(remote: ^Remote_Entity, render_tick: f64) {
 
 	newest_tick := f64(remote.ticks[0])
 	if render_tick >= newest_tick {
-		// Ahead of the data: extrapolate briefly along velocity
+		// Ahead of the data: extrapolate briefly along velocity, with clearance.
 		s := remote.states[0]
-		dt := f32(min(render_tick - newest_tick, 6.0) / f64(SIMULATION_TICK_RATE))
+		dt := f32(min(render_tick - newest_tick, MOVEMENT_REMOTE.max_extrap_ticks) / f64(SIMULATION_TICK_RATE))
 		if !s.dead {
-			s.pos += s.vel * dt
-			if s.pos.z < WORLD_FLOOR_Z {
-				s.pos.z = WORLD_FLOOR_Z
-			}
+			s.pos = remote_movement_position(s,s.pos+s.vel*dt)
 		}
 		remote.display_state = s
 		return
@@ -497,6 +589,8 @@ client_world_reset_session :: proc(world: ^Client_World) {
 	world.seen_strike_head = 0
 	world.beam_count = 0
 	world.have_server_tick = false
+	world.latest_server_tick = 0
+	world.server_tick_offset = 0
 	world.have_game_state = false
 	world.target_id = INVALID_ENTITY
 	world.roster = {}
@@ -559,7 +653,16 @@ client_world_note_server_tick :: proc(world: ^Client_World, tick: u32) {
 }
 
 client_world_apply_snapshot :: proc(world: ^Client_World, snapshot: ^Server_Snapshot_Packet) {
+	// UDP can deliver duplicates or a packet older than our retained inputs.
+	// Replaying it would omit expired inputs and can snap the owner backward;
+	// replacing its pads/clock first would also corrupt subsequent movement.
+	// A session reset clears this watermark along with prediction history.
+	if world.have_server_tick && snapshot.tick_id<=world.latest_server_tick { return }
 	client_world_note_server_tick(world, snapshot.tick_id)
+	// The owner may still be attached in this packet when mining removed the
+	// supporting ore later in the same server tick. Replay subsequent inputs
+	// against the received collision, not the client's obsolete standing nodes.
+	client_world_apply_snapshot_towers(world,snapshot)
 
 	// Before the local body is reconciled: the replay rides these.
 	pred := &world.prediction
@@ -592,11 +695,14 @@ client_world_apply_snapshot :: proc(world: ^Client_World, snapshot: ^Server_Snap
 			slow_ticks    = entity.slow_ticks,
 			dead       = entity.dead,
 			carrying_ore = entity.carrying_ore,
+			slide = {crouched=entity.crouched,active=entity.sliding},
 		}
 
 		if entity.id == world.local_entity_id {
 			world.local_team = entity.team
 			state.hop = snapshot.local_hop
+			state.wallrun = snapshot.local_wallrun
+			state.slide = snapshot.local_slide
 			client_prediction_reconcile(&world.prediction, snapshot.ack_input_tick, state)
 			continue
 		}
@@ -623,7 +729,6 @@ client_world_apply_snapshot :: proc(world: ^Client_World, snapshot: ^Server_Snap
 	client_world_apply_strikes(world, snapshot)
 	client_world_apply_beams(world, snapshot)
 	client_world_apply_combat_events(world, snapshot)
-	client_world_apply_snapshot_towers(world, snapshot)
 	client_world_apply_chunks(world, snapshot)
 	client_world_apply_minions(world, snapshot)
 }
@@ -970,7 +1075,7 @@ client_world_beam_end :: proc(world: ^Client_World, def: ^Spell_Def, eye, look: 
 		if !teams_are_enemies(world.local_team, remote.team) {
 			continue
 		}
-		if dist, hit := ray_cylinder_hit(eye, look, remote.display_state.pos, CHARACTER_RADIUS_M, CHARACTER_HEIGHT_M, reach); hit {
+		if dist, hit := ray_cylinder_hit(eye, look, remote.display_state.pos, CHARACTER_RADIUS_M, character_height(remote.display_state), reach); hit {
 			reach = dist
 			on_body = true
 		}
@@ -1236,7 +1341,7 @@ client_world_hitscan_strike :: proc(world: ^Client_World, eye, look: vec3, range
 		if !teams_are_enemies(world.local_team, remote.team) {
 			continue
 		}
-		dist, hit := ray_cylinder_hit(eye, look, remote.display_state.pos, CHARACTER_RADIUS_M, CHARACTER_HEIGHT_M, reach)
+		dist, hit := ray_cylinder_hit(eye, look, remote.display_state.pos, CHARACTER_RADIUS_M, character_height(remote.display_state), reach)
 		if !hit {
 			continue
 		}
@@ -1287,7 +1392,7 @@ client_world_acquire_target :: proc(world: ^Client_World, eye: vec3, look_dir: v
 		}
 		dist, hit := ray_cylinder_hit(
 			eye, look_dir, remote.display_state.pos,
-			TARGET_RADIUS_M, CHARACTER_HEIGHT_M, best_dist,
+			TARGET_RADIUS_M, character_height(remote.display_state), best_dist,
 		)
 		if !hit {
 			continue

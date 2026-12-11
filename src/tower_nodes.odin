@@ -205,6 +205,7 @@ tower_world_init :: proc(world: ^Tower_World) {
 		tower_build_full(t)
 		world.dirty[i] = true
 	}
+	when WALLRUN_GEOMETRY_DEMO==6 { wallrun_ore_course_init(world) }
 	g_towers = world
 	tower_selftest()
 	fmt.printf("[Tower] %d shield-node towers (gold %d, near %d, far %d)\n",
@@ -219,6 +220,7 @@ tower_world_reset :: proc(world: ^Tower_World) {
 		t.ore_debt = 0
 		world.dirty[i] = true
 	}
+	when WALLRUN_GEOMETRY_DEMO==6 { wallrun_ore_course_init(world) }
 }
 
 @(private = "file")
@@ -757,14 +759,17 @@ tower_bound_clip :: proc(ro, rd: vec3, z0, z1, radius: f32, max_t: f32) -> (t0, 
 	return max(enter, 0), exit, true
 }
 
-tower_normal_world :: proc(world: ^Tower_World, id: Pylon_ID, wp: vec3) -> vec3 {
+tower_normal_world :: proc(world: ^Tower_World, id: Pylon_ID, wp: vec3, contact_pad: f32 = -1) -> vec3 {
 	t := tower_get(world, id)
 	if t == nil {
 		return {0, 0, 1}
 	}
 	local := tower_to_local(t, wp)
 
-	_, idx, ok := tower_node_at_point(t, wp, t.node_radius)
+	// Movement has an exact padded contact. A broader nearest-node query can
+	// return a sloping sphere that was never hit instead of the exposed core.
+	// Other callers retain their existing nearest-node estimate by default.
+	_, idx, ok := tower_node_at_point(t, wp, contact_pad>=0 ? contact_pad : t.node_radius)
 	if ok {
 		pos := tower_node_spiral_pos(t, idx)
 		d := local - pos

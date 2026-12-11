@@ -17,6 +17,8 @@ Camera_FX :: struct {
 	fov_kick:    f32,
 	cast_kick:   f32,
 	roll:        f32,
+	wall_roll:   f32,
+	crouch_blend: f32,
 	sprint_blend: f32,
 	prev_on_ground: bool,
 	prev_vel_z:  f32,
@@ -41,6 +43,7 @@ camera_fx_on_cast :: proc(fx: ^Camera_FX, spell: Spell_ID) {
 camera_fx_update :: proc(fx: ^Camera_FX, gc: ^Game_Client, dt: f32) {
 	pred := &gc.client_world.prediction
 	char := pred.predicted_char
+	fx.crouch_blend=slide_camera_step(fx.crouch_blend,char.slide.crouched,dt)
 
 	// Head bob scales with horizontal speed, only on the ground
 	speed := math.sqrt(char.vel.x * char.vel.x + char.vel.y * char.vel.y)
@@ -48,17 +51,17 @@ camera_fx_update :: proc(fx: ^Camera_FX, gc: ^Game_Client, dt: f32) {
 	if char.on_ground && !char.dead && pred.initialized {
 		target_bob = clampf(speed / CHARACTER_WALK_SPEED, 0, 1.3)
 	}
+	if char.slide.crouched { target_bob = 0 }
 	fx.bob_amount += (target_bob - fx.bob_amount) * min(dt * 9.0, 1.0)
 	fx.bob_phase += dt * (6.8 + speed * 0.45) * (char.on_ground ? 1.0 : 0.25)
 
 	// Landing dip: a damped spring kicked by the impact velocity
-	if !fx.prev_on_ground && char.on_ground && fx.prev_vel_z < -2.5 {
-		fx.land_vel -= clampf(-fx.prev_vel_z * 0.035, 0.05, 0.30)
+	if !fx.prev_on_ground && char.on_ground && fx.prev_vel_z < -MOVEMENT_CAMERA.landing_min_speed {
+		fx.land_vel -= clampf(-fx.prev_vel_z * MOVEMENT_CAMERA.landing_scale, MOVEMENT_CAMERA.landing_min_kick, MOVEMENT_CAMERA.landing_max_kick)
 	}
 	fx.prev_on_ground = char.on_ground
 	fx.prev_vel_z = char.vel.z
-	fx.land_vel += (-fx.land_dip * 220.0 - fx.land_vel * 16.0) * dt
-	fx.land_dip += fx.land_vel * dt
+	fx.land_dip,fx.land_vel=camera_landing_step(fx.land_dip,fx.land_vel,dt)
 
 	// Events from reconciliation
 	if pred.damage_taken > 0 {
@@ -98,10 +101,14 @@ camera_fx_update :: proc(fx: ^Camera_FX, gc: ^Game_Client, dt: f32) {
 	}
 
 	// Lean into strafes
-	right := camera_right(gc.view_yaw)
-	lateral := char.vel.x * right.x + char.vel.y * right.y
-	target_roll := -lateral * 0.006
-	fx.roll += (target_roll - fx.roll) * min(dt * 8.0, 1.0)
+	old_strafe,old_wall:=fx.roll,fx.wall_roll
+	fx.wall_roll = wallrun_roll_step(fx.wall_roll, char.wallrun, gc.view_yaw, dt)
+	fx.roll=camera_strafe_roll_step(fx.roll,char.vel,char.wallrun.active,gc.view_yaw,dt)
+	when WALLRUN_AUTOPLAY {
+		strafe_target:=char.wallrun.active ? 0 : -dot_vec3(char.vel,camera_right(gc.view_yaw))*MOVEMENT_CAMERA.strafe_roll_per_speed
+		wall_target:=wallrun_roll_target(char.wallrun,gc.view_yaw)
+		assert(fx.roll>=min(old_strafe,strafe_target)-1e-6 && fx.roll<=max(old_strafe,strafe_target)+1e-6 && fx.wall_roll>=min(old_wall,wall_target)-1e-6 && fx.wall_roll<=max(old_wall,wall_target)+1e-6,"live camera bank must ease within each component's previous value and target")
+	}
 
 	sprinting := gc.move_input.sprint && speed > CHARACTER_WALK_SPEED * 1.1 && char.on_ground
 	fx.sprint_blend += ((sprinting ? 1.0 : 0.0) - fx.sprint_blend) * min(dt * 6.0, 1.0)
