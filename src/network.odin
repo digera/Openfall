@@ -34,7 +34,7 @@ import "core:strconv"
 // two towers that changed this tick so cover you are standing in does not
 // wait on the HUD packet.
 
-PROTOCOL_VERSION :: u8(25)  // Owner air-jump budget is part of deterministic replay
+PROTOCOL_VERSION :: u8(26)  // Tower bumps collide at their eroded radius; the centre is one team's at a time
 MAX_PACKET_SIZE  :: 1400
 
 Packet_Type :: enum u8 {
@@ -286,9 +286,9 @@ Server_GameState_Packet :: struct {
 	// on the wire.
 	wallets:      [TEAM_COUNT][ORE_COUNT]u16,
 	essence:      [TEAM_COUNT]f32,
-	// The centre race. Once the golden pylon is flat, `centre_share` is each
-	// team's fraction of the rock put back into it -- the HUD's only readout of
-	// who is actually winning the round.
+	// The centre race. Once the golden pylon is flat, one team at a time has
+	// a tower on the stump; `centre_share` is how much of it that team has
+	// standing, and zero for everyone else.
 	centre_open:  bool,
 	centre_share: [TEAM_COUNT]u8,
 	match_time:   f32,

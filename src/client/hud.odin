@@ -364,17 +364,22 @@ hud_playing :: proc(gc: ^Game_Client, cols, rows: f32) {
 			}
 		}
 
-		// The round, once the golden pylon is down: whose rock is going back
-		// into the stump. This replaces the pylon row it sits on, because from
-		// the moment the centre opens it is the only line that decides anything.
+		// The round, once the golden pylon is down: whose tower is on the
+		// stump and how much of it is up. This replaces the pylon row it sits
+		// on, because from the moment the centre opens it is the only line
+		// that decides anything.
 		if gs.centre_open {
-			share_w := f32(TEAM_COUNT) * 11
-			hud_pos(cols * 0.5 - share_w * 0.5, 3)
+			ct := &world.towers.towers[0]
+			holder := tower_holder(ct)
+			hud_pos(cols * 0.5 - 13, 3)
 			hud_color3f(0.95, 0.88, 0.55)
-			hud_puts("CENTRE ")
-			for i in 0..<TEAM_COUNT {
-				hud_color(team_color(team_from_index(i)))
-				hud_printf("%s %3d%% ", team_name(team_from_index(i)), int(f32(gs.centre_share[i]) / 255.0 * 100))
+			hud_puts("CENTRE  ")
+			if team_index(holder) >= 0 {
+				hud_color(team_color(holder))
+				hud_printf("%s %d / %d", team_name(holder), ct.live_count, ct.max_count)
+			} else {
+				hud_color3f(0.7, 0.68, 0.62)
+				hud_puts("unclaimed")
 			}
 		} else {
 			// Towers: remaining mass, chips included. G is the golden one in
@@ -563,7 +568,7 @@ hud_playing :: proc(gc: ^Game_Client, cols, rows: f32) {
 	if world.have_game_state && Match_State(gs.match_state) == .Waiting {
 		hud_color3f(0.7, 0.68, 0.62)
 		hud_center_text(cols, 6, "carry ore back to your base dump to bank it - your own rock thickens the next wave")
-		hud_center_text(cols, 7, "bring the golden tower down, then finish it: most rock laid wins")
+		hud_center_text(cols, 7, "bring the golden tower down, then raise your own in its place")
 	}
 
 	// Taking a tower does not open a push; it turns the owner's waves into a
@@ -573,7 +578,16 @@ hud_playing :: proc(gc: ^Game_Client, cols, rows: f32) {
 	if world.have_game_state && Match_State(gs.match_state) == .Active {
 		if gs.centre_open {
 			hud_color3f(0.95, 0.88, 0.55)
-			hud_center_text(cols, 6, "the centre is open - finish the tower, most rock laid wins")
+			ct := &world.towers.towers[0]
+			holder := tower_holder(ct)
+			if team_index(holder) < 0 {
+				hud_center_text(cols, 6, "the centre is open - the first whole tower there wins")
+			} else if holder == world.local_team {
+				hud_center_text(cols, 6, "your tower is going up - keep your waves alive and their beams off it")
+			} else {
+				hud_color(team_color(holder))
+				hud_center_text(cols, 6, fmt.tprintf("%s is building the centre - knock it down before it is whole", team_name(holder)))
+			}
 		} else if world.local_team != .None && world.local_team != .Spectator {
 			own := team_index(world.local_team)
 			near := own + 1

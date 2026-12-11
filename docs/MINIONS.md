@@ -1,6 +1,6 @@
 # Minions and ore
 
-Every 30 seconds each team gets a wave of **lane fodder**. They walk their lane toward the golden centre, suicide-rush the first enemy player or minion that comes in range, and explode on death. If a friendly tower is missing nodes, they hop onto the **nearest** one and donate a rebuild. A flattened lane tower takes about three waves to stand again. The team that has laid most of the centre when it is fully rebuilt wins.
+Every 30 seconds each team gets a wave of **lane fodder**. They walk their lane toward the golden centre, suicide-rush the first enemy player or minion that comes in range, and explode on death. If a friendly tower is missing nodes, they hop onto the **nearest** one and donate a rebuild. A flattened lane tower takes about three waves to stand again. Once the golden tower is down the centre is one team's tower at a time: a wave that reaches a rival's knocks bumps off it, and builds its own once the stump is bare. The first team whose centre tower stands whole wins.
 
 **Ore must be carried home.** Walking over a chunk picks it up into personal carry (multi-kind, shared 100-unit cap). Entering your team's dump zone (8 m apron at the back of base) banks it to the wallet. Death drops carried ore as loose chunks, reclaimable by anyone. No instant credit, no silent bank on death: retrieval is the errand, and corpse scrambles are now ore scrambles.
 
@@ -55,6 +55,6 @@ Flattening a lane tower does **not** open a super-minion push. It turns that tea
 
 ## Win
 
-Essence does not end the round. There is no clock: the round ends only when the gold tower is fully rebuilt.
+Essence does not end the round. There is no clock: the round ends only when one team has raised a whole tower at the centre.
 
-While the golden pylon stands it is only the richest rock. The moment it is gone the centre is a stump every team's wave will hop. First team to have laid most of the nodes when the tower is fully rebuilt (every original node live) wins. A tie on nodes laid is a draw. Chip damage does not delay the claim.
+While the golden pylon stands it is only the richest rock. The moment it is gone the centre is a stump every team's wave will hop. Whoever has bumps standing there holds it, and only one team does at a time: a body that reaches a rival's tower knocks two bumps off it instead of laying two, and what is left over once the stump is bare goes into its own. The first team whose tower stands whole (every bump live) wins. There is no draw. Chip damage does not delay the claim. See `docs/TOWERS.md`.

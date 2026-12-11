@@ -1,0 +1,97 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Bakes one ore tower into its slot of the tower grid: a 3D texture of signed
+// distance the scene shader (../scene.glsl) marches instead of evaluating the
+// rock per pixel. One dispatch per tower, and only for a tower whose bumps
+// changed this frame (src/client/vk/client_renderer.odin decides).
+//
+// The rock is the server's truth with a skin on it. Each live bump is the
+// sphere the server raycasts and collides with, at the radius its HP leaves
+// it; the bake welds neighbours into one column and roughens the face. The
+// roughness cuts inward far more than it stands proud, so what a player sees
+// is never much outside what a beam can hit.
+
+#include "ore_noise.glsl"
+
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+
+const int NTOWER = 7;    // MAX_PYLONS
+const int NNODE = 32;    // MAX_NODES_PER_TOWER
+
+// Tower_Bake in src/client/render_scene.odin.
+struct Tower_Bake {
+    vec4 nodes[NNODE];     // xyz bump centre in the tower's frame, w radius (0 = nothing in this slot)
+    vec4 node_fx[NNODE];   // x damage 0..1
+    vec4 grid_min;         // xyz corner of voxel (0,0,0), w weld width
+    vec4 grid_cell;        // xyz voxel size, w grain depth
+    vec4 shape;            // x last-stand core height (0 = no core), y core radius, z noise seed, w grain frequency
+};
+
+layout(std140, set = 0, binding = 4) uniform bake_params {
+    Tower_Bake towers[NTOWER];
+};
+
+// r: signed distance to the rock in metres, negative inside.
+// g: 1 on a bump, 0 on the last-stand core.
+// b: how chewed the nearest bump is, 0 whole .. 1 about to go.
+layout(set = 0, binding = 5, rgba16f) uniform writeonly image3D grid;
+
+layout(push_constant) uniform Bake_Push {
+    ivec4 slot;   // x tower index, y slot width in voxels
+} pc;
+
+// The grain swings the surface by its depth either way, then the whole of it
+// is set back by this fraction of the depth: most of the roughness is cut
+// into the bump and little of it stands proud of the sphere a beam stops on.
+const float GRAIN_INSET = 0.4;
+// A chewed bump is rougher than a whole one.
+const float GRAIN_DAMAGE = 0.6;
+// A half float cannot hold the "nothing here" distance.
+const float FAR = 50.0;
+
+float cyl_sdf(vec3 p, float radius, float z0, float z1) {
+    vec2 d = vec2(length(p.xy) - radius, max(p.z - z1, z0 - p.z));
+    return min(max(d.x, d.y), 0.0) + length(max(d, vec2(0.0)));
+}
+
+void main() {
+    int ti = pc.slot.x;
+    ivec3 v = ivec3(gl_GlobalInvocationID);
+    vec3 p = towers[ti].grid_min.xyz + (vec3(v) + 0.5) * towers[ti].grid_cell.xyz;
+    float weld = max(towers[ti].grid_min.w, 1e-4);
+
+    // Polynomial smooth union, carrying each bump's damage along with its
+    // distance so the seam between a whole bump and a chewed one blends.
+    float d = 1e5;
+    float damage = 0.0;
+    for (int k = 0; k < NNODE; k++) {
+        vec4 nd = towers[ti].nodes[k];
+        if (nd.w <= 0.0) continue;
+        vec3 to = p - nd.xyz;
+        float reach = d + weld + nd.w;
+        if (reach <= 0.0 || dot(to, to) >= reach * reach) continue;   // too far to change the union
+        float dk = length(to) - nd.w;
+        float h = clamp(0.5 + 0.5 * (d - dk) / weld, 0.0, 1.0);
+        d = mix(d, dk, h) - weld * h * (1.0 - h);
+        damage = mix(damage, towers[ti].node_fx[k].x, h);
+    }
+
+    float part = 1.0;
+    vec4 shape = towers[ti].shape;
+    if (shape.x > 0.01) {
+        float cw = weld * 0.65;
+        float cd = cyl_sdf(p, shape.y, 0.0, shape.x);
+        float h = clamp(0.5 + 0.5 * (d - cd) / cw, 0.0, 1.0);
+        d = mix(d, cd, h) - cw * h * (1.0 - h);
+        part = 1.0 - h;
+        damage *= part;
+    }
+
+    float depth = towers[ti].grid_cell.w * (1.0 + GRAIN_DAMAGE * damage);
+    float seed = shape.z;
+    float g = pylon_vnoise(p * shape.w + vec3(seed, seed * 0.3, -seed));
+    d += depth * (2.0 * g - 1.0 + GRAIN_INSET);
+
+    imageStore(grid, ivec3(v.x + ti * pc.slot.y, v.y, v.z), vec4(min(d, FAR), part, damage, 0.0));
+}

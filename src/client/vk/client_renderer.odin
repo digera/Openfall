@@ -5,6 +5,11 @@ package main
 // backend is playable and timed on the GPU from the start; the analytic
 // renderer replaces that pass. The HUD is instanced 8x8 glyphs on top.
 //
+// The ore towers are the one thing the scene shader does not work out per
+// pixel. Each is baked into a slot of a 3D distance texture by a compute pass
+// (shaders/vk/tower_bake.comp), re-run only for a tower whose bumps changed,
+// and the scene shader marches that.
+//
 // Everything drawn is decided in src/client (render_scene.odin, hud.odin).
 
 import "core:fmt"
@@ -36,10 +41,24 @@ Hud_Glyph :: struct {
 	color: u32,
 }
 
+// The bake's push constants (shaders/vk/tower_bake.comp).
+@(private = "file")
+Bake_Push :: struct {
+	slot: [4]i32,   // x tower index, y slot width in voxels
+}
+
+// Half floats: metres of signed distance need more than eight bits to give a
+// smooth normal, and RGBA16F is a format every implementation can both store
+// to from compute and filter.
+TOWER_GRID_FORMAT :: vk.Format.R16G16B16A16_SFLOAT
+TOWER_BAKE_GROUP  :: 4   // local_size in tower_bake.comp
+#assert(TOWER_GRID_XY % TOWER_BAKE_GROUP == 0 && TOWER_GRID_Z % TOWER_BAKE_GROUP == 0)
+
 @(private = "file")
 Frame_Buffers :: struct {
 	scene:       Vk_Buffer,   // Scene_Records, binding 1
 	glyphs:      Vk_Buffer,   // [HUD_MAX_GLYPHS]Hud_Glyph, binding 0
+	bake:        Vk_Buffer,   // [MAX_PYLONS]Tower_Bake, binding 4
 	descriptors: vk.DescriptorSet,
 }
 
@@ -54,12 +73,21 @@ Client_Renderer :: struct {
 	font:            Vk_Buffer,   // HUD_FONT_8X8, binding 2
 	buffers:         [VK_FRAMES]Frame_Buffers,
 	scene:           Render_Scene,
+
+	// Tower grid: bindings 3 (sampled by the scene) and 5 (written by the bake).
+	tower_grid:      Vk_Volume,
+	bake_layout:     vk.PipelineLayout,
+	bake_pipeline:   vk.Pipeline,
+	baked:           [MAX_PYLONS]Tower_Bake,   // what each slot of the grid currently holds
+	baked_any:       bool,
+	bakes:           int,                      // towers baked so far, for the perf line
 }
 
 SCENE_REF_VERT := #load("spv/scene_ref.vert.spv", []u32)
 SCENE_REF_FRAG := #load("spv/scene_ref.frag.spv", []u32)
 HUD_VERT       := #load("spv/hud.vert.spv", []u32)
 HUD_FRAG       := #load("spv/hud.frag.spv", []u32)
+TOWER_BAKE     := #load("spv/tower_bake.comp.spv", []u32)
 
 client_renderer_init :: proc(r: ^Client_Renderer) {
 	if !vk_init(&r.dev, platform_sdl_window()) || !renderer_create(r) {
@@ -76,13 +104,17 @@ client_renderer_shutdown :: proc(r: ^Client_Renderer) {
 		vk.DeviceWaitIdle(d.device)
 		vk.DestroyPipeline(d.device, r.scene_pipeline, nil)
 		vk.DestroyPipeline(d.device, r.hud_pipeline, nil)
+		vk.DestroyPipeline(d.device, r.bake_pipeline, nil)
+		vk.DestroyPipelineLayout(d.device, r.bake_layout, nil)
 		vk.DestroyPipelineLayout(d.device, r.pipeline_layout, nil)
 		vk.DestroyDescriptorPool(d.device, r.descriptor_pool, nil)
 		vk.DestroyDescriptorSetLayout(d.device, r.set_layout, nil)
 		vk_buffer_destroy(d, &r.font)
+		vk_volume_destroy(d, &r.tower_grid)
 		for &b in r.buffers {
 			vk_buffer_destroy(d, &b.scene)
 			vk_buffer_destroy(d, &b.glyphs)
+			vk_buffer_destroy(d, &b.bake)
 		}
 	}
 	vk_shutdown(d)
@@ -103,13 +135,16 @@ client_renderer_draw :: proc(r: ^Client_Renderer, gc: ^Game_Client) {
 	cols, rows := hud_begin(f32(w), f32(h))
 	client_hud_draw(gc, cols, rows)
 
-	cmd, ok := vk_begin_frame(&r.dev, {0.02, 0.02, 0.04, 1})
+	cmd, ok := vk_begin_frame(&r.dev)
 	if !ok {
 		return
 	}
 	// The slot's fence has been waited, so its buffers are free to rewrite.
 	fb := &r.buffers[r.dev.frame_index]
 	mem.copy(fb.scene.mapped, &scene.records, size_of(Scene_Records))
+	mem.copy(fb.bake.mapped, &scene.tower_bake, size_of(scene.tower_bake))
+	renderer_bake_towers(r, cmd, fb)
+	vk_begin_pass(&r.dev, {0.02, 0.02, 0.04, 1})
 	glyph_count := hud_state.count
 	mem.copy(fb.glyphs.mapped, &hud_state.glyphs, glyph_count * size_of(Hud_Glyph))
 
@@ -137,6 +172,37 @@ client_renderer_draw :: proc(r: ^Client_Renderer, gc: ^Game_Client) {
 	frame_stats_update(&gc.frame_stats, scene, gc, frame_ms, int(w), int(h))
 }
 
+// Re-bake the slot of every tower whose bumps are not the ones its slot was
+// baked from. A tower nobody is touching costs nothing; one being mined, built
+// or settling is one small dispatch a frame for as long as it is changing.
+@(private = "file")
+renderer_bake_towers :: proc(r: ^Client_Renderer, cmd: vk.CommandBuffer, fb: ^Frame_Buffers) {
+	dirty: [MAX_PYLONS]bool
+	any := false
+	for i in 0 ..< MAX_PYLONS {
+		dirty[i] = !r.baked_any || mem.compare_ptrs(&r.scene.tower_bake[i], &r.baked[i], size_of(Tower_Bake)) != 0
+		any ||= dirty[i]
+	}
+	if !any {
+		return
+	}
+	vk_volume_begin_write(&r.dev, cmd, &r.tower_grid)
+	vk.CmdBindPipeline(cmd, .COMPUTE, r.bake_pipeline)
+	vk.CmdBindDescriptorSets(cmd, .COMPUTE, r.bake_layout, 0, 1, &fb.descriptors, 0, nil)
+	for i in 0 ..< MAX_PYLONS {
+		if !dirty[i] {
+			continue
+		}
+		push := Bake_Push{slot = {i32(i), TOWER_GRID_XY, 0, 0}}
+		vk.CmdPushConstants(cmd, r.bake_layout, {.COMPUTE}, 0, size_of(Bake_Push), &push)
+		vk.CmdDispatch(cmd, TOWER_GRID_XY / TOWER_BAKE_GROUP, TOWER_GRID_XY / TOWER_BAKE_GROUP, TOWER_GRID_Z / TOWER_BAKE_GROUP)
+		r.baked[i] = r.scene.tower_bake[i]
+		r.bakes += 1
+	}
+	vk_volume_end_write(&r.dev, cmd, &r.tower_grid)
+	r.baked_any = true
+}
+
 // ---------------------------------------------------------------------------
 
 @(private = "file")
@@ -147,6 +213,9 @@ renderer_create :: proc(r: ^Client_Renderer) -> bool {
 		{binding = 0, descriptorType = .STORAGE_BUFFER, descriptorCount = 1, stageFlags = {.VERTEX}},
 		{binding = 1, descriptorType = .UNIFORM_BUFFER, descriptorCount = 1, stageFlags = {.FRAGMENT}},
 		{binding = 2, descriptorType = .UNIFORM_BUFFER, descriptorCount = 1, stageFlags = {.FRAGMENT}},
+		{binding = 3, descriptorType = .COMBINED_IMAGE_SAMPLER, descriptorCount = 1, stageFlags = {.FRAGMENT}},
+		{binding = 4, descriptorType = .UNIFORM_BUFFER, descriptorCount = 1, stageFlags = {.COMPUTE}},
+		{binding = 5, descriptorType = .STORAGE_IMAGE, descriptorCount = 1, stageFlags = {.COMPUTE}},
 	}
 	if vk.CreateDescriptorSetLayout(d.device, &vk.DescriptorSetLayoutCreateInfo{
 		sType        = .DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
@@ -165,9 +234,22 @@ renderer_create :: proc(r: ^Client_Renderer) -> bool {
 		return false
 	}
 
+	// The bake shares the set, with its own push constants.
+	if vk.CreatePipelineLayout(d.device, &vk.PipelineLayoutCreateInfo{
+		sType                  = .PIPELINE_LAYOUT_CREATE_INFO,
+		setLayoutCount         = 1,
+		pSetLayouts            = &r.set_layout,
+		pushConstantRangeCount = 1,
+		pPushConstantRanges    = &vk.PushConstantRange{stageFlags = {.COMPUTE}, size = size_of(Bake_Push)},
+	}, nil, &r.bake_layout) != .SUCCESS {
+		return false
+	}
+
 	pool_sizes := [?]vk.DescriptorPoolSize{
 		{type = .STORAGE_BUFFER, descriptorCount = VK_FRAMES},
-		{type = .UNIFORM_BUFFER, descriptorCount = 2 * VK_FRAMES},
+		{type = .UNIFORM_BUFFER, descriptorCount = 3 * VK_FRAMES},
+		{type = .COMBINED_IMAGE_SAMPLER, descriptorCount = VK_FRAMES},
+		{type = .STORAGE_IMAGE, descriptorCount = VK_FRAMES},
 	}
 	if vk.CreateDescriptorPool(d.device, &vk.DescriptorPoolCreateInfo{
 		sType         = .DESCRIPTOR_POOL_CREATE_INFO,
@@ -184,11 +266,19 @@ renderer_create :: proc(r: ^Client_Renderer) -> bool {
 	}
 	mem.copy(r.font.mapped, &HUD_FONT_8X8, size_of(HUD_FONT_8X8))
 
+	// Every tower's slot side by side along x.
+	if r.tower_grid, ok = vk_volume_create(d, MAX_PYLONS * TOWER_GRID_XY, TOWER_GRID_XY, TOWER_GRID_Z, TOWER_GRID_FORMAT); !ok {
+		return false
+	}
+
 	for &b in r.buffers {
 		if b.scene, ok = vk_buffer_create(d, size_of(Scene_Records), {.UNIFORM_BUFFER}); !ok {
 			return false
 		}
 		if b.glyphs, ok = vk_buffer_create(d, HUD_MAX_GLYPHS * size_of(Hud_Glyph), {.STORAGE_BUFFER}); !ok {
+			return false
+		}
+		if b.bake, ok = vk_buffer_create(d, size_of([MAX_PYLONS]Tower_Bake), {.UNIFORM_BUFFER}); !ok {
 			return false
 		}
 		if vk.AllocateDescriptorSets(d.device, &vk.DescriptorSetAllocateInfo{
@@ -199,28 +289,53 @@ renderer_create :: proc(r: ^Client_Renderer) -> bool {
 		}, &b.descriptors) != .SUCCESS {
 			return false
 		}
-		infos := [3]vk.DescriptorBufferInfo{
+		infos := [4]vk.DescriptorBufferInfo{
 			{buffer = b.glyphs.buffer, range = vk.DeviceSize(b.glyphs.size)},
 			{buffer = b.scene.buffer, range = vk.DeviceSize(b.scene.size)},
 			{buffer = r.font.buffer, range = vk.DeviceSize(r.font.size)},
+			{buffer = b.bake.buffer, range = vk.DeviceSize(b.bake.size)},
 		}
-		writes: [3]vk.WriteDescriptorSet
-		for i in 0 ..< 3 {
-			writes[i] = {
-				sType           = .WRITE_DESCRIPTOR_SET,
-				dstSet          = b.descriptors,
-				dstBinding      = u32(i),
-				descriptorCount = 1,
-				descriptorType  = i == 0 ? .STORAGE_BUFFER : .UNIFORM_BUFFER,
-				pBufferInfo     = &infos[i],
-			}
+		grid := vk.DescriptorImageInfo{
+			sampler     = r.tower_grid.sampler,
+			imageView   = r.tower_grid.view,
+			imageLayout = .GENERAL,
+		}
+		writes := [6]vk.WriteDescriptorSet{
+			{dstBinding = 0, descriptorType = .STORAGE_BUFFER, pBufferInfo = &infos[0]},
+			{dstBinding = 1, descriptorType = .UNIFORM_BUFFER, pBufferInfo = &infos[1]},
+			{dstBinding = 2, descriptorType = .UNIFORM_BUFFER, pBufferInfo = &infos[2]},
+			{dstBinding = 3, descriptorType = .COMBINED_IMAGE_SAMPLER, pImageInfo = &grid},
+			{dstBinding = 4, descriptorType = .UNIFORM_BUFFER, pBufferInfo = &infos[3]},
+			{dstBinding = 5, descriptorType = .STORAGE_IMAGE, pImageInfo = &grid},
+		}
+		for &w in writes {
+			w.sType = .WRITE_DESCRIPTOR_SET
+			w.dstSet = b.descriptors
+			w.descriptorCount = 1
 		}
 		vk.UpdateDescriptorSets(d.device, len(writes), &writes[0], 0, nil)
 	}
 
 	r.scene_pipeline = pipeline_create(r, SCENE_REF_VERT, SCENE_REF_FRAG, .TRIANGLE_LIST)
 	r.hud_pipeline = pipeline_create(r, HUD_VERT, HUD_FRAG, .TRIANGLE_STRIP)
-	return r.scene_pipeline != 0 && r.hud_pipeline != 0
+	r.bake_pipeline = bake_pipeline_create(r)
+	return r.scene_pipeline != 0 && r.hud_pipeline != 0 && r.bake_pipeline != 0
+}
+
+@(private = "file")
+bake_pipeline_create :: proc(r: ^Client_Renderer) -> (p: vk.Pipeline) {
+	d := &r.dev
+	cs := vk_shader_module(d, TOWER_BAKE)
+	defer vk.DestroyShaderModule(d.device, cs, nil)
+	if vk.CreateComputePipelines(d.device, 0, 1, &vk.ComputePipelineCreateInfo{
+		sType  = .COMPUTE_PIPELINE_CREATE_INFO,
+		stage  = {sType = .PIPELINE_SHADER_STAGE_CREATE_INFO, stage = {.COMPUTE}, module = cs, pName = "main"},
+		layout = r.bake_layout,
+	}, nil, &p) != .SUCCESS {
+		fmt.eprintln("[Vulkan] vkCreateComputePipelines failed")
+		return 0
+	}
+	return
 }
 
 // A pipeline with no vertex input, no depth and no blending, drawing into the

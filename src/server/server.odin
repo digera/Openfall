@@ -1131,16 +1131,12 @@ server_build_gamestate :: proc(server: ^Server) -> Server_GameState_Packet {
 		centre_open  = server.match.centre_open,
 		match_time   = server.match.match_time,
 	}
-	// Shares, not voxel counts: the HUD wants "who is winning the centre", and
-	// a percentage survives the one byte it gets on the wire.
-	{
-		total: f32
-		for i in 0..<TEAM_COUNT {
-			total += server.match.centre_build[i]
-		}
-		if total > 0 {
-			for i in 0..<TEAM_COUNT {
-				gs.centre_share[i] = quant_u8(server.match.centre_build[i] / total, 255)
+	// One team holds the centre at a time, so at most one of these is not
+	// zero: how much of its tower the holder has standing.
+	if server.match.centre_open {
+		if ct := tower_get(&server.towers, 0); ct != nil {
+			if hi := team_index(tower_holder(ct)); hi >= 0 {
+				gs.centre_share[hi] = quant_u8(ct.intact, 255)
 			}
 		}
 	}

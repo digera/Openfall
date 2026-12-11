@@ -29,11 +29,11 @@ Match :: struct {
 	// It never ends the round; the centre does.
 	essence:        [TEAM_COUNT]f32,
 
-	// The golden pylon has been flattened and the stump is up for rebuilding.
-	// `centre_build` is the voxels each team's waves have put back into it
-	// since; whoever has laid the most when it is fully rebuilt wins.
+	// The golden pylon has been flattened and the stump is up for grabs: each
+	// team's waves raise their own tower there and knock down anyone else's.
+	// Who is ahead is not kept here; it is whatever stands on the stump
+	// (`tower_holder`).
 	centre_open:    bool,
-	centre_build:   [TEAM_COUNT]f32,
 
 	match_time:     f32,
 	ended_time:     f32,     // seconds spent in Ended
@@ -138,10 +138,10 @@ match_spend_ore :: proc(match: ^Match, team: Team_ID, kind: Ore_Kind, amount: f3
 // The golden pylon is the round.
 //
 // While it stands it is only the richest rock in the arena. The moment it is
-// gone the centre is a stump every team's wave will hop, and the team that has
-// laid the most when every node is live takes the round. That is the one win
-// condition that belongs to this map: three teams fighting over who gets to
-// finish the tower they all just knocked down. A tie on rock laid is a draw.
+// gone the centre is a stump every team wants its own tower on. Only one team
+// has rock there at a time: a wave reaching a rival's tower knocks bumps off
+// it, and builds its own once the stump is bare. The first team whose tower
+// stands whole takes the round. There is no draw to be had at the centre.
 match_centre_tick :: proc(match: ^Match, towers: ^Tower_World) {
 	if match.state != .Active {
 		return
@@ -153,9 +153,8 @@ match_centre_tick :: proc(match: ^Match, towers: ^Tower_World) {
 	if !match.centre_open {
 		if t.live_count == 0 {
 			match.centre_open = true
-			match.centre_build = {}
 			if !match_quiet {
-				fmt.println("[Match] The golden pylon is down. Rebuild the centre to win the round.")
+				fmt.println("[Match] The golden pylon is down. Raise your own tower in its place to win the round.")
 			}
 		}
 		return
@@ -163,44 +162,16 @@ match_centre_tick :: proc(match: ^Match, towers: ^Tower_World) {
 	if !centre_claim_ready(t) {
 		return
 	}
-	best := 0
-	tie := false
-	for i in 1..<TEAM_COUNT {
-		if match.centre_build[i] > match.centre_build[best] {
-			best = i
-			tie = false
-		} else if match.centre_build[i] == match.centre_build[best] {
-			tie = true
-		}
-	}
 	// Somebody has to have built it. A centre that filled itself is a bug, not
 	// a winner.
-	if match.centre_build[best] <= 0 {
-		return
-	}
-	if tie {
-		if !match_quiet {
-			fmt.printf("[Match] The golden pylon is whole. Draw (%.0f / %.0f / %.0f)\n",
-				match.centre_build[0], match.centre_build[1], match.centre_build[2])
-		}
-		match_end(match, .Draw, .None)
+	holder := tower_holder(t)
+	if team_index(holder) < 0 {
 		return
 	}
 	if !match_quiet {
-		fmt.printf("[Match] The golden pylon is whole. %s laid the most (%.0f / %.0f / %.0f)\n",
-			team_name(team_from_index(best)),
-			match.centre_build[0], match.centre_build[1], match.centre_build[2])
+		fmt.printf("[Match] %s finished their tower at the centre.\n", team_name(holder))
 	}
-	match_end(match, .Team_Wins, team_from_index(best))
-}
-
-// Rock one team's wave has put back into the centre stump.
-match_credit_centre :: proc(match: ^Match, team: Team_ID, voxels: int) {
-	idx := team_index(team)
-	if idx < 0 || voxels <= 0 || !match.centre_open {
-		return
-	}
-	match.centre_build[idx] += f32(voxels)
+	match_end(match, .Team_Wins, holder)
 }
 
 match_start :: proc(match: ^Match) {
@@ -209,10 +180,9 @@ match_start :: proc(match: ^Match) {
 	match.essence = {}
 	match.wallets = {}
 	match.centre_open = false
-	match.centre_build = {}
 	match.result = .None
 	match.winner = .None
-	fmt.printf("[Match] Round %d started (bring the centre down, then build it back)\n", match.round_number)
+	fmt.printf("[Match] Round %d started (bring the centre down, then raise your own tower there)\n", match.round_number)
 }
 
 match_end :: proc(match: ^Match, result: Match_Result, winner: Team_ID) {
@@ -240,7 +210,6 @@ match_reset :: proc(match: ^Match) {
 	match.essence = {}
 	match.wallets = {}
 	match.centre_open = false
-	match.centre_build = {}
 	match.match_time = 0
 	match.ended_time = 0
 	match.round_number += 1
@@ -311,28 +280,29 @@ match_selftest :: proc() {
 		m, world := match_test_fresh()
 		t := &world.towers[0]
 		m.centre_open = true
-		m.centre_build[1] = 20
 		old_close := int(0.80 * f32(t.max_count) + 0.999)
-		match_test_set_live(t, old_close)
+		match_test_set_live(t, 0)
+		built, _ := tower_hop(&world, 0, old_close, .Beta)
+		assert(built == old_close, "a bare stump takes the whole donation")
 		match_centre_tick(&m, &world)
-		assert(m.state == .Active, "80% rebuilt does not win")
+		assert(m.state == .Active, "80% built does not win")
 		assert(!centre_claim_ready(t), "80% is not a claim")
 
-		match_test_set_live(t, t.max_count - 1)
+		_, _ = tower_hop(&world, 0, t.max_count - 1 - old_close, .Beta)
+		assert(t.live_count == t.max_count - 1, "one short")
 		match_centre_tick(&m, &world)
 		assert(m.state == .Active, "one missing node does not win")
 		assert(minion_rebuildable(&world, &m, 0, .Alpha), "waves still hop a short centre")
+		assert(minion_rebuildable(&world, &m, 0, .Beta), "the holder's waves too")
 	}
 
-	// Every node live: most rock laid wins. Chips do not delay it.
+	// Every bump live: the team whose tower it is wins. Chips do not delay it.
 	{
 		m, world := match_test_fresh()
 		t := &world.towers[0]
 		m.centre_open = true
-		m.centre_build[0] = 4
-		m.centre_build[1] = 12
-		m.centre_build[2] = 8
-		match_test_set_live(t, t.max_count)
+		match_test_set_live(t, 0)
+		_, _ = tower_hop(&world, 0, t.max_count, .Beta)
 		for i in 0 ..< t.max_count {
 			t.nodes[i].hp = 0.1
 		}
@@ -342,34 +312,39 @@ match_selftest :: proc() {
 		assert(centre_claim_ready(t), "full live_count claims")
 		assert(!minion_rebuildable(&world, &m, 0, .Alpha), "waves stop hopping a whole centre")
 		match_centre_tick(&m, &world)
-		assert(m.state == .Ended, "full rebuild ends the round")
-		assert(m.result == .Team_Wins, "majority takes the round")
-		assert(m.winner == .Beta, "highest centre_build wins")
+		assert(m.state == .Ended, "a whole tower ends the round")
+		assert(m.result == .Team_Wins, "and somebody won it")
+		assert(m.winner == .Beta, "the team whose tower it is")
 	}
 
-	// Equal rock laid is a draw, not Alpha-by-default.
+	// A tug of war: the leader's tower comes down before the rival's goes up,
+	// so the round can only ever end on one colour.
 	{
 		m, world := match_test_fresh()
 		t := &world.towers[0]
 		m.centre_open = true
-		m.centre_build[0] = 10
-		m.centre_build[1] = 10
-		m.centre_build[2] = 4
-		match_test_set_live(t, t.max_count)
+		match_test_set_live(t, 0)
+		_, _ = tower_hop(&world, 0, t.max_count - 2, .Alpha)
+		built, razed := tower_hop(&world, 0, 4, .Gamma)
+		assert(built == 0 && razed == 4, "a rival wave only takes rock off")
+		assert(tower_holder(t) == .Alpha && t.live_count == t.max_count - 6, "the leader is set back, not replaced")
 		match_centre_tick(&m, &world)
-		assert(m.state == .Ended, "tied rebuild ends the round")
-		assert(m.result == .Draw, "tied centre_build is a draw")
-		assert(m.winner == .None, "a draw has no winner")
+		assert(m.state == .Active, "nobody has finished")
+		_, _ = tower_hop(&world, 0, t.max_count, .Gamma)
+		assert(tower_holder(t) == .Gamma && t.live_count == 6, "what is left after clearing goes into the rival's own")
+		_, _ = tower_hop(&world, 0, t.max_count, .Gamma)
+		match_centre_tick(&m, &world)
+		assert(m.state == .Ended && m.winner == .Gamma, "first whole tower wins")
 	}
 
-	// A centre that filled itself is not a win.
+	// A centre that filled itself is not a win: gold belongs to nobody.
 	{
 		m, world := match_test_fresh()
 		t := &world.towers[0]
 		m.centre_open = true
 		match_test_set_live(t, t.max_count)
 		match_centre_tick(&m, &world)
-		assert(m.state == .Active, "zero centre_build does not end the round")
+		assert(m.state == .Active, "a tower nobody laid does not end the round")
 	}
 
 	// Elapsed time does not end the round, even with a stacked scoreboard.
