@@ -18,6 +18,7 @@ Input :: struct {
 	key_d:          bool,
 	key_space:      bool,
 	key_shift:      bool,
+	key_ctrl:       bool,
 	key_tab:        bool,      // held, for the scoreboard
 	key_c:          bool,      // held: wind Friendly Heal without leaving the number row
 	jump:           bool,      // latched press
@@ -49,6 +50,7 @@ input_clear_held :: proc() {
 	input.key_d = false
 	input.key_space = false
 	input.key_shift = false
+	input.key_ctrl = false
 	input.key_tab = false
 	input.key_c = false
 	input.look_dx = 0
@@ -67,7 +69,7 @@ input_clear_held :: proc() {
 // contiguous: a slot is its offset from Num_1.
 Key :: enum u8 {
 	W, A, S, D,
-	Shift, Tab, Enter, Backspace, Space, Escape,
+	Shift, Ctrl, Tab, Enter, Backspace, Space, Escape,
 	E, G, Z, X, C,
 	Num_1, Num_2, Num_3, Num_4, Num_5, Num_6, Num_7, Num_8, Num_9,
 }
@@ -112,6 +114,7 @@ input_on_key :: proc(key: Key, down, repeat: bool) {
 		case .S: input.key_s = false
 		case .D: input.key_d = false
 		case .Shift: input.key_shift = false
+		case .Ctrl: input.key_ctrl = false
 		case .Tab: input.key_tab = false
 		case .C: input.key_c = false
 		case .Space: input.key_space = false
@@ -127,6 +130,7 @@ input_on_key :: proc(key: Key, down, repeat: bool) {
 	case .S: input.key_s = true
 	case .D: input.key_d = true
 	case .Shift: input.key_shift = true
+	case .Ctrl: input.key_ctrl = true
 	case .Tab: input.key_tab = true
 	case .Enter: input.enter_press = true
 	case .Backspace: input.backspace_press = true

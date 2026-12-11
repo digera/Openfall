@@ -148,6 +148,17 @@ client_frame :: proc() {
 		}
 
 	case .Team_Select:
+		when WALLRUN_AUTOPLAY {
+			// Respect the normal balance rule when several smoke clients join.
+			best:=0
+			for index in 1..<TEAM_COUNT {
+				if gc.lobby.humans[index]<gc.lobby.humans[best] { best=index }
+			}
+			gc.chosen_team = team_from_index(best)
+			network_client_send_join(&gc.network, gc.chosen_team, gc.player_name)
+			gc.join_timer = JOIN_INTERVAL
+			gc.phase = .Joining
+		}
 		client_release_mouse()
 		gc.hello_timer -= dt
 		if gc.hello_timer <= 0 {
@@ -343,7 +354,7 @@ client_poll_network :: proc(gc: ^Game_Client) {
 				gc.client_world.local_entity_id = packet.welcome.your_entity_id
 				gc.client_world.local_team = packet.welcome.team
 				if packet.welcome.team != .Spectator {
-					gc.view_yaw = wrap_angle(team_angle(packet.welcome.team) + f32(math.PI))
+					gc.view_yaw = team_spawn_yaw(packet.welcome.team)
 					gc.view_pitch = 0
 				}
 				gc.is_spectating = packet.welcome.team == .Spectator
@@ -364,7 +375,7 @@ client_poll_network :: proc(gc: ^Game_Client) {
 				gc.client_world.local_entity_id = packet.welcome.your_entity_id
 				gc.client_world.local_team = packet.welcome.team
 				if packet.welcome.team != .Spectator {
-					gc.view_yaw = wrap_angle(team_angle(packet.welcome.team) + f32(math.PI))
+					gc.view_yaw = team_spawn_yaw(packet.welcome.team)
 				} else {
 					gc.view_yaw = 0
 				}
@@ -385,7 +396,10 @@ client_poll_network :: proc(gc: ^Game_Client) {
 		case .Server_Snapshot:
 			if gc.phase == .Playing || gc.phase == .In_Menu {
 				snap := packet.snapshot
-				client_world_apply_snapshot(&gc.client_world, &snap)
+				when WALLRUN_REMOTE_GAPS { wallrun_demo_filter_peers(&snap,gc.client_world.local_entity_id) }
+				when WALLRUN_OWNER_CORRECTION { wallrun_demo_apply_owner_snapshot(gc,&snap) }
+				else { client_world_apply_snapshot(&gc.client_world, &snap) }
+				when WALLRUN_STALE_OWNER { wallrun_demo_stale_owner(&gc.client_world,&snap) }
 			}
 
 		case .Server_GameState:
@@ -478,6 +492,7 @@ client_handle_input :: proc(gc: ^Game_Client, dt: f32) {
 	gc.move_input.move_fwd = fwd
 	gc.move_input.move_str = str
 	gc.move_input.sprint = input.key_shift
+	gc.move_input.crouch = input.key_ctrl
 	// Hold Space to jump; also latch a press that landed between sim ticks.
 	if input_consume_jump() || input.key_space {
 		gc.move_input.jump = true
@@ -516,7 +531,7 @@ client_update_target :: proc(gc: ^Game_Client) {
 		return
 	}
 	// The cast origin the server will use, not the bobbing render camera.
-	eye := pred.predicted_char.pos + vec3{0, 0, PLAYER_EYE_M}
+	eye := character_eye_position(pred.predicted_char)
 	look := camera_forward(gc.view_yaw, gc.view_pitch)
 
 	spell := HOTBAR[gc.selected_slot]
@@ -559,8 +574,18 @@ client_step_simulation :: proc(gc: ^Game_Client, dt: f32, idle := false) {
 		}
 
 		qinput := input_quantize(input)
+		when WALLRUN_AUTOPLAY {
+			qinput = input_quantize(wallrun_demo_input(gc))
+		}
 		gc.client_world.client_tick += 1
-		client_prediction_step(&gc.client_world.prediction, gc.client_world.client_tick, qinput)
+		when WALLRUN_SLIDE_CYCLE_COURSE && WALLRUN_AUTOPLAY {
+			before:=gc.client_world.prediction.predicted_char
+			client_prediction_step(&gc.client_world.prediction,gc.client_world.client_tick,qinput)
+			if gc.client_world.prediction.initialized { wallrun_demo_cycle_observe(before,gc.client_world.prediction.predicted_char,qinput) }
+		} else {
+			client_prediction_step(&gc.client_world.prediction, gc.client_world.client_tick, qinput)
+		}
+		when WALLRUN_OWNER_CORRECTION { wallrun_demo_inject_owner_error(gc,qinput) }
 
 		// History shift (newest first)
 		for i := INPUT_REDUNDANCY - 1; i > 0; i -= 1 {
@@ -649,7 +674,7 @@ client_decide_cast :: proc(gc: ^Game_Client) -> (cast_spell: Spell_ID, charge_sp
 	}
 
 	// The cast origin and look the server will judge a targeted spell by.
-	eye := pred.predicted_char.pos + vec3{0, 0, PLAYER_EYE_M}
+	eye := character_eye_position(pred.predicted_char)
 	look := camera_forward(gc.view_yaw, gc.view_pitch)
 	// C winds Friendly Heal and leaves the number row alone. LMB winds the
 	// selected slot.
@@ -868,7 +893,7 @@ client_apply_aim_lock :: proc(gc: ^Game_Client, dt: f32) -> bool {
 		return false
 	}
 
-	eye := pred.predicted_char.pos + vec3{0, 0, PLAYER_EYE_M}
+	eye := character_eye_position(pred.predicted_char)
 	to_target := strike_center(remote.display_state.pos) - eye
 	dist := len_vec3(to_target)
 	if dist < 0.5 {

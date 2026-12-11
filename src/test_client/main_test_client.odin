@@ -102,6 +102,10 @@ main :: proc() {
 					client.client_world.local_team = packet.welcome.team
 					client.view_yaw = wrap_angle(team_angle(packet.welcome.team) + f32(math.PI))
 					client.phase = .Playing
+					// Connection time is not simulated movement. Starting from the
+					// pre-handshake clock bursts stale inputs into the server queue
+					// and fabricates prediction errors after a slow connection.
+					next_tick = time.tick_now()
 					fmt.printf("[Test] Joined %s as entity %d\n", team_name(packet.welcome.team), packet.welcome.your_entity_id)
 				}
 			case .Server_Snapshot:
@@ -250,7 +254,7 @@ test_client_fight_input :: proc(client: ^Test_Client) -> Input_State {
 		move_yaw = wrap_angle(client.view_yaw + client.detour)
 	}
 
-	eye := me.pos + vec3{0, 0, PLAYER_EYE_M}
+	eye := character_eye_position(me)
 	chest := aim_at + vec3{0, 0, CHARACTER_HEIGHT_M * 0.5}
 	dz := chest.z - eye.z
 	flat := math.sqrt(to.x * to.x + to.y * to.y)

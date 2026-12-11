@@ -95,6 +95,9 @@ entity_drop_carried_ore :: proc(char: ^Character_State, chunks: ^Ore_Chunk_World
 entity_respawn :: proc(char: ^Character_State, team: Team_ID, slot: int) {
 	char.pos = team_spawn_position(team, slot)
 	char.vel = {}
+	char.wallrun = {}
+	char.slide = {}
+	char.hop = {}
 	char.on_ground = true
 	char.health = HEALTH_MAX
 	char.mana = MANA_MAX
@@ -106,7 +109,7 @@ entity_respawn :: proc(char: ^Character_State, team: Team_ID, slot: int) {
 	char.carrying_ore = {}
 	// Face the center (look is client-authoritative, so this only sticks for bots)
 	if team != .None {
-		char.yaw = wrap_angle(team_angle(team) + 3.14159265)
+		char.yaw = team_spawn_yaw(team)
 	}
 }
 

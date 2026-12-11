@@ -39,14 +39,14 @@ CHARACTER_JUMP_VELOCITY :: f32(6.6)
 // late costs a little, a lot late costs most of it.
 //
 // Jumping takes a press, not a held key, so holding Space jumps once and then
-// lands and grips like anyone else. Layered on top is one piece of grace: a
+// lands and grips like anyone else. After the air-jump budget is spent, a
 // press up to HOP_GRACE_TICKS before touchdown is held over and fires the
 // moment the feet arrive, so an early press is not a lost one.
 //
 // Every landing faster than HOP_SAFE_SPEED costs health (landing_damage), so a
 // chain of hops is health traded for ground covered.
-HOP_SETTLE_TICKS  :: 3        // 50 ms of contact before the feet grip
-HOP_GRACE_TICKS   :: 3        // 50 ms: an early press waits this long for the ground
+HOP_SETTLE_TICKS  :: JUMP_TIMING.ground_grip_ticks
+HOP_GRACE_TICKS   :: JUMP_TIMING.buffer_ticks
 CHARACTER_AIR_TURN :: f32(2.5) // 1/s: how fast air steering bends momentum above run speed
 CHARACTER_MAX_SPEED :: f32(30.0)  // horizontal, m/s
 CHARACTER_MAX_RISE  :: f32(20.0)  // upward, m/s: the most any blast can throw a body skyward
@@ -68,12 +68,12 @@ FALL_DAMAGE_PER_MPS :: f32(6.0)   // health per m/s past it
 HOP_SAFE_SPEED      :: f32(8.0)   // m/s horizontal: sprint pace lands free
 HOP_DAMAGE_PER_MPS  :: f32(1.2)   // health per m/s past it
 
-// Bunny-hop bookkeeping. Small on purpose: it rides the snapshot to its owner
-// as one byte.
+// Jump timing and spent air jumps are replayed from the owner's snapshot.
 Hop_State :: struct {
 	jump_held:    bool, // jump was down last tick, so a press is the edge
 	buffer_ticks: u8,   // counts down from HOP_GRACE_TICKS + 1 after a press
 	ground_ticks: u8,   // ticks since touchdown, saturating; 0 while airborne
+	air_jumps_used: u8, // reset on landing or a new wall run; holding jump cannot spend it
 }
 
 HOP_GROUND_TICKS_MAX :: 15
@@ -116,8 +116,8 @@ simulate_character_step :: proc(char: ^Character_State, input: Input_State, dt: 
 	}
 	char.landing = {}
 
-	// A press is the edge, not the key being down. It waits in the buffer
-	// for up to HOP_GRACE_TICKS for feet to jump from.
+	// A press is the edge, not the held key. Contacts resolve before air jumps;
+	// an unspent press can wait for ground/wall contact for HOP_GRACE_TICKS.
 	pressed := input.jump && !char.hop.jump_held
 	char.hop.jump_held = input.jump
 	if pressed {
@@ -127,15 +127,35 @@ simulate_character_step :: proc(char: ^Character_State, input: Input_State, dt: 
 	}
 
 	if char.dead {
+		char.wallrun = {}
+		char.slide = {}
 		char.vel = {}
 		char.sprint_active = false
 		char.hop.buffer_ticks = 0
 		char.hop.ground_ticks = 0
+		char.hop.air_jumps_used = 0
 		return
 	}
 
+	if char.on_ground { char.hop.air_jumps_used=0 }
+	slide_tick(char,input)
+	wallrun_tick(char, input, pressed, dt)
 	simulate_character_move_xy(char, input, dt)
 	simulate_character_move_z(char, input, dt)
+	// Resolve ground/wall contact first. Those jumps consume the press buffer,
+	// so one press cannot launch twice. With no contact, a fresh press spends
+	// an air jump immediately; an exhausted budget keeps normal buffering.
+	character_air_jump(char,pressed)
+	slide_stance(char,input)
+}
+
+character_air_jump :: proc(char:^Character_State, pressed:bool) {
+	if !pressed || char.dead || char.on_ground || char.wallrun.active ||
+	   char.hop.buffer_ticks==0 || char.hop.air_jumps_used>=AIR_JUMP.max_jumps { return }
+	char.vel.z=max(char.vel.z,AIR_JUMP.up_speed)
+	char.hop.air_jumps_used+=1
+	char.hop.buffer_ticks=0
+	char.hop.ground_ticks=0
 }
 
 @(private)
@@ -151,7 +171,7 @@ simulate_character_move_xy :: proc(char: ^Character_State, input: Input_State, d
 	// A sprint already running may drain the bar to empty. Starting one takes
 	// a real reserve: one tick of regen at 0 is enough to satisfy `> 0`, and
 	// holding Shift would otherwise sprint forever on an empty bar.
-	wants_sprint := input.sprint && moving && char.on_ground && !aim_locking
+	wants_sprint := input.sprint && moving && char.on_ground && !aim_locking && !char.slide.crouched
 	sprinting := false
 	if wants_sprint {
 		if char.sprint_active {
@@ -171,6 +191,7 @@ simulate_character_move_xy :: proc(char: ^Character_State, input: Input_State, d
 	}
 
 	speed := CHARACTER_WALK_SPEED
+	if char.slide.crouched { speed = SLIDE.walk_speed }
 	if sprinting {
 		speed *= CHARACTER_SPRINT_MULT
 	}
@@ -199,7 +220,9 @@ simulate_character_move_xy :: proc(char: ^Character_State, input: Input_State, d
 	// preserving momentum.
 	vel_xy := vec3{char.vel.x, char.vel.y, 0}
 	pace := len_vec3(vel_xy)
-	if char.on_ground {
+	if char.slide.active {
+		vel_xy = slide_velocity(char,input,dt)
+	} else if char.on_ground {
 		// The feet only grip once they have settled. Until then the body
 		// slides on whatever it landed with, and that gap is the hop.
 		if char.hop.ground_ticks >= HOP_SETTLE_TICKS {
@@ -209,11 +232,11 @@ simulate_character_move_xy :: proc(char: ^Character_State, input: Input_State, d
 				vel_xy = {}
 			}
 		}
-	} else if moving {
+	} else if moving && !char.wallrun.active {
 		wish_pace := len_vec3(wish)
 		heading := pace > 1e-3 ? vel_xy * (1.0 / pace) : vec3{}
 		wish_dir := wish_pace > 1e-3 ? wish * (1.0 / wish_pace) : vec3{}
-		if pace > wish_pace && dot_vec3(heading, wish_dir) > -0.25 {
+		if pace > wish_pace && dot_vec3(heading, wish_dir) >= WALLRUN.reverse_dot {
 			// Faster than legs could go: the air steers the heading and
 			// keeps the pace. Straight back is the only way to shed it.
 			k := min(CHARACTER_AIR_TURN * dt, 1.0)
@@ -225,41 +248,9 @@ simulate_character_move_xy :: proc(char: ^Character_State, input: Input_State, d
 		}
 	}
 	vel_xy = clamp_horizontal(vel_xy, CHARACTER_MAX_SPEED)
-
-	// Move with axis-separated sliding against the world, swept in short
-	// steps so a fast body meets a wall where the wall is.
-	step := vel_xy * dt
-	sweeps := max(int(math.ceil(len_vec3(step) / CHARACTER_SWEEP_STEP_M)), 1)
-	sub := step * (1.0 / f32(sweeps))
-	for _ in 0..<sweeps {
-		if sub.x == 0 && sub.y == 0 {
-			break
-		}
-		try := char.pos + sub
-		if !simulate_character_blocked(try) {
-			char.pos = try
-			continue
-		}
-		try = char.pos
-		try.x += sub.x
-		if !simulate_character_blocked(try) {
-			char.pos.x = try.x
-		} else {
-			vel_xy.x = 0
-			sub.x = 0
-		}
-		try = char.pos
-		try.y += sub.y
-		if !simulate_character_blocked(try) {
-			char.pos.y = try.y
-		} else {
-			vel_xy.y = 0
-			sub.y = 0
-		}
-	}
-
-	char.vel.x = vel_xy.x
-	char.vel.y = vel_xy.y
+	// Stance transitions share the same contact response. Switching back to
+	// axis-separated movement at slide exit discarded tangential momentum.
+	character_sweep_xy(char, input, vel_xy, dt)
 }
 
 @(private)
@@ -277,7 +268,7 @@ simulate_character_move_z :: proc(char: ^Character_State, input: Input_State, dt
 	// Walked off a crate or a tower: nothing under the feet any more.
 	if char.on_ground && char.pos.z > WORLD_FLOOR_Z + 0.001 {
 		below := char.pos - vec3{0, 0, CHARACTER_GROUND_PROBE_M}
-		if !simulate_character_blocked(below) {
+		if !simulate_character_blocked(below,character_height(char^)) {
 			char.on_ground = false
 		}
 	}
@@ -289,32 +280,35 @@ simulate_character_move_z :: proc(char: ^Character_State, input: Input_State, dt
 	}
 
 	if !char.on_ground {
-		char.vel.z -= CHARACTER_GRAVITY * dt
-		try := char.pos
-		try.z += char.vel.z * dt
-
-		if try.z <= WORLD_FLOOR_Z {
-			char.pos.z = WORLD_FLOOR_Z
-			character_touchdown(char)
-		} else if simulate_character_blocked(try) {
-			// Hit something above, or came down onto a crate or a tower. A
-			// fast fall stops a whole tick's drop short of the surface, so
-			// close the gap before standing on it; otherwise the probe above
-			// would find air under the feet and drop them again.
-			if try.z < char.pos.z {
-				gap := char.pos.z - try.z
-				for _ in 0..<5 {
-					gap *= 0.5
-					down := char.pos - vec3{0, 0, gap}
-					if !simulate_character_blocked(down) {
-						char.pos = down
-					}
-				}
+		gravity := char.wallrun.active ? wallrun_gravity(char.wallrun) : CHARACTER_GRAVITY
+		if char.wallrun.active && char.vel.z > 0 { gravity = CHARACTER_GRAVITY*WALLRUN.rise_gravity }
+		char.vel.z -= gravity * dt
+		if char.wallrun.active { char.vel.z = max(char.vel.z, -WALLRUN.max_fall) }
+		// Sweep vertical travel too: a single endpoint can skip a thin ledge
+		// between hull samples after a fast fall. Close the first contact for
+		// both landings and ceilings without discarding horizontal momentum.
+		distance:=char.vel.z*dt
+		sweeps:=max(int(math.ceil(abs(distance)/CHARACTER_SWEEP_STEP_M)),1)
+		step:=vec3{0,0,distance/f32(sweeps)}
+		height:=character_height(char^)
+		for _ in 0..<sweeps {
+			try:=char.pos+step
+			if try.z<=WORLD_FLOOR_Z {
+				char.pos.z=WORLD_FLOOR_Z
 				character_touchdown(char)
+				break
 			}
-			char.vel.z = 0
-		} else {
-			char.pos.z = try.z
+			if simulate_character_blocked(try,height) {
+				lo:f32=0; hi:f32=1
+				for _ in 0..<12 {
+					mid:=(lo+hi)*0.5
+					if simulate_character_blocked(char.pos+step*mid,height) { hi=mid } else { lo=mid }
+				}
+				char.pos+=step*lo
+				if step.z<0 { character_touchdown(char) } else { char.vel.z=0 }
+				break
+			}
+			char.pos=try
 		}
 	}
 
@@ -335,6 +329,8 @@ simulate_character_move_z :: proc(char: ^Character_State, input: Input_State, dt
 // stopped, so the server can charge for a hard landing.
 @(private)
 character_touchdown :: proc(char: ^Character_State) {
+	char.wallrun = {}
+	char.hop.air_jumps_used=0
 	char.landing = Landing{
 		fall_speed = max(-char.vel.z, 0),
 		run_speed  = math.sqrt(char.vel.x * char.vel.x + char.vel.y * char.vel.y),
@@ -346,21 +342,26 @@ character_touchdown :: proc(char: ^Character_State) {
 
 // Cylinder collision against the world. Samples points on the character cylinder.
 @(private)
-simulate_character_blocked :: proc(pos: vec3) -> bool {
-	offs := [6]vec3{
+simulate_character_blocked :: proc(pos: vec3, height: f32 = CHARACTER_HEIGHT_M) -> bool {
+	for o in CHARACTER_COLLISION_SAMPLES {
+		if !world_point_free(pos + character_collision_sample(o,height), CHARACTER_RADIUS_M, true) {
+			return true
+		}
+	}
+	return false
+}
+
+character_collision_sample :: proc(o: vec3, height: f32) -> vec3 {
+	return {o.x,o.y,o.z*height/CHARACTER_HEIGHT_M}
+}
+
+CHARACTER_COLLISION_SAMPLES :: [6]vec3{
 		{0, 0, 0.12},
 		{0, 0, 0.32},
 		{0, 0, CHARACTER_HEIGHT_M * 0.45},
 		{0, 0, CHARACTER_HEIGHT_M * 0.88},
 		{CHARACTER_RADIUS_M * 0.7, 0, CHARACTER_HEIGHT_M * 0.5},
 		{-CHARACTER_RADIUS_M * 0.7, 0, CHARACTER_HEIGHT_M * 0.5},
-	}
-	for o in offs {
-		if !world_point_free(pos + o, CHARACTER_RADIUS_M) {
-			return true
-		}
-	}
-	return false
 }
 
 // Simulate the entire world for one tick (server).
@@ -400,8 +401,10 @@ character_apply_blast :: proc(char: ^Character_State, dir: vec3, strength: f32) 
 
 // Up off the floor now, so the next tick flies rather than grips.
 character_leave_ground :: proc(char: ^Character_State) {
+	wallrun_interrupt(char)
 	char.on_ground = false
 	char.hop.ground_ticks = 0
+	slide_stance(char,{}) // external launch ends sliding immediately, with clearance
 	if char.pos.z <= WORLD_FLOOR_Z {
 		char.pos.z = WORLD_FLOOR_Z + 0.01
 	}

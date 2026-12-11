@@ -8,6 +8,7 @@ $ErrorActionPreference = "Stop"
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 $Glslang = $env:GLSLANG
+if (-not $Glslang) { $Glslang = [Environment]::GetEnvironmentVariable("GLSLANG", "User") }
 if (-not $Glslang) {
     $sdk = if ($env:VULKAN_SDK) { Join-Path (Join-Path $env:VULKAN_SDK "Bin") "glslangValidator.exe" } else { "" }
     $Glslang = if ($sdk -and (Test-Path $sdk)) { $sdk } else { "glslangValidator" }
