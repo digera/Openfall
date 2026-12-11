@@ -4,7 +4,7 @@ import "core:fmt"
 import "core:math"
 import "core:slice"
 
-// Spiral shield-node tower authority.
+// Ore tower authority: a spiral of bumps, each with HP.
 //
 // Gameplay is an array of overlapping ore nodes on a tapered helix. Node_ID is
 // identity. Spiral position is a function of array index (slot 0 on the floor,
@@ -13,19 +13,26 @@ import "core:slice"
 // sort must not move geometry. Hits address the Node_ID found at the impact
 // point.
 //
-// Holes stay until the column is unsound: a run of three or more empty slots
-// with live rock still above them. Every few seconds that tower then has a
-// chance to collapse — live nodes pack into the lowest slots, the shaft
-// shortens to the new cap, and identity (id, HP, who laid it) rides with the
-// node. Minion
-// hops still fill the first dead slot, which after a collapse is the new top.
+// A bump's radius is a function of its HP (`tower_node_radius`), here and on
+// the client, so chewing on one visibly shrinks the thing you are chewing on
+// and the hitbox with it. That is the whole trick: the server stays the only
+// authority, in 32 bytes a tower, and the player still sees rock come off.
 //
-// Collision stays on the node spheres. The client welds those same live slots
-// into one lumpy column (smooth-union + grain) so the silhouette reads as ore
-// rather than a grape cluster. The thin core is last-stand only: it is absent
-// while the shell is up, and only drawn / raycast once few nodes remain.
-// Collapse is a helix settle driven by collapse_t; the shader smears along
-// that same from-to path. Chip scars live in the shader. See docs/TOWERS.md.
+// Holes stay until the column is cut: a run of three or more empty slots with
+// live rock still above them. That rock hangs for a moment and then comes
+// down -- live nodes pack into the lowest slots, the shaft shortens to the new
+// cap, and identity (id, HP, who laid it) rides with the node. Minion hops
+// still fill the first dead slot, which after a collapse is the new top.
+//
+// The centre is one team's tower at a time (`tower_holder`, `tower_hop`).
+//
+// Collision is the node spheres. The client bakes those same slots into a
+// small distance-field volume on the GPU when they change (smooth-union +
+// grain, shaders/vk/tower_bake.comp) and the scene shader marches that, so
+// what is drawn is one welded column of ore whose surface sits on the
+// spheres the server tests. The thin core is last-stand only: absent while
+// the shell is up, drawn / raycast once few nodes remain. Collapse is a helix
+// settle driven by collapse_t. See docs/TOWERS.md.
 
 // ---------------------------------------------------------------------------
 // Tuning
@@ -64,10 +71,25 @@ TOWER_SPIRAL_TAPER :: f32(0.38)
 TOWER_CROWN_RADIAL :: f32(0.10)
 TOWER_CROWN_START  :: f32(0.82)
 
-// GPU smooth-union and grain. Collision stays on the analytic spheres; the
-// bound cylinder is padded so the marched surface is not clipped.
+// The skin the bake puts on the bumps: how wide the weld between neighbours
+// is and how deep the grain cuts, as fractions of the node radius, and how
+// many grain cells there are to a metre of a half-metre bump. Collision stays
+// on the spheres; the grain cuts inward, so the rock drawn is not outside them.
 TOWER_WELD_K     :: f32(0.40)
 TOWER_GRAIN_AMP  :: f32(0.12)
+TOWER_GRAIN_FREQ :: f32(2.10)   // PYLON_GRAIN_FREQ in shaders/scene.glsl
+
+// A bump is as big as it is healthy. Radius runs from full at full HP down to
+// this fraction as the last of it is chewed off, on the server and the client
+// alike: the rock a player watches shrink under a beam is the rock the server
+// hits and stands players on. Full HP is exactly the full radius.
+TOWER_ERODE_MIN :: f32(0.60)
+
+// The picture. Each tower is baked into one slot of a 3D distance texture the
+// scene shader marches (see shaders/vk/tower_bake.comp); a slot is this many
+// voxels, stretched over that tower's own bounding box.
+TOWER_GRID_XY :: 32
+TOWER_GRID_Z  :: 128
 
 // Same budget as a fodder. Mining applies combat damage (beam
 // DPS on the bite cadence, projectile damage on a blast) so a slot dies like
@@ -98,14 +120,13 @@ TOWER_WOUND_MAX :: 4
 #assert(TOWER_WOUND_MAX * MAX_PYLONS == 28)
 
 // Collapse: a hole of this many consecutive empty slots, with live rock
-// still above it, makes the column eligible to pack down. Rolls every
-// PERIOD seconds; bigger holes are more eager. ANIM is the client settle.
-TOWER_COLLAPSE_GAP              :: 3
-TOWER_COLLAPSE_PERIOD           :: f32(3.0)
-TOWER_COLLAPSE_CHANCE           :: f32(0.40)
-TOWER_COLLAPSE_CHANCE_PER_EXTRA :: f32(0.12)
-TOWER_COLLAPSE_CHANCE_MAX       :: f32(0.85)
-TOWER_COLLAPSE_ANIM             :: f32(0.90)
+// still above it, is rock with nothing under it. It hangs for DELAY and
+// then the column packs down, every time: cut a tower through and the top
+// comes down on a clock you can count, not on a dice roll. Smaller holes
+// are notches and stay. ANIM is the client settle.
+TOWER_COLLAPSE_GAP   :: 3
+TOWER_COLLAPSE_DELAY :: f32(0.60)
+TOWER_COLLAPSE_ANIM  :: f32(0.90)
 
 // ---------------------------------------------------------------------------
 // Types
@@ -118,8 +139,8 @@ Tower_Node :: struct {
 	max_hp:  f32,
 	alive:   bool,
 	// .None means "this tower's own ore". On the centre, a team id is the
-	// wave that spent the body: the shell draws in that colour so a fight
-	// at the stump can see who is building it.
+	// wave that spent the body. Only one team has rock there at a time
+	// (see `tower_hop`), so this is also who holds the centre.
 	laid_by: Team_ID,
 }
 
@@ -159,6 +180,9 @@ Tower :: struct {
 	version:     u32,
 
 	ore_debt:   f32,
+	// What the debt is owed in. The centre pays gold while it is the golden
+	// tower and the holder's ore once a team has built there.
+	debt_ore:   Ore_Kind,
 	last_miner: Entity_ID,
 	last_bite:  vec3,
 	last_bite_n: vec3,
@@ -168,9 +192,8 @@ Tower :: struct {
 
 	touched: bool,
 
-	// Server: time since the last collapse roll while a hole is open.
+	// Server: how long the current hole has been hanging.
 	collapse_timer: f32,
-	collapse_rolls: u32,
 
 	// Client visual only. Authority is the packed slots the moment the
 	// server collapses; these let the shader corkscrew from the gappy
@@ -178,6 +201,15 @@ Tower :: struct {
 	collapse_from_mask:   u32,
 	collapse_from_height: f32,
 	collapse_t:           f32,
+
+	// Client visual only: each slot's drawn radius as a fraction of
+	// node_radius, easing toward what its HP says. A bump laid by a wave
+	// swells in from nothing and a killed one is gone in a blink rather
+	// than between two frames.
+	shown: [MAX_NODES_PER_TOWER]f32,
+	// Client visual only: the colour it last had rock in, so a team's last
+	// bump does not flash gold in the blink it takes to vanish.
+	shown_ore: Ore_Kind,
 }
 
 Tower_World :: struct {
@@ -315,8 +347,8 @@ tower_build_full :: proc(t: ^Tower) {
 	tower_resort_nodes(t)
 	tower_clear_wounds(t)
 	tower_clear_collapse_visual(t)
+	tower_snap_shown(t)
 	t.collapse_timer = 0
-	t.collapse_rolls = 0
 	tower_bump(t)
 }
 
@@ -367,7 +399,7 @@ tower_touch :: proc(world: ^Tower_World, t: ^Tower) {
 // Geometry
 
 tower_outer_radius :: proc(t: ^Tower) -> f32 {
-	// Weld and grain push the marched surface a little past the sphere union.
+	// The weld and the proud part of the grain sit a little past the spheres.
 	pad := t.node_radius * (TOWER_WELD_K * 0.25 + TOWER_GRAIN_AMP)
 	return t.spiral_radius + t.node_radius + pad
 }
@@ -419,6 +451,24 @@ tower_node_spiral_pos :: proc(t: ^Tower, array_index: int) -> vec3 {
 	angle := f32(array_index) * SPIRAL_GOLDEN_ANGLE
 	rad := tower_slot_radial(t, array_index)
 	return {math.cos(angle) * rad, math.sin(angle) * rad, z}
+}
+
+// How big a bump with this much of its HP left is, as a fraction of the full
+// node radius.
+tower_erode_scale :: proc(hp_frac: f32) -> f32 {
+	return 1 - (1 - TOWER_ERODE_MIN) * (1 - clampf(hp_frac, 0, 1))
+}
+
+// Collision radius of one slot: the node radius, eroded by its damage.
+tower_node_radius :: proc(t: ^Tower, array_index: int) -> f32 {
+	if array_index < 0 || array_index >= MAX_NODES_PER_TOWER {
+		return 0
+	}
+	node := &t.nodes[array_index]
+	if !node.alive {
+		return 0
+	}
+	return t.node_radius * tower_erode_scale(node.hp / max(node.max_hp, 0.01))
 }
 
 tower_node_world_pos :: proc(t: ^Tower, array_index: int) -> vec3 {
@@ -511,15 +561,50 @@ tower_standing :: proc(world: ^Tower_World, id: Pylon_ID) -> bool {
 	return t != nil && t.live_count > 0
 }
 
-tower_mineable_by :: proc(t: ^Tower, team: Team_ID) -> bool {
-	if t.owner == .None {
-		return true
+// Whose rock this is. A lane tower is its owner's for good. The centre is
+// nobody's while it is the golden tower or a bare stump, and afterwards
+// belongs to whichever team has bumps standing on it.
+tower_holder :: proc(t: ^Tower) -> Team_ID {
+	if t == nil {
+		return .None
 	}
-	return t.owner != team
+	if t.owner != .None {
+		return t.owner
+	}
+	for i := t.max_count - 1; i >= 0; i -= 1 {
+		if t.nodes[i].alive {
+			return t.nodes[i].laid_by
+		}
+	}
+	return .None
+}
+
+// You cannot chew your own rock. Gold is everybody's.
+tower_mineable_by :: proc(t: ^Tower, team: Team_ID) -> bool {
+	holder := tower_holder(t)
+	return holder == .None || holder != team
+}
+
+// What a dead node pays in, and what the tower draws as: its holder's ore,
+// or its own when nobody holds it. One colour per tower, always.
+tower_yield_ore :: proc(t: ^Tower) -> Ore_Kind {
+	if t == nil {
+		return .None
+	}
+	if t.owner == .None {
+		if holder := tower_holder(t); holder != .None {
+			return team_ore(holder)
+		}
+	}
+	return t.ore
+}
+
+ore_node_amount :: proc(kind: Ore_Kind) -> f32 {
+	return kind == .Gold ? NODE_ORE_GOLD : NODE_ORE_TEAM
 }
 
 tower_node_ore :: proc(t: ^Tower) -> f32 {
-	return t.ore == .Gold ? NODE_ORE_GOLD : NODE_ORE_TEAM
+	return ore_node_amount(tower_yield_ore(t))
 }
 
 // Remaining HP over the original full tower, including chips. `intact` is
@@ -557,12 +642,12 @@ tower_hp_wire_eps :: proc(max_hp: f32) -> f32 {
 
 // Outer skin of a node, away from the core. Mining from a lane hits this
 // face, so a scar stamped here stays on the beam at the stable slot.
-tower_node_outward_face :: proc(t: ^Tower, center: vec3) -> vec3 {
+tower_node_outward_face :: proc(t: ^Tower, center: vec3, radius: f32) -> vec3 {
 	xy := vec3{center.x, center.y, 0}
 	if len2_vec3(xy) < 0.0001 {
-		return center + vec3{t.node_radius, 0, 0}
+		return center + vec3{radius, 0, 0}
 	}
-	return center + norm_vec3(xy) * t.node_radius
+	return center + norm_vec3(xy) * radius
 }
 
 tower_stamp_wound :: proc(t: ^Tower, pos: vec3, radius: f32) {
@@ -601,10 +686,12 @@ tower_donate_count :: proc(build_r: f32) -> int {
 }
 
 tower_node_at_point :: proc(t: ^Tower, wp: vec3, pad: f32) -> (node_id: Node_ID, array_index: int, ok: bool) {
+	// Nearest surface, not nearest centre: bumps are different sizes once
+	// they have been chewed on, and the one a point is deepest inside is the
+	// one it is touching.
 	local := tower_to_local(t, wp)
-	reach := t.node_radius + pad
-	reach2 := reach * reach
-	best_d2 := reach2
+	best_gap := f32(1e9)
+	best_d2 := f32(1e9)
 	best_index := -1
 	best_id := Node_ID(0)
 	for idx in 0 ..< t.max_count {
@@ -616,8 +703,14 @@ tower_node_at_point :: proc(t: ^Tower, wp: vec3, pad: f32) -> (node_id: Node_ID,
 		dx := local.x - pos.x
 		dy := local.y - pos.y
 		dz := local.z - pos.z
+		reach := tower_node_radius(t, idx) + pad
 		d2 := dx * dx + dy * dy + dz * dz
-		if d2 <= best_d2 {
+		if d2 > reach * reach {
+			continue
+		}
+		gap := math.sqrt(d2) - tower_node_radius(t, idx)
+		if gap < best_gap || (gap == best_gap && d2 <= best_d2) {
+			best_gap = gap
 			best_d2 = d2
 			best_index = idx
 			best_id = node.id
@@ -696,7 +789,7 @@ tower_raycast :: proc(world: ^Tower_World, ro, rd: vec3, max_t: f32) -> (t: f32,
 				continue
 			}
 			center := tower_node_world_pos(tw, idx)
-			if d, ok := ray_sphere_hit(ro, rdn, center, tw.node_radius, best); ok {
+			if d, ok := ray_sphere_hit(ro, rdn, center, tower_node_radius(tw, idx), best); ok {
 				best = d
 				found_tower = i
 				found_node = node.id
@@ -898,6 +991,11 @@ tower_mine :: proc(
 		return 0, false
 	}
 
+	// Read before the kills: the last bump of a team's centre tower still
+	// pays that team's ore, not the gold the bare stump reverts to.
+	yield_kind := tower_yield_ore(t)
+	yield := ore_node_amount(yield_kind)
+
 	removed: f32 = 0
 	killed := 0
 	hit_n := vec3{0, 0, 1}
@@ -924,12 +1022,15 @@ tower_mine :: proc(
 			node.alive = false
 			node.laid_by = .None
 			killed += 1
-			ore += tower_node_ore(t)
+			ore += yield
 		}
 	}
 
 	if removed <= 0 {
 		return 0, false
+	}
+	if killed > 0 {
+		t.debt_ore = yield_kind
 	}
 
 	t.last_miner = miner
@@ -946,13 +1047,68 @@ tower_mine :: proc(
 	tower_resort_nodes(t)
 	tower_recompute(t)
 	tower_touch(world, t)
-	_ = killed
 	return ore, true
 }
 
+// Knock `count` bumps off the top. No ore: this is a rival wave spending
+// bodies to pull a tower down, not a miner. Top first, so it never leaves
+// a hole for the collapse rule to find.
+tower_raze :: proc(world: ^Tower_World, id: Pylon_ID, count: int) -> (razed: int) {
+	t := tower_get(world, id)
+	if t == nil || count <= 0 {
+		return 0
+	}
+	for i := t.max_count - 1; i >= 0 && razed < count; i -= 1 {
+		node := &t.nodes[i]
+		if !node.alive {
+			continue
+		}
+		node^ = {}
+		razed += 1
+	}
+	if razed == 0 {
+		return 0
+	}
+	tower_resort_nodes(t)
+	tower_recompute(t)
+	tower_clear_wounds(t)
+	tower_touch(world, t)
+	return razed
+}
+
+// A body spent on a tower.
+//
+// On a lane tower, or a centre that is bare or already yours, it lays
+// `count` bumps. On a centre another team holds it knocks `count` of theirs
+// off instead, and only what is left over once the stump is bare goes into
+// your own. So the centre is one team's tower at a time: to raise yours you
+// first have to take theirs down, bump for bump.
+tower_hop :: proc(world: ^Tower_World, id: Pylon_ID, count: int, by: Team_ID) -> (built, razed: int) {
+	t := tower_get(world, id)
+	if t == nil || count <= 0 {
+		return 0, 0
+	}
+	left := count
+	if t.owner == .None {
+		holder := tower_holder(t)
+		if holder != by && t.live_count > 0 {
+			razed = tower_raze(world, id, left)
+			left -= razed
+			if t.live_count > 0 {
+				return 0, razed
+			}
+		}
+	}
+	if left > 0 {
+		built, _ = tower_build(world, id, left, by)
+	}
+	return built, razed
+}
+
 // `by` is the wave that spent the bodies. Lane towers already draw as their
-// owner; on the centre it is the only thing that makes a new course readable
-// as Ember, Tide, or Verdant instead of gold.
+// owner; on the centre it is what makes the tower Ember, Tide, or Verdant
+// instead of gold. Callers that can meet a rival's rock go through
+// `tower_hop`.
 tower_build :: proc(world: ^Tower_World, id: Pylon_ID, count: int, by: Team_ID = .None) -> (gained: int, ok: bool) {
 	t := tower_get(world, id)
 	if t == nil || count <= 0 {
@@ -1072,18 +1228,6 @@ tower_collapse_pending :: proc(t: ^Tower) -> bool {
 	return tower_longest_unsupported_gap(t) >= TOWER_COLLAPSE_GAP
 }
 
-tower_collapse_chance :: proc(gap: int) -> f32 {
-	extra := gap - TOWER_COLLAPSE_GAP
-	if extra < 0 {
-		extra = 0
-	}
-	c := TOWER_COLLAPSE_CHANCE + f32(extra) * TOWER_COLLAPSE_CHANCE_PER_EXTRA
-	if c > TOWER_COLLAPSE_CHANCE_MAX {
-		return TOWER_COLLAPSE_CHANCE_MAX
-	}
-	return c
-}
-
 // Pack live nodes into the lowest slots. Identity and HP ride with the node.
 // Returns whether anything actually moved.
 tower_compact_nodes :: proc(t: ^Tower) -> bool {
@@ -1124,16 +1268,11 @@ tower_collapse_tick :: proc(world: ^Tower_World, t: ^Tower, dt: f32) {
 		return
 	}
 	t.collapse_timer += dt
-	if t.collapse_timer < TOWER_COLLAPSE_PERIOD {
+	if t.collapse_timer < TOWER_COLLAPSE_DELAY {
 		return
 	}
 	t.collapse_timer = 0
-	t.collapse_rolls += 1
-	h := hash_u32(u32(t.pylon_id) * 2654435761 + t.collapse_rolls * 2246822519 + t.version)
-	roll := f32(h & 0xFFFF) / 65536.0
-	if roll < tower_collapse_chance(tower_longest_unsupported_gap(t)) {
-		tower_collapse_apply(world, t)
-	}
+	tower_collapse_apply(world, t)
 }
 
 tower_clear_collapse_visual :: proc(t: ^Tower) {
@@ -1146,11 +1285,75 @@ tower_begin_collapse_visual :: proc(t: ^Tower, from_mask: u32, from_height: f32)
 	t.collapse_from_mask = from_mask
 	t.collapse_from_height = from_height
 	t.collapse_t = 1
+	tower_snap_shown(t)
 }
 
 tower_collapse_ease :: proc(t: f32) -> f32 {
 	u := clampf(1 - t, 0, 1)
 	return u * u * (3 - 2 * u)
+}
+
+// The n-th set bit of an alive mask: which slot the n-th live bump stood in.
+tower_nth_set_bit :: proc(mask: u32, n: int) -> int {
+	seen := 0
+	for i in 0 ..< MAX_NODES_PER_TOWER {
+		if mask & (u32(1) << u32(i)) != 0 {
+			if seen == n {
+				return i
+			}
+			seen += 1
+		}
+	}
+	return n
+}
+
+// Where a live bump is drawn. Its slot, except during a settle: then the
+// `rank`-th live bump corkscrews down from the slot it held before the
+// collapse to the one it holds now, slumping toward the axis on the way.
+tower_node_display_pos :: proc(t: ^Tower, array_index: int, rank: int) -> vec3 {
+	c := tower_node_spiral_pos(t, array_index)
+	if t.collapse_t <= 0.001 {
+		return c
+	}
+	from := tower_node_spiral_pos(t, tower_nth_set_bit(t.collapse_from_mask, rank))
+	u := tower_collapse_ease(t.collapse_t)
+	c = from + (c - from) * u
+	sag := math.sin(u * PI_F32)
+	c.x *= 1 - 0.16 * sag
+	c.y *= 1 - 0.16 * sag
+	c.z -= t.node_radius * 0.10 * sag
+	return c
+}
+
+// What a slot's drawn radius is heading for, as a fraction of node_radius.
+tower_shown_target :: proc(t: ^Tower, array_index: int) -> f32 {
+	node := &t.nodes[array_index]
+	if !node.alive {
+		return 0
+	}
+	return tower_erode_scale(node.hp / max(node.max_hp, 0.01))
+}
+
+// Snap every slot to its target: a rebuild from nothing, or a settle, where
+// the slots have just been dealt out again and easing would cross them over.
+tower_snap_shown :: proc(t: ^Tower) {
+	for i in 0 ..< MAX_NODES_PER_TOWER {
+		t.shown[i] = i < t.max_count ? tower_shown_target(t, i) : 0
+	}
+}
+
+// This tower's slot of the baked grid, in its own frame: the corner of voxel
+// (0,0,0) and the size of one voxel. Fixed for the life of the tower, and two
+// voxels clear of the widest and tallest the rock can be, so the field is
+// open air on every face of the slot.
+tower_grid_box :: proc(t: ^Tower) -> (lo, cell: vec3) {
+	half := t.spiral_radius + t.node_radius * (1 + TOWER_WELD_K * 0.25 + TOWER_GRAIN_AMP * 0.25)
+	half = max(half, CORE_RADIUS + 0.05)
+	cxy := 2 * half / f32(TOWER_GRID_XY - 4)
+	cz := (max(t.design_height, 0.5) + 0.2) / f32(TOWER_GRID_Z - 4)
+	cell = {cxy, cxy, cz}
+	lo = {-0.5 * f32(TOWER_GRID_XY) * cxy, -0.5 * f32(TOWER_GRID_XY) * cxy, -0.1 - 2 * cz}
+	return
 }
 
 tower_display_core_height :: proc(t: ^Tower) -> f32 {
@@ -1168,6 +1371,21 @@ tower_world_visual_tick :: proc(world: ^Tower_World, dt: f32) {
 	}
 	for i in 0 ..< world.count {
 		t := &world.towers[i]
+		if t.live_count > 0 || t.shown_ore == .None {
+			t.shown_ore = tower_display_ore(t)
+		}
+		// A bump shrinks under a beam about as fast as the bites land and
+		// swells in a little slower, so a wave's rock visibly arrives.
+		for k in 0 ..< t.max_count {
+			target := tower_shown_target(t, k)
+			diff := target - t.shown[k]
+			if abs(diff) < 0.004 {
+				t.shown[k] = target
+				continue
+			}
+			rate: f32 = diff < 0 ? 18 : 7
+			t.shown[k] += diff * (1 - math.exp(-rate * dt))
+		}
 		if t.collapse_t <= 0 {
 			continue
 		}
@@ -1237,79 +1455,10 @@ tower_unpack_node_byte :: proc(q: u8) -> (hp_frac: f32, laid: Team_ID, alive: bo
 	return f32(hp_q) / f32(NODE_HP_WIRE_LEVELS), laid, true
 }
 
-// Twelve nodes, two bits each, packed into a float the shader can recover.
-// 2^24-1 is the largest integer a float32 holds exactly, and 12*2 bits is
-// exactly that wide, so a round trip does not swap two teams.
-tower_laid_chunk :: proc(t: ^Tower, start: int) -> f32 {
-	v: u32 = 0
-	for i in 0 ..< 12 {
-		idx := start + i
-		if idx < 0 || idx >= t.max_count || idx >= MAX_NODES_PER_TOWER {
-			continue
-		}
-		node := &t.nodes[idx]
-		if !node.alive {
-			continue
-		}
-		team := u32(node.laid_by)
-		if team > 3 {
-			team = 0
-		}
-		v |= team << u32(i * 2)
-	}
-	return f32(v)
-}
-
-// What the centre should glow as from a lane away.
-//
-// Lane towers are their owner's ore. The centre stays gold until a wave
-// lays rock, then the glow follows whichever team currently holds the most
-// live courses. A tie reads as the top course, which is the rock you are
-// about to mine or defend. Per-node colour is separate: a minority course
-// still draws as the team that placed it.
+// What a tower draws as. Kept as its own name because the renderer and HUD
+// ask "what colour", not "what does it pay".
 tower_display_ore :: proc(t: ^Tower) -> Ore_Kind {
-	if t == nil || t.owner != .None {
-		if t == nil {
-			return .None
-		}
-		return t.ore
-	}
-	counts: [TEAM_COUNT]int
-	top := Team_ID.None
-	for i in 0 ..< t.max_count {
-		node := &t.nodes[i]
-		if !node.alive {
-			continue
-		}
-		ti := team_index(node.laid_by)
-		if ti < 0 {
-			continue
-		}
-		counts[ti] += 1
-		top = node.laid_by
-	}
-	best_n := 0
-	best_teams := 0
-	best := Team_ID.None
-	for i in 0 ..< TEAM_COUNT {
-		if counts[i] > best_n {
-			best_n = counts[i]
-			best = team_from_index(i)
-			best_teams = 1
-		} else if best_n > 0 && counts[i] == best_n {
-			best_teams += 1
-		}
-	}
-	if best_n == 0 {
-		return t.ore
-	}
-	if best_teams > 1 {
-		ti := team_index(top)
-		if ti >= 0 && counts[ti] == best_n {
-			return team_ore(top)
-		}
-	}
-	return team_ore(best)
+	return tower_yield_ore(t)
 }
 
 tower_stamp_unpack_chips :: proc(t: ^Tower, had: [MAX_NODES_PER_TOWER]bool, old_hp: [MAX_NODES_PER_TOWER]f32, old_pos: [MAX_NODES_PER_TOWER]vec3) {
@@ -1331,7 +1480,7 @@ tower_stamp_unpack_chips :: proc(t: ^Tower, had: [MAX_NODES_PER_TOWER]bool, old_
 			continue
 		}
 		lost := (old_hp[i] - t.nodes[i].hp) / max(old_hp[i], 0.01)
-		face := tower_node_outward_face(t, old_pos[i])
+		face := tower_node_outward_face(t, old_pos[i], max(tower_node_radius(t, i), t.node_radius * TOWER_ERODE_MIN))
 		tower_stamp_wound(t, face, t.node_radius * (0.22 + 0.30 * clampf(lost, 0, 1)))
 	}
 }
@@ -1443,7 +1592,11 @@ tower_world_tick :: proc(world: ^Tower_World, chunks: ^Ore_Chunk_World, dt: f32)
 		tower_collapse_tick(world, t, dt)
 		// One dead node = one chunk carrying that node's full ore. Splash that
 		// kills N nodes credits N * node_ore, so this loop emits N chunks.
-		payout := tower_node_ore(t)
+		kind := t.debt_ore
+		if kind == .None {
+			kind = t.ore
+		}
+		payout := ore_node_amount(kind)
 		for t.ore_debt + 0.001 >= payout && payout > 0.001 {
 			t.ore_debt -= payout
 			local := t.last_bite
@@ -1451,7 +1604,7 @@ tower_world_tick :: proc(world: ^Tower_World, chunks: ^Ore_Chunk_World, dt: f32)
 				local = {t.spiral_radius, 0, t.core_height * 0.5}
 			}
 			wp := tower_to_world(t, local)
-			ore_chunk_spawn_loose(chunks, t.ore, wp + vec3{0, 0, 0.5}, payout)
+			ore_chunk_spawn_loose(chunks, kind, wp + vec3{0, 0, 0.5}, payout)
 		}
 	}
 }
@@ -1636,7 +1789,7 @@ tower_selftest :: proc() {
 	assert(tower_longest_unsupported_gap(t) == 2, "two-hole gap length")
 	assert(!tower_collapse_pending(t), "two-hole gap does not collapse")
 	for _ in 0 ..< 8 {
-		tower_collapse_tick(&world, t, TOWER_COLLAPSE_PERIOD)
+		tower_collapse_tick(&world, t, TOWER_COLLAPSE_DELAY)
 	}
 	assert(!t.nodes[2].alive && t.nodes[4].alive, "two-hole gap stays put")
 
@@ -1695,7 +1848,7 @@ tower_selftest :: proc() {
 	assert(t.nodes[before_top].alive, "donate grows the packed cap")
 	assert(tower_is_packed(t), "donate on a packed tower stays packed")
 
-	// Tick path: a 3-gap eventually packs.
+	// Tick path: a 3-gap hangs for the delay and then packs, every time.
 	tower_build_full(t)
 	for i in 0 ..= 2 {
 		t.nodes[i].alive = false
@@ -1704,16 +1857,12 @@ tower_selftest :: proc() {
 	tower_resort_nodes(t)
 	tower_recompute(t)
 	assert(tower_collapse_pending(t), "hollow base is eligible")
-	for _ in 0 ..< 80 {
-		if tower_is_packed(t) {
-			break
-		}
-		tower_collapse_tick(&world, t, TOWER_COLLAPSE_PERIOD)
-	}
-	assert(tower_is_packed(t), "hollow base eventually collapses")
+	tower_collapse_tick(&world, t, TOWER_COLLAPSE_DELAY * 0.5)
+	assert(!tower_is_packed(t), "unsupported rock hangs for the delay")
+	tower_collapse_tick(&world, t, TOWER_COLLAPSE_DELAY * 0.6)
+	assert(tower_is_packed(t), "then it comes down, no dice")
 	assert(t.nodes[0].alive && !t.nodes[5].alive, "base collapse drops the remaining shell")
 	assert(t.core_height < t.design_height, "base collapse shrinks the tower")
-	assert(tower_collapse_chance(6) > tower_collapse_chance(3), "bigger holes collapse more eagerly")
 
 	// Production layouts: shell and core share the pylon's floor and ceiling.
 	counts := [3]int{TOWER_NODES_GOLD, TOWER_NODES_NEAR, TOWER_NODES_FAR}
@@ -1756,8 +1905,8 @@ tower_selftest :: proc() {
 	assert(t.live_count == 2, "two nodes left")
 	assert(tower_core_exposed(t), "stripped tower shows the last-stand core")
 
-	// A rebuilt centre is the team's rock, not leftover gold. The wire and
-	// the float the shader samples have to carry the same team bits.
+	// The centre is one team's tower at a time. Whoever has rock there holds
+	// it; a rival body knocks that rock off before it can lay its own.
 	{
 		cw: Tower_World
 		cw.count = 1
@@ -1765,43 +1914,80 @@ tower_selftest :: proc() {
 		ct.pylon_id = 0
 		ct.owner = .None
 		ct.ore = .Gold
+		ct.tough = 1
 		ct.max_count = 8
 		ct.design_height = 4
 		tower_layout(ct)
 		tower_build_full(ct)
 		assert(tower_display_ore(ct) == .Gold, "an untouched centre is still gold")
+		assert(tower_holder(ct) == .None, "nobody holds the golden tower")
+		assert(tower_mineable_by(ct, .Alpha) && tower_mineable_by(ct, .Beta), "gold is everybody's")
+		assert(tower_node_ore(ct) == NODE_ORE_GOLD, "gold pays gold")
+		assert(tower_raze(&cw, 0, 8) == 8 && ct.live_count == 0, "raze clears the stump")
+		assert(tower_holder(ct) == .None && tower_display_ore(ct) == .Gold, "a bare stump is nobody's")
+
+		b0, r0 := tower_hop(&cw, 0, 3, .Alpha)
+		assert(b0 == 3 && r0 == 0, "first team on a bare stump builds")
+		assert(tower_holder(ct) == .Alpha, "three bumps make it theirs")
+		assert(tower_display_ore(ct) == .Ember, "and it is their colour, all of it")
+		assert(!tower_mineable_by(ct, .Alpha), "the holder cannot chew its own tower")
+		assert(tower_mineable_by(ct, .Beta), "a rival can")
+		assert(tower_node_ore(ct) == NODE_ORE_TEAM, "a team's bump pays team ore, not gold")
+
+		b1, r1 := tower_hop(&cw, 0, 2, .Beta)
+		assert(b1 == 0 && r1 == 2, "a rival body knocks theirs off first")
+		assert(ct.live_count == 1 && tower_holder(ct) == .Alpha, "what is left is still the first team's")
+		assert(tower_is_packed(ct), "razing takes the top, so nothing is left hanging")
+		b2, r2 := tower_hop(&cw, 0, 2, .Beta)
+		assert(r2 == 1 && b2 == 1, "the leftover after the last bump goes into your own")
+		assert(tower_holder(ct) == .Beta && tower_display_ore(ct) == .Tide, "now it is the rival's tower")
 		for i in 0 ..< ct.max_count {
-			ct.nodes[i].alive = false
-			ct.nodes[i].hp = 0
-			ct.nodes[i].laid_by = .None
+			if ct.nodes[i].alive {
+				assert(ct.nodes[i].laid_by == .Beta, "never two colours in one tower")
+			}
 		}
-		ct.live_count = 0
-		tower_recompute(ct)
-		g0, ok0 := tower_build(&cw, 0, 3, .Alpha)
-		g1, ok1 := tower_build(&cw, 0, 1, .Beta)
-		assert(ok0 && ok1 && g0 == 3 && g1 == 1, "centre donations land")
-		assert(ct.nodes[0].laid_by == .Alpha && ct.nodes[2].laid_by == .Alpha, "early courses are the first team")
-		assert(ct.nodes[3].laid_by == .Beta, "the next course is the second team")
-		assert(tower_display_ore(ct) == .Ember, "the glow follows whoever holds the most courses")
-		g2, ok2 := tower_build(&cw, 0, 2, .Beta)
-		assert(ok2 && g2 == 2, "the second team can catch up")
-		assert(tower_display_ore(ct) == .Tide, "a tie reads as the top course")
+		b3, r3 := tower_hop(&cw, 0, 2, .Beta)
+		assert(b3 == 2 && r3 == 0 && ct.live_count == 3, "the holder just builds")
+
+		// A rival miner takes a bump: it pays the holder's ore, in the
+		// holder's colour, even when it was the last one standing.
+		_ = tower_raze(&cw, 0, 2)
+		assert(ct.live_count == 1, "one bump left")
+		_, held := tower_mine(&cw, 0, tower_node_world_pos(ct, 0), 0.5, NODE_HP * 2, 1, .Beta)
+		assert(!held, "the holder's own beam does nothing")
+		paid, mined := tower_mine(&cw, 0, tower_node_world_pos(ct, 0), 0.5, NODE_HP * 2, 1, .Alpha)
+		assert(mined && paid == NODE_ORE_TEAM && ct.live_count == 0, "the last bump pays team ore")
+		assert(ct.debt_ore == .Tide, "and the chunk is the holder's ore, not gold")
+
+		// Who laid it rides the wire with the HP.
+		_, _ = tower_hop(&cw, 0, 4, .Alpha)
 		wire: [MAX_NODES_PER_TOWER]u8
 		tower_pack_nodes(ct, wire[:])
-		assert(wire[0] == u8(NODE_HP_WIRE_LEVELS | (1 << NODE_LAID_SHIFT)), "full ember course packs team into the high bits")
+		assert(wire[0] == u8(NODE_HP_WIRE_LEVELS | (1 << NODE_LAID_SHIFT)), "full ember bump packs team into the high bits")
 		for i in 0 ..< ct.max_count {
 			ct.nodes[i].laid_by = .None
 		}
 		tower_unpack_nodes(ct, wire[:])
-		assert(ct.nodes[0].laid_by == .Alpha && ct.nodes[3].laid_by == .Beta && ct.nodes[5].laid_by == .Beta, "unpack restores who laid each course")
-		assert(tower_display_ore(ct) == .Tide, "display ore survives the wire")
-		chunk := tower_laid_chunk(ct, 0)
-		back := u32(chunk + 0.5)
-		expect: u32 = 0
-		teams := [6]u32{1, 1, 1, 2, 2, 2}
-		for i in 0 ..< 6 {
-			expect |= teams[i] << u32(i * 2)
-		}
-		assert(back == expect, "laid bits survive a float uniform")
+		assert(ct.nodes[0].laid_by == .Alpha && ct.nodes[3].laid_by == .Alpha, "unpack restores who laid each bump")
+		assert(tower_holder(ct) == .Alpha && tower_display_ore(ct) == .Ember, "holder survives the wire")
+	}
+
+	// Erosion: a chewed bump is a smaller bump, for the ray and the picture.
+	{
+		ew: Tower_World
+		ew.count = 1
+		et := &ew.towers[0]
+		et.ore = .Ember
+		et.tough = 1
+		et.max_count = 8
+		et.design_height = 4
+		tower_layout(et)
+		tower_build_full(et)
+		assert(abs(tower_node_radius(et, 0) - et.node_radius) < 0.0001, "a full bump is full size")
+		et.nodes[0].hp = et.nodes[0].max_hp * 0.5
+		half := tower_node_radius(et, 0)
+		assert(half < et.node_radius && half > et.node_radius * TOWER_ERODE_MIN, "half HP is visibly smaller")
+		et.nodes[0].hp = 0.001
+		assert(abs(tower_node_radius(et, 0) - et.node_radius * TOWER_ERODE_MIN) < 0.01, "nearly dead is the floor size, not a speck")
 	}
 }

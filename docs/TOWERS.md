@@ -1,37 +1,78 @@
-# Tower shield-node system
+# Towers
 
-Gameplay authority for the seven ore towers. Replaces the occupancy-grid
-pylon: damage, collision, minion rebuild and scoring all go through
-`src/tower_nodes.odin`. The client draws the same core cylinder and node
-spheres the server raycasts.
+Seven ore towers: the golden one in the centre and a near and far tower in
+each lane. Two things describe each of them, and they are kept apart on
+purpose.
+
+- **The truth** is a short list of bumps, each with HP. The server owns it.
+  Damage, collision, minion rebuild, ore and the win condition all go
+  through `src/tower_nodes.odin`, and it is 32 bytes per tower on the wire.
+- **The picture** is a small 3D grid the client's GPU bakes from that list
+  whenever it changes. It is never sent, never read back, and decides
+  nothing. A client that drew it wrong would still collide, mine and score
+  correctly.
+
+The rule that ties them together: a bump's size is a function of its HP, the
+same function on both sides (`tower_node_radius`). Blast a bump and it
+shrinks, on the server's ray and on your screen, from the first tick of the
+beam. Kill it and it is gone from both.
 
 ## What a tower is
 
-Each tower is a thin core plus a spiral of overlapping ore nodes.
+- **Bumps (nodes).** 24 / 12 / 12 for gold / near-lane / far-lane. Each has
+  a stable `Node_ID`, HP, an alive flag and, on the centre, the team that
+  laid it. Identity for damage is the ID. Where it sits is the array index.
+- **Spiral.** Position is a function of array index, not HP rank: a
+  golden-angle helix, slot 0 on the floor (centre at `node_radius`), the
+  last slot at the cap. Damage and death never move a neighbour. Rebuild
+  fills the first dead slot.
+- **Erosion.** A bump at full HP has radius `node_radius`; at no HP it would
+  be `TOWER_ERODE_MIN` (0.60) of that. Linear in between
+  (`tower_erode_scale`). The floor is well above zero so the last sliver of
+  HP is still something you can see and hit.
+- **Core.** A thin cylinder, radius 0.55 m, that only exists as a last stand
+  once `TOWER_CORE_EXPOSE_LIVE` (2) or fewer bumps remain. While the shell
+  is up there is no core to swallow beams. Derived, not synced.
 
-- **Core.** Vertical cylinder, radius 0.55 m. Height covers the highest
-  occupied slot (`tower_column_height(highest_live + 1)`), so a live cap
-  stays inside the bound and a packed collapse actually shortens the tower.
-  Flattened towers drop the core and stop blocking. Derived, not synced.
-  Thin on purpose: it does not swallow beams the way a fat pillar would.
-- **Nodes.** 24 / 12 / 12 for gold / near-lane / far-lane. Each has a stable
-  `Node_ID`, HP, and an alive flag. Identity for damage is the ID. Spatial
-  slot is the array index. Radius is a fraction of the full-tower pitch, not
-  the old hex circumradius, so a node is one course of the pylon rather than
-  a boulder through the floor.
-- **Spiral.** Node position is a function of array index, not HP rank.
-  Slot 0 sits on the floor (centre at `node_radius`); the last slot kisses
-  the cap. Position is a golden-angle helix wrapped on the core. Damage and
-  death omit a sphere; they do not move neighbours. Rebuild fills the first
-  dead slot (the same world point it died at, until a collapse packs the
-  column and that first dead slot is the new cap).
+Hits address the `Node_ID` found at the impact point: the bump whose
+(eroded) surface is nearest. After a bite, live nodes re-sort by
+`hp DESC, Node_ID ASC` for bookkeeping only. A later bite at the same world
+point finds the same bump, or a hole if it died.
 
-The client draws that geometry analytically: one cylinder and one sphere per
-live slot, the same primitives the server raycasts. There is no occupancy
-atlas. Hits address the Node_ID found at the impact point. After the bite,
-live nodes re-sort by `hp DESC, Node_ID ASC` for bookkeeping only. The
-re-sort does not move geometry. A later bite at the same world point finds
-the same node, or a hole if it died.
+## Drawing
+
+The old renderer evaluated the whole bump list at every step of a per-pixel
+march: up to 32 steps, each one a loop over 32 slots with a smooth union and
+noise, then four more of those for the normal. Up close a tower fills the
+screen and that was 25 to 50 ms of GPU a frame. Now:
+
+1. **Bake** (`shaders/vk/tower_bake.comp`). A compute pass writes each
+   tower's signed distance into its slot of one `RGBA16F` volume
+   (`TOWER_GRID_XY` x `TOWER_GRID_XY` x `TOWER_GRID_Z` = 32 x 32 x 128 cells
+   per tower, seven slots side by side, about 7 MB). Red is distance in
+   metres, green is bump-versus-core, blue is how chewed the nearest rock
+   is. The smooth union that welds bumps into one column and the coarse
+   rock grain are in the bake, so they cost nothing per pixel. Grain is
+   biased inward: the drawn surface sits at or inside the bump the server
+   tests, never out in front of it.
+2. **When.** `renderer_bake_towers` compares each tower's bake record with
+   the one it last baked and dispatches only for towers that changed. A
+   standing tower costs nothing. Re-baking all seven in one frame is about
+   0.1 ms on an Arc A770.
+3. **March** (`pylon_trace_local` in `shaders/scene.glsl`). A ray that
+   reaches a tower's box sphere-traces the baked field: one trilinear fetch
+   per step, a secant refine at the surface, four more fetches for the
+   normal. Fine grain, veins and glow are added in shading from analytic
+   noise (`shaders/vk/ore_noise.glsl`, shared with the bake).
+
+`Tower.shown` is the one client-only softener: each slot's drawn radius
+eases toward what its HP says, so a bump laid by a wave swells in and a
+killed one is gone in a blink rather than between two frames. Erosion from
+a beam tracks within a frame or two.
+
+Measured at 1920x1080 on the A770 with vsync off: 1.2 to 1.5 ms of GPU a
+frame in every view, towers on screen or not. The old path was 26 ms at
+2.6 m from the golden tower and 48 ms at its foot looking up.
 
 ## Damage
 
@@ -43,40 +84,39 @@ mining cadence; projectiles stamp their combat damage. Fractional HP counts:
 a chip must dirty the wire and stamp a scar, not truncate to zero.
 
 **Ore payout is 1:1 with node death.** One node killed yields one ore chunk
-carrying that node's full ore (8 team / 18 gold). Chips damage HP and scar
-the face for immediate feedback, but do not pay ore. Splash that kills N
-nodes emits N chunks. Gold toughness still divides incoming amount.
+carrying that node's full ore (8 team / 18 gold). Chips shrink the bump and
+scar its face for immediate feedback, but do not pay ore. Splash that kills
+N nodes emits N chunks. Gold toughness still divides incoming amount.
+
+You cannot mine your own rock: your lane towers, or the centre while your
+team holds it (`tower_mineable_by`). A bump a team laid on the centre pays
+that team's ore, not gold.
 
 A projectile that stops a hair short of the surface snaps to the nearest live
 node inside a short fallback, so side hits and core grazes still carve.
 
 ## Collapse
 
-Holes stay until the column is unsound. A run of **three or more consecutive
-empty slots with live rock still above them** makes the tower eligible.
-Trailing empties at the cap do not count (compacting them would be a no-op;
-the shaft already shortened to the highest live slot).
+Holes stay until the column is cut. A run of **three or more consecutive
+empty slots with live rock still above them** (`TOWER_COLLAPSE_GAP`) is rock
+with nothing under it. Trailing empties at the cap do not count.
 
-Every `TOWER_COLLAPSE_PERIOD` (3 s) an eligible tower rolls. Base chance is
-0.40 at a 3-gap, plus 0.12 per extra empty slot, capped at 0.85. On success
-live nodes pack into the lowest slots. `Node_ID` and HP ride with the node.
-`live_count` and `intact` do not change. The shaft drops to the new packed
-span, so the tower actually shrinks. Wounds clear; the settle is the
-feedback.
+It hangs for `TOWER_COLLAPSE_DELAY` (0.6 s) and then comes down, every
+time. There is no roll. Live nodes pack into the lowest slots; `Node_ID`, HP
+and who laid it ride with the node. `live_count` and `intact` do not change.
+The tower is shorter and its top is somewhere else, which is the point of
+cutting it. One or two missing bumps are a notch and stay a notch.
 
-Minion hops still fill the first dead slot. After a collapse that is the new
-top, so a wave grows the column back up rather than patching a hole that no
-longer exists.
+Minion hops fill the first dead slot. After a collapse that is the new top,
+so a wave grows the column back up.
 
 The wire does not grow: a collapse is just HP bytes moving to lower indices.
 The client notices a same-count gappy mask becoming packed and starts a
-`collapse_t` settle (1 → 0 over 0.9 s). Each live node corkscrews from its
-old helix slot toward its packed slot and slumps slightly toward the core at
-mid-morph. That 0..1 is the morph parameter SDF welding will drive when the
-analytic spheres become a deformed volume: smear along the same from-to
-path instead of rigid-body interpolating the spheres.
+`collapse_t` settle (1 to 0 over 0.9 s): each bump corkscrews from its old
+slot to its packed one (`tower_node_display_pos`) and the grid is re-baked
+each frame of the settle, so the weld stretches and closes as it drops.
 
-## Ore retrieval (protocol v15)
+## Ore retrieval
 
 Mining a tower spawns ore chunks on the ground. **Chunks are no longer banked
 instantly on pickup.** Players must carry ore back to their team's dump zone to
@@ -114,15 +154,34 @@ One hop restores `TOWER_DONATE_BASE` (2) nodes. Three free fodder over three
 waves put back 6, which is half of a 12-node lane tower. Own ore buys one
 extra fodder per wave (10 ore), another body that can hop, not a bigger hop.
 
-Centre scoring still counts donated nodes. First team to have laid most of
-the gold tower when it is fully rebuilt (every original node live,
-`CENTRE_CLAIM_FRAC` = 1) wins. Chips do not delay that: `intact` is
-`live_count / max_count`. A tie on nodes laid is a draw.
+## The centre
 
-## Wire (protocol v15)
+The golden tower is the richest rock in the arena and belongs to nobody.
+When its last bump dies the centre opens, and from then on it is a stump
+every team wants its own tower on.
 
-Quantized node HP, 32 bytes per tower, 0 = dead. Alive nodes never pack as 0
-(minimum 1) so a sliver of HP does not look dead on the client. Unused slots
+- **One team at a time.** Whoever has bumps standing on the stump holds it
+  (`tower_holder`). The whole tower draws in that team's ore. There is never
+  a second colour in it.
+- **Raze before you build.** A wave body that reaches a centre another team
+  holds knocks two of their bumps off the top instead of laying two
+  (`tower_hop`). Only what is left over once the stump is bare goes into its
+  own team's tower. If Verdant has two bumps up, Ember has to take those two
+  down before its first red one appears.
+- **Players do the same with a beam.** Rivals can mine the holder's bumps
+  for the holder's ore. The holder cannot mine its own.
+- **Win.** The first team whose tower stands whole (every bump live,
+  `CENTRE_CLAIM_FRAC` = 1) takes the round. Chips do not delay it. There is
+  no draw: the tower is one team's or it is not finished.
+
+The HUD's centre line names the holder and its count ("CENTRE  Tide 14 /
+24"), and the hint under it tells you whether to defend or to knock it down.
+
+## Wire
+
+One byte per node, 32 bytes per tower, 0 = dead: HP in the low six bits and
+the team that laid it in the high two. Alive nodes never pack as 0 HP
+(minimum 1) so a sliver does not look dead on the client. Unused slots
 on smaller towers are zero. Snapshot still carries at most two dirty towers;
 GameState carries all seven. `SNAPSHOT_WORST_BYTES` stays under MTU.
 
@@ -130,32 +189,43 @@ Entity snapshots now include carry state: four u8 tenths (4 bytes per entity).
 With 15 entities max that is 60 bytes, and `SNAPSHOT_ENTITY_BYTES` is 44.
 Four uncompressed floats would have been 240 bytes and blown the 1400-byte MTU.
 
-The client unpacks HP by array index. Collision and drawing use those same
-slots: the GPU gets max_count, spiral radius, stack step, a 32-bit alive
-mask packed as two 16-bit floats (so a full mask cannot become a NaN), and
-during a settle the previous alive mask plus `collapse_t`.
+The client unpacks HP by array index into the same `Tower` the server
+ticks, so prediction collides against the same eroded bumps. None of the
+grid is on the wire. `GameState.centre_share` is the holder's fraction of a
+whole tower and zero for the other teams.
+
+Erosion changed what a damaged bump collides as, so a client and server
+from either side of this change disagree about where a chewed tower's
+surface is. `PROTOCOL_VERSION` went to 26 with it so the two cannot be
+mixed; deploy them together.
 
 ## Damage visualization
 
-Drawing matches collision: every live node is the full sphere at its current
-slot, dead nodes are omitted (visible holes), and the core covers the
-highest occupied slot. Chip damage is a **scar** stamped at the bite (the
-outward face of the node that just lost HP). Repeated bites on the same aim
-merge into one growing scar. A kill punches a hole that stays where you
-aimed until a collapse packs the column.
+Drawing follows collision: a live bump is drawn at the radius its HP gives
+it, a dead one is a hole, and the hole stays where you aimed until a
+collapse packs the column. On top of the shrink, a chewed bump goes paler
+and hotter (the bake's damage channel), and the bite itself leaves a
+**scar** on the face (`Tower.wounds`, client visual, four per tower).
 
 Lane light, apron dust, and the HUD use **mass** (`sum(hp) / sum(max_hp)`),
-not `intact`. `intact` is still `live_count / max_count` for scoring and
+not `intact`. `intact` is still `live_count / max_count` for the win and
 minion rebuild. Lighting and the percent readout therefore move on the
 first chip, not the first kill. Collapse does not change mass or intact; it
 only rearranges where that mass sits.
 
 Gameplay authority is `g_towers` in `tower_nodes.odin`. `pylons.odin` holds
-shared ore vocabulary and placement constants. The occupancy-grid pylon,
-its hex SDF, and the occupancy wire are gone.
+shared ore vocabulary and placement constants.
+
+## Why not a server-side density grid
+
+A voxel grid as the authority (carve cells, sync dirty bricks) would let a
+beam dig an arbitrary hole. It would also put seven volumes on the wire and
+in client prediction, and give minions, bots, the win condition and the
+collapse rule nothing as simple as "how many bumps are up" to reason about.
+Bumps that shrink give the feel of digging at 32 bytes a tower. If free-form
+carving is ever wanted, the grid is already the picture; the work would be
+making the server own one too.
 
 ## Out of scope
 
-SDF-welded collapse (the analytic corkscrew is the stand-in), a custom node
-mesh, and bot pathing that aims at a specific low-HP node. Those can follow
-without changing the authority.
+A custom node mesh, and bot pathing that aims at a specific low-HP node.

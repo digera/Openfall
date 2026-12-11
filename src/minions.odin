@@ -107,9 +107,9 @@ MINION_BUILD_REACH  :: f32(2.6)  // how close to the rock a hop has to get
 // would never reach the centre.
 PYLON_REBUILD_FRAC :: f32(0.85)
 
-// The golden pylon must be fully rebuilt (every original node live) before
-// the team that put most of it there has won the round. Chip damage does not
-// delay the claim: `intact` is live_count / max_count, not remaining HP.
+// A team's centre tower must be whole (every bump live) before it has won
+// the round. Chip damage does not delay the claim: `intact` is
+// live_count / max_count, not remaining HP.
 CENTRE_CLAIM_FRAC :: f32(1.0)
 
 // Only fodder pay out, and only in their own team's ore. This is the renewable
@@ -499,9 +499,10 @@ minion_splash :: proc(world: ^Minion_World, at: vec3, team: Team_ID, damage, rad
 
 // Is this tower one a minion of `team` should be putting rock back into?
 //
-// Its own team's towers when they are visibly broken, and the centre stump once
-// the golden pylon is gone -- from then on the centre is everybody's to rebuild
-// until every node is live, and whoever has laid the most then takes the round.
+// Its own team's towers when they are visibly broken, and the centre once the
+// golden pylon is gone. From then on every wave hops the centre: onto a bare
+// stump or its own team's tower it builds, onto a rival's it knocks bumps off
+// (`tower_hop`). The round is over when one team's tower stands whole.
 minion_rebuildable :: proc(towers: ^Tower_World, match: ^Match, id: Pylon_ID, team: Team_ID) -> bool {
 	t := tower_get(towers, id)
 	if t == nil {
@@ -967,7 +968,8 @@ minions_tick :: proc(
 // on the seam between the rock that is still there and the silhouette that is
 // not, and the body is gone. That is why a flattened tower comes back in waves
 // rather than continuously -- it costs bodies, and the bodies were going to the
-// centre.
+// centre. At the centre the same body is worth the same two bumps either way:
+// two more on your tower, or two fewer on theirs.
 @(private = "file")
 minion_donate :: proc(world: ^Minion_World, towers: ^Tower_World, match: ^Match, m: ^Minion, slot: int) {
 	t := tower_get(towers, m.objective)
@@ -975,10 +977,7 @@ minion_donate :: proc(world: ^Minion_World, towers: ^Tower_World, match: ^Match,
 		minion_remove(world, slot)
 		return
 	}
-	gained, ok := tower_build(towers, m.objective, tower_donate_count(m.build_r), m.team)
-	if ok && gained > 0 && t.owner == .None {
-		match_credit_centre(match, m.team, gained)
-	}
+	_, _ = tower_hop(towers, m.objective, tower_donate_count(m.build_r), m.team)
 	minion_remove(world, slot)
 }
 

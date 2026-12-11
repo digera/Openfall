@@ -30,6 +30,17 @@ Vk_Buffer :: struct {
 	size:   int,
 }
 
+// A 3D texture a compute shader writes and a fragment shader samples with
+// linear filtering. It lives in GENERAL layout for its whole life, which both
+// uses accept, so the only transition is the first one out of UNDEFINED.
+Vk_Volume :: struct {
+	image:   vk.Image,
+	memory:  vk.DeviceMemory,
+	view:    vk.ImageView,
+	sampler: vk.Sampler,
+	written: bool,   // has left UNDEFINED
+}
+
 Vk_Frame :: struct {
 	cmd_pool:    vk.CommandPool,
 	cmd:         vk.CommandBuffer,
@@ -254,10 +265,11 @@ vk_shutdown :: proc(d: ^Vk_Device) {
 }
 
 // Wait for this frame slot's previous use, read back its GPU time, acquire a
-// swapchain image and open the frame's render pass, cleared. Returns false
-// when there is nothing to draw into this frame (minimized, or the swapchain
-// had to be rebuilt).
-vk_begin_frame :: proc(d: ^Vk_Device, clear: [4]f32) -> (cmd: vk.CommandBuffer, ok: bool) {
+// swapchain image and start the frame's command buffer. Work that has to
+// happen outside a render pass goes between this and vk_begin_pass. Returns
+// false when there is nothing to draw into this frame (minimized, or the
+// swapchain had to be rebuilt).
+vk_begin_frame :: proc(d: ^Vk_Device) -> (cmd: vk.CommandBuffer, ok: bool) {
 	w, h := platform_pixel_size()
 	if w <= 0 || h <= 0 {
 		return nil, false
@@ -299,7 +311,12 @@ vk_begin_frame :: proc(d: ^Vk_Device, clear: [4]f32) -> (cmd: vk.CommandBuffer, 
 		vk.CmdResetQueryPool(cmd, d.query_pool, u32(2 * d.frame_index), 2)
 		vk.CmdWriteTimestamp(cmd, {.TOP_OF_PIPE}, d.query_pool, u32(2 * d.frame_index))
 	}
+	return cmd, true
+}
 
+// Open the frame's render pass, cleared.
+vk_begin_pass :: proc(d: ^Vk_Device, clear: [4]f32) {
+	cmd := d.frames[d.frame_index].cmd
 	clear_value := vk.ClearValue{color = {float32 = clear}}
 	vk.CmdBeginRenderPass(cmd, &vk.RenderPassBeginInfo{
 		sType           = .RENDER_PASS_BEGIN_INFO,
@@ -315,7 +332,6 @@ vk_begin_frame :: proc(d: ^Vk_Device, clear: [4]f32) -> (cmd: vk.CommandBuffer, 
 		maxDepth = 1,
 	})
 	vk.CmdSetScissor(cmd, 0, 1, &vk.Rect2D{extent = d.extent})
-	return cmd, true
 }
 
 // Close the render pass, submit and present.
@@ -400,6 +416,122 @@ vk_buffer_destroy :: proc(d: ^Vk_Device, b: ^Vk_Buffer) {
 	b^ = {}
 }
 
+vk_volume_create :: proc(d: ^Vk_Device, width, height, depth: u32, format: vk.Format) -> (v: Vk_Volume, ok: bool) {
+	fp: vk.FormatProperties
+	vk.GetPhysicalDeviceFormatProperties(d.physical, format, &fp)
+	if !(fp.optimalTilingFeatures >= {.STORAGE_IMAGE, .SAMPLED_IMAGE, .SAMPLED_IMAGE_FILTER_LINEAR}) {
+		fmt.eprintfln("[Vulkan] %v cannot be both written by compute and filtered", format)
+		return
+	}
+	if !vk_check(vk.CreateImage(d.device, &vk.ImageCreateInfo{
+		sType         = .IMAGE_CREATE_INFO,
+		imageType     = .D3,
+		format        = format,
+		extent        = {width, height, depth},
+		mipLevels     = 1,
+		arrayLayers   = 1,
+		samples       = {._1},
+		tiling        = .OPTIMAL,
+		usage         = {.STORAGE, .SAMPLED},
+		sharingMode   = .EXCLUSIVE,
+		initialLayout = .UNDEFINED,
+	}, nil, &v.image), "vkCreateImage") {
+		return
+	}
+	req: vk.MemoryRequirements
+	vk.GetImageMemoryRequirements(d.device, v.image, &req)
+	type_index, found := vk_memory_type(d, req.memoryTypeBits, {.DEVICE_LOCAL})
+	if !found {
+		type_index, found = vk_memory_type(d, req.memoryTypeBits, {})
+	}
+	if !found {
+		fmt.eprintln("[Vulkan] no memory type for a 3D texture")
+		return
+	}
+	if !vk_check(vk.AllocateMemory(d.device, &vk.MemoryAllocateInfo{
+		sType           = .MEMORY_ALLOCATE_INFO,
+		allocationSize  = req.size,
+		memoryTypeIndex = type_index,
+	}, nil, &v.memory), "vkAllocateMemory") {
+		return
+	}
+	vk.BindImageMemory(d.device, v.image, v.memory, 0)
+	if !vk_check(vk.CreateImageView(d.device, &vk.ImageViewCreateInfo{
+		sType            = .IMAGE_VIEW_CREATE_INFO,
+		image            = v.image,
+		viewType         = .D3,
+		format           = format,
+		subresourceRange = {aspectMask = {.COLOR}, levelCount = 1, layerCount = 1},
+	}, nil, &v.view), "vkCreateImageView") {
+		return
+	}
+	if !vk_check(vk.CreateSampler(d.device, &vk.SamplerCreateInfo{
+		sType        = .SAMPLER_CREATE_INFO,
+		magFilter    = .LINEAR,
+		minFilter    = .LINEAR,
+		mipmapMode   = .NEAREST,
+		addressModeU = .CLAMP_TO_EDGE,
+		addressModeV = .CLAMP_TO_EDGE,
+		addressModeW = .CLAMP_TO_EDGE,
+	}, nil, &v.sampler), "vkCreateSampler") {
+		return
+	}
+	return v, true
+}
+
+vk_volume_destroy :: proc(d: ^Vk_Device, v: ^Vk_Volume) {
+	if v.sampler != 0 {
+		vk.DestroySampler(d.device, v.sampler, nil)
+	}
+	if v.view != 0 {
+		vk.DestroyImageView(d.device, v.view, nil)
+	}
+	if v.image != 0 {
+		vk.DestroyImage(d.device, v.image, nil)
+	}
+	if v.memory != 0 {
+		vk.FreeMemory(d.device, v.memory, nil)
+	}
+	v^ = {}
+}
+
+// Hand a volume from the fragment shaders that sample it to a compute shader
+// about to write it. Commands on the one queue run in the order they were
+// submitted, so this also holds the write back behind the previous frame's
+// draw.
+vk_volume_begin_write :: proc(d: ^Vk_Device, cmd: vk.CommandBuffer, v: ^Vk_Volume) {
+	barrier := vk.ImageMemoryBarrier{
+		sType               = .IMAGE_MEMORY_BARRIER,
+		srcAccessMask       = v.written ? {.SHADER_READ} : {},
+		dstAccessMask       = {.SHADER_WRITE},
+		oldLayout           = v.written ? .GENERAL : .UNDEFINED,
+		newLayout           = .GENERAL,
+		srcQueueFamilyIndex = vk.QUEUE_FAMILY_IGNORED,
+		dstQueueFamilyIndex = vk.QUEUE_FAMILY_IGNORED,
+		image               = v.image,
+		subresourceRange    = {aspectMask = {.COLOR}, levelCount = 1, layerCount = 1},
+	}
+	src_stage: vk.PipelineStageFlags = v.written ? {.FRAGMENT_SHADER} : {.TOP_OF_PIPE}
+	vk.CmdPipelineBarrier(cmd, src_stage, {.COMPUTE_SHADER}, {}, 0, nil, 0, nil, 1, &barrier)
+	v.written = true
+}
+
+// And back: what compute wrote is what the frame's draw samples.
+vk_volume_end_write :: proc(d: ^Vk_Device, cmd: vk.CommandBuffer, v: ^Vk_Volume) {
+	barrier := vk.ImageMemoryBarrier{
+		sType               = .IMAGE_MEMORY_BARRIER,
+		srcAccessMask       = {.SHADER_WRITE},
+		dstAccessMask       = {.SHADER_READ},
+		oldLayout           = .GENERAL,
+		newLayout           = .GENERAL,
+		srcQueueFamilyIndex = vk.QUEUE_FAMILY_IGNORED,
+		dstQueueFamilyIndex = vk.QUEUE_FAMILY_IGNORED,
+		image               = v.image,
+		subresourceRange    = {aspectMask = {.COLOR}, levelCount = 1, layerCount = 1},
+	}
+	vk.CmdPipelineBarrier(cmd, {.COMPUTE_SHADER}, {.FRAGMENT_SHADER}, {}, 0, nil, 0, nil, 1, &barrier)
+}
+
 vk_shader_module :: proc(d: ^Vk_Device, code: []u32) -> (m: vk.ShaderModule) {
 	vk_check(vk.CreateShaderModule(d.device, &vk.ShaderModuleCreateInfo{
 		sType    = .SHADER_MODULE_CREATE_INFO,
@@ -450,7 +582,7 @@ vk_pick_device :: proc(d: ^Vk_Device) -> bool {
 		for fam, i in vk_queue_families(physical) {
 			present: b32
 			vk.GetPhysicalDeviceSurfaceSupportKHR(physical, u32(i), d.surface, &present)
-			if .GRAPHICS not_in fam.queueFlags || !present {
+			if .GRAPHICS not_in fam.queueFlags || .COMPUTE not_in fam.queueFlags || !present {
 				continue
 			}
 			props: vk.PhysicalDeviceProperties
