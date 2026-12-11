@@ -3,8 +3,8 @@ package main
 // Graphical client: connection state machine, fixed-step prediction with
 // render interpolation, input, and hand-off to the renderer.
 //
-// The window, its event loop and the GPU belong to a platform backend (today
-// src/client/sokol). The backend calls client_init once, client_frame every
+// The window, its event loop and the GPU belong to a platform backend
+// (src/client/vk). The backend calls client_init once, client_frame every
 // frame, client_cleanup on exit, and feeds window events to the input_on_*
 // procedures in input.odin. In return it provides:
 //

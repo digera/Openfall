@@ -1,7 +1,7 @@
 package main
 
 // Vulkan renderer. For now it draws the scene with the reference ray tracer
-// (the fragment stage of shaders/scene.glsl, compiled unchanged), so this
+// (shaders/scene.glsl), so this
 // backend is playable and timed on the GPU from the start; the analytic
 // renderer replaces that pass. The HUD is instanced 8x8 glyphs on top.
 //
@@ -13,7 +13,7 @@ import "core:time"
 import vk "vendor:vulkan"
 
 HUD_MAX_GLYPHS    :: 8192
-HUD_CELL_PX       :: f32(16)   // matches the Sokol backend's 8 px cells at half scale
+HUD_CELL_PX       :: f32(16)   // 8x8 glyphs drawn at twice their size
 HUD_ORIGIN_CELLS  :: f32(1)
 HUD_TAB_CELLS     :: 4
 

@@ -1,9 +1,8 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 
-// Fullscreen triangle feeding the reference ray tracer (the fragment stage of
-// shaders/scene.glsl, compiled unchanged). No vertex buffer: the three
-// corners come from the vertex index.
+// Fullscreen triangle feeding the reference ray tracer (shaders/scene.glsl).
+// No vertex buffer: the three corners come from the vertex index.
 
 #include "push.glsl"
 
