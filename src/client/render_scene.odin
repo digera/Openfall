@@ -23,10 +23,25 @@ Render_View :: struct {
 
 RENDER_MAX_WISPS :: 16
 
-// One frame of the scene: the view, and the records of everything in it.
+// One frame of the scene: the view, the records of everything in it, and the
+// bumps of every tower for the bake.
 Render_Scene :: struct {
 	view:          Render_View,
 	using records: Scene_Records,
+	tower_bake:    [MAX_PYLONS]Tower_Bake,
+}
+
+// Everything the tower bake needs to turn one tower's bumps into its slot of
+// the tower grid. Read by shaders/vk/tower_bake.comp in this layout: all
+// vec4s, so the same bytes under std140. A backend re-bakes a tower when its
+// record differs from the one it last baked, which is why nothing in here
+// moves unless the rock does.
+Tower_Bake :: struct {
+	nodes:     [MAX_NODES_PER_TOWER]vec4,   // xyz bump centre in the tower's frame, w radius (0 = nothing in this slot)
+	node_fx:   [MAX_NODES_PER_TOWER]vec4,   // x damage 0..1
+	grid_min:  vec4,                        // xyz corner of voxel (0,0,0), w weld width
+	grid_cell: vec4,                        // xyz voxel size, w grain depth
+	shape:     vec4,                        // x last-stand core height (0 = no core), y core radius, z noise seed, w grain frequency
 }
 
 // One array of vec4 records per kind of thing, unused slots zero. The packing
@@ -44,9 +59,8 @@ Scene_Records :: struct {
 	pylons:          [MAX_PYLONS]vec4,
 	pylon_shape:     [MAX_PYLONS]vec4,
 	pylon_bound:     [MAX_PYLONS]vec4,
-	pylon_node_meta: [MAX_PYLONS]vec4,
-	pylon_collapse:  [MAX_PYLONS]vec4,
-	pylon_laid:      [MAX_PYLONS]vec4,
+	pylon_grid_min:  [MAX_PYLONS]vec4,
+	pylon_grid_size: [MAX_PYLONS]vec4,
 	pylon_wounds:    [MAX_PYLONS * TOWER_WOUND_MAX]vec4,
 	chunks:          [MAX_SNAPSHOT_CHUNKS]vec4,
 	chunk_fx:        [MAX_SNAPSHOT_CHUNKS]vec4,
@@ -232,41 +246,39 @@ render_scene_build_frame :: proc(scene: ^Render_Scene, sb: ^Scene_Builder, gc: ^
 
 	for i in 0..<MAX_PYLONS {
 		t := &world.towers.towers[i]
-		display_h := tower_display_core_height(t)
-		scene.pylons[i] = {t.base.x, t.base.y, t.base.z, t.yaw}
-		scene.pylon_shape[i] = {display_h, t.design_radius, t.seed, f32(u8(t.ore))}
-		if t.live_count <= 0 {
-			scene.pylon_bound[i] = {0, 0, 0, 0}
-			scene.pylon_node_meta[i] = {}
-			scene.pylon_collapse[i] = {}
-			scene.pylon_laid[i] = {}
-		} else {
-			mask := tower_alive_mask(t)
-			scene.pylon_bound[i] = {f32(t.max_count), t.node_radius, tower_outer_radius(t), tower_mass_frac(t)}
-			scene.pylon_node_meta[i] = {
-				t.spiral_radius,
-				t.stack_step,
-				f32(mask & 0xFFFF),
-				f32(mask >> 16),
+		lo, cell := tower_grid_box(t)
+		bake := &scene.tower_bake[i]
+		bake.grid_min = {lo.x, lo.y, lo.z, t.node_radius * TOWER_WELD_K}
+		bake.grid_cell = {cell.x, cell.y, cell.z, t.node_radius * TOWER_GRAIN_AMP}
+		core_h: f32 = tower_core_exposed(t) ? tower_display_core_height(t) : 0
+		bake.shape = {core_h, CORE_RADIUS, t.seed, TOWER_GRAIN_FREQ / max(t.node_radius, 0.5)}
+
+		// Every slot with rock still drawn in it: the live bumps where the
+		// settle has them, and a killed one for the instant it takes to go.
+		drawn := 0
+		rank := 0
+		for k in 0 ..< t.max_count {
+			node := &t.nodes[k]
+			radius := t.shown[k] * t.node_radius
+			pos := tower_node_spiral_pos(t, k)
+			if node.alive {
+				pos = tower_node_display_pos(t, k, rank)
+				rank += 1
 			}
-			if t.collapse_t > 0.001 {
-				from := t.collapse_from_mask
-				scene.pylon_collapse[i] = {
-					t.collapse_t,
-					t.collapse_from_height,
-					f32(from & 0xFFFF),
-					f32(from >> 16),
-				}
-			} else {
-				scene.pylon_collapse[i] = {}
+			if radius < 0.04 * t.node_radius {
+				continue
 			}
-			scene.pylon_laid[i] = {
-				tower_laid_chunk(t, 0),
-				tower_laid_chunk(t, 12),
-				tower_laid_chunk(t, 24),
-				f32(u8(tower_display_ore(t))),
-			}
+			damage: f32 = node.alive ? 1 - clampf(node.hp / max(node.max_hp, 0.01), 0, 1) : 1
+			bake.nodes[k] = {pos.x, pos.y, pos.z, radius}
+			bake.node_fx[k] = {damage, 0, 0, 0}
+			drawn += 1
 		}
+
+		scene.pylons[i] = {t.base.x, t.base.y, t.base.z, t.yaw}
+		scene.pylon_shape[i] = {tower_display_core_height(t), t.design_radius, t.seed, f32(u8(t.shown_ore))}
+		scene.pylon_bound[i] = {drawn > 0 ? 1 : 0, t.node_radius, tower_outer_radius(t), t.live_count > 0 ? tower_mass_frac(t) : 0}
+		scene.pylon_grid_min[i] = {lo.x, lo.y, lo.z, 0}
+		scene.pylon_grid_size[i] = {cell.x * TOWER_GRID_XY, cell.y * TOWER_GRID_XY, cell.z * TOWER_GRID_Z, 0}
 		for k in 0 ..< TOWER_WOUND_MAX {
 			idx := i * TOWER_WOUND_MAX + k
 			if k < t.wound_count {
