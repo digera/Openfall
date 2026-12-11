@@ -108,7 +108,7 @@ camera_ore_interval :: proc(world:^Tower_World, from,to:vec3, pad:f32) -> (enter
 		}
 		for idx in 0..<t.max_count {
 			if !t.nodes[idx].alive { continue }
-			a,b,ok:=camera_sphere_interval(p,q,tower_node_spiral_pos(t,idx),t.node_radius+pad)
+			a,b,ok:=camera_sphere_interval(p,q,tower_node_spiral_pos(t,idx),tower_node_radius(t,idx)+pad)
 			a=max(a,bound_in); b=min(b,bound_out)
 			if ok && a<=b && a<enter { enter=a; leave=b; hit=true }
 		}

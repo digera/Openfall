@@ -20,3 +20,5 @@ compile "$HERE/../scene.glsl"      scene_ref.frag.spv -S frag
 compile "$HERE/scene_ref.vert"     scene_ref.vert.spv
 compile "$HERE/hud.vert"           hud.vert.spv
 compile "$HERE/hud.frag"           hud.frag.spv
+# The tower bake: a compute shader that writes the 3D texture the scene marches.
+compile "$HERE/tower_bake.comp"    tower_bake.comp.spv

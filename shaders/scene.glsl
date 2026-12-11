@@ -1,4 +1,5 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 // The scene: one fullscreen fragment shader that ray-traces everything.
 // shaders/vk/scene_ref.vert feeds it ray_origin and ray_dir.
 // Analytic ray tracer for the Nexus Arena greybox.
@@ -12,11 +13,10 @@ layout(binding=1) uniform fs_params {
     vec4 floor_boxes[22];   // pairs: (center.xyz, sin yaw), (half.xyz, cos yaw)
     vec4 solid_boxes[30];   // pairs, same layout
     vec4 pylons[7];         // xyz base centre on the floor, w yaw
-    vec4 pylon_shape[7];    // x core height, y design radius, z noise seed, w ore kind
-    vec4 pylon_bound[7];    // x max node count, y node radius, z outer radius, w remaining mass 0..1
-    vec4 pylon_node_meta[7]; // x spiral radius, y stack step, z alive bits 0..15, w alive bits 16..31
-    vec4 pylon_collapse[7]; // x settle 1->0, y from core height, z from-mask 0..15, w from-mask 16..31
-    vec4 pylon_laid[7];     // xyz: 2-bit team per node, 12 nodes each (0 none, 1 ember, 2 tide, 3 verdant). w: glow ore kind
+    vec4 pylon_shape[7];    // x height of the rock still up, y design radius, z noise seed, w ore kind it draws as
+    vec4 pylon_bound[7];    // x 1 if there is rock to draw, y node radius, z outer radius, w remaining mass 0..1
+    vec4 pylon_grid_min[7]; // xyz corner of this tower's slot of tower_grid, in the tower's own frame
+    vec4 pylon_grid_size[7]; // xyz size of that slot in metres
     vec4 pylon_wounds[28];  // 4 per tower: xyz local scar centre, w radius (0 = none)
     vec4 chunks[8];         // xyz pos, w radius (0 = none)
     vec4 chunk_fx[8];       // x ore, y seed, z settled, w land [0,1) / pickup [1,2)
@@ -38,6 +38,12 @@ layout(binding=1) uniform fs_params {
     vec4 target_mark;       // xyz sticky target centre, w = 0 none, 1 hostile, 2 friendly
     vec4 pads[4];           // Gust runes: xyz centre on the floor, w = team + life 0..1 (0 = none)
 };
+
+// Every tower's rock as signed distance, one slot per tower side by side along
+// x. Baked by shaders/vk/tower_bake.comp when a tower changes.
+// r: metres to the surface, negative inside. g: 1 bump, 0 last-stand core.
+// b: how chewed the rock is, 0..1.
+layout(binding=3) uniform sampler3D tower_grid;
 
 in vec3 ray_origin;
 in vec3 ray_dir;
@@ -434,27 +440,25 @@ bool solid_trace(vec3 ro, vec3 rd, float tmax, out float t, out vec3 n) {
 // ---------------------------------------------------------------------------
 // Ore pylons
 //
-// Same slots as tower_raycast: a golden-angle helix of node spheres, tapered
-// toward a crown on the axis. The GPU welds live nodes into one lumpy column
-// (smooth-union + grain). Dead slots are omitted so holes read. The thin core
-// is last-stand only. A collapse packs live nodes down; pylon_collapse.x is
-// the 0..1 morph (1 = still gappy, 0 = packed) and SDF welding smears along
-// that same from-to path. Chip damage is a scar (pylon_wounds). Must stay in
-// lockstep with src/tower_nodes.odin for slot positions.
+// A tower is a stack of ore bumps on a helix. Where the bumps are, how big
+// each one is and how the stack settles when it is cut are all decided in
+// src/tower_nodes.odin; the shader never sees a bump. It sees tower_grid: the
+// welded, roughened rock baked to signed distance, which costs one texture
+// read per step however many bumps are standing. Chip damage is a scar
+// (pylon_wounds) on top of the shape the bake already ate into.
 
-const float PYLON_GRAIN_FREQ = 2.10;
-const float PYLON_CORE_R = 0.55;                 // CORE_RADIUS
-const float TOWER_NODE_WRAP = 0.52;              // TOWER_NODE_WRAP
-const float TOWER_SPIRAL_TAPER = 0.38;
-const float TOWER_CROWN_RADIAL = 0.10;
-const float TOWER_CROWN_START = 0.82;
-const float TOWER_WELD_K = 0.40;
-const float TOWER_GRAIN_AMP = 0.12;
-const int TOWER_CORE_EXPOSE_LIVE = 2;
-const float SPIRAL_GOLDEN_ANGLE = 2.399963229728653;
-const int PYLON_NODE_MAX = 32;
-const int PYLON_MARCH = 32;
+#include "ore_noise.glsl"
+
+const float PYLON_GRAIN_FREQ = 2.10;             // TOWER_GRAIN_FREQ
+const float TOWER_GRAIN_AMP = 0.12;              // TOWER_GRAIN_AMP
+const vec3 PYLON_GRID = vec3(32.0, 32.0, 128.0); // TOWER_GRID_XY, TOWER_GRID_Z
+const int PYLON_MARCH = 48;
 const float PYLON_TMIN = 0.02;
+// The bake's grain is steeper than a true distance, so a step takes less than
+// the whole of what the field says is clear.
+const float PYLON_RELAX = 0.75;
+// Close enough to call the surface, per metre of ray: under a pixel at 1080p.
+const float PYLON_HIT = 0.0010;
 
 vec3 ore_tint(float ore) {
     if (ore < 1.5) return vec3(1.00, 0.44, 0.24);   // ember
@@ -481,39 +485,6 @@ vec3 ore_stone(float ore) {
     return vec3(0.11, 0.18, 0.12);                  // verdant
 }
 
-uint pylon_uhash(int x, int y, int z) {
-    uint n = uint(x) * 1597334677u ^ uint(y) * 3812015801u ^ uint(z) * 3299493293u;
-    n = (n << 13) ^ n;
-    n = n * (n * n * 15731u + 789221u) + 1376312589u;
-    return n;
-}
-
-float pylon_hash31(int x, int y, int z) {
-    return float(pylon_uhash(x, y, z) & 0x7fffffffu) / 2147483647.0;
-}
-
-float pylon_vnoise(vec3 p) {
-    vec3 ip = floor(p);
-    int ix = int(ip.x);
-    int iy = int(ip.y);
-    int iz = int(ip.z);
-    vec3 f = p - ip;
-    vec3 u = f * f * (3.0 - 2.0 * f);
-    float n000 = pylon_hash31(ix,     iy,     iz);
-    float n100 = pylon_hash31(ix + 1, iy,     iz);
-    float n010 = pylon_hash31(ix,     iy + 1, iz);
-    float n110 = pylon_hash31(ix + 1, iy + 1, iz);
-    float n001 = pylon_hash31(ix,     iy,     iz + 1);
-    float n101 = pylon_hash31(ix + 1, iy,     iz + 1);
-    float n011 = pylon_hash31(ix,     iy + 1, iz + 1);
-    float n111 = pylon_hash31(ix + 1, iy + 1, iz + 1);
-    float nx00 = mix(n000, n100, u.x);
-    float nx10 = mix(n010, n110, u.x);
-    float nx01 = mix(n001, n101, u.x);
-    float nx11 = mix(n011, n111, u.x);
-    return mix(mix(nx00, nx10, u.y), mix(nx01, nx11, u.y), u.z);
-}
-
 float pylon_fbm2(vec3 p) {
     return pylon_vnoise(p) * 0.65 + pylon_vnoise(p * 2.13) * 0.35;
 }
@@ -524,8 +495,7 @@ float pylon_grain(vec3 p, float radius, float seed) {
 }
 
 // Where the rock is rich. Drives the vein light on an intact face and the
-// brighter seams on a cut one, so a seam a player learns to look for is the same
-// seam the server pays out more ore for.
+// brighter seams on a cut one.
 float pylon_ridged(vec3 p) {
     float n = pylon_vnoise(p);
     float r = 1.0 - abs(n * 2.0 - 1.0);
@@ -539,114 +509,15 @@ float pylon_vein(vec3 p, float seed) {
     return pow(clamp(v, 0.0, 1.0), 6.0);
 }
 
-// Helix radius at a slot. Twin of tower_slot_radial in src/tower_nodes.odin.
-float pylon_slot_radial(int index, int max_count, float spiral_r) {
-    float crown = spiral_r * TOWER_CROWN_RADIAL;
-    if (max_count <= 1) return crown;
-    float u = float(index) / float(max_count - 1);
-    float rad = mix(spiral_r, spiral_r * TOWER_SPIRAL_TAPER, u * u);
-    if (u > TOWER_CROWN_START) {
-        float cap = (u - TOWER_CROWN_START) / (1.0 - TOWER_CROWN_START);
-        rad = mix(rad, crown, cap * cap);
-    }
-    return rad;
-}
-
-// Node position from ARRAY INDEX, not HP rank.
-// Must match tower_node_spiral_pos in src/tower_nodes.odin.
-vec3 pylon_node_local(int array_index, int max_count, float spiral_r, float step, float node_r) {
-    float z = node_r + float(array_index) * step;
-    float angle = float(array_index) * SPIRAL_GOLDEN_ANGLE;
-    float rad = pylon_slot_radial(array_index, max_count, spiral_r);
-    return vec3(cos(angle) * rad, sin(angle) * rad, z);
-}
-
-// k-th set bit in a 32-bit alive mask. Used to corkscrew a packed node
-// back toward the slot it occupied before the collapse.
-int pylon_nth_set(uint mask, int n) {
-    int seen = 0;
-    for (int i = 0; i < PYLON_NODE_MAX; i++) {
-        if ((mask & (1u << uint(i))) != 0u) {
-            if (seen == n) return i;
-            seen += 1;
-        }
-    }
-    return n;
-}
-
-// Live-node centre, including the collapse corkscrew. `rank` is how many
-// live slots were seen before this one. Team colour samples the same point
-// the marcher welds, so a settling course keeps the colour of the team that laid it.
-vec3 pylon_node_center(int array_index, int max_count, float spiral_r, float step, float node_r,
-                       vec4 collapse, int rank) {
-    vec3 c = pylon_node_local(array_index, max_count, spiral_r, step, node_r);
-    if (collapse.x > 0.001) {
-        uint from_mask = uint(collapse.z + 0.5) | (uint(collapse.w + 0.5) << 16u);
-        int from = pylon_nth_set(from_mask, rank);
-        vec3 c0 = pylon_node_local(from, max_count, spiral_r, step, node_r);
-        float u = 1.0 - clamp(collapse.x, 0.0, 1.0);
-        u = u * u * (3.0 - 2.0 * u);
-        c = mix(c0, c, u);
-        float sag = sin(u * 3.14159265);
-        c.xy *= 1.0 - 0.16 * sag;
-        c.z -= node_r * 0.10 * sag;
-    }
-    return c;
-}
-
-// Team id packed two bits per node, twelve nodes per float. Must match
-// tower_laid_chunk: values up to 2^24-1 are exact in a float32.
-int pylon_laid_team(int py, int node) {
-    vec4 L = pylon_laid[py];
-    float chunk = L.z;
-    int local = node - 24;
-    if (node < 12) {
-        chunk = L.x;
-        local = node;
-    } else if (node < 24) {
-        chunk = L.y;
-        local = node - 12;
-    }
-    int bits = int(floor(chunk + 0.5));
-    return (bits >> (local * 2)) & 3;
-}
-
-// Glow for the whole stump: whoever currently holds the most courses.
-// Per-node colour is resolved separately so a minority course stays visible.
+// The ore a tower draws as and glows as. A lane tower is its owner's; the
+// centre is gold until it is flattened and then whichever team is raising
+// its own tower there.
 float pylon_glow_ore(int i) {
-    return pylon_laid[i].w;
+    return pylon_shape[i].w;
 }
 
-// Ore of the course under this hit. A node laid by a team draws as that
-// team's rock; a node nobody has claimed keeps the tower's own ore (gold,
-// on the centre, until the first wave spends a body).
-float pylon_hit_ore(int py, vec3 lp) {
-    float native = pylon_shape[py].w;
-    vec4 b = pylon_bound[py];
-    vec4 meta = pylon_node_meta[py];
-    int nmax = int(b.x + 0.5);
-    if (nmax > PYLON_NODE_MAX) nmax = PYLON_NODE_MAX;
-    uint alive_mask = uint(meta.z + 0.5) | (uint(meta.w + 0.5) << 16u);
-    float best = 1e5;
-    float ore = native;
-    int rank = 0;
-    for (int k = 0; k < PYLON_NODE_MAX; k++) {
-        if (k < nmax && ((alive_mask & (1u << uint(k))) != 0u)) {
-            vec3 c = pylon_node_center(k, nmax, meta.x, meta.y, max(b.y, 0.5), pylon_collapse[py], rank);
-            float d = length(lp - c);
-            if (d < best) {
-                best = d;
-                int team = pylon_laid_team(py, k);
-                ore = team < 1 ? native : float(team);
-            }
-            rank += 1;
-        }
-    }
-    return ore;
-}
-
-// Bite scars in tower-local space. Collision stays on the node sphere; this
-// only powders and lights the face you are mining.
+// Bite scars in tower-local space. Collision stays on the bump; this only
+// powders and lights the face you are mining.
 float pylon_scar(int i, vec3 lp) {
     float s = 0.0;
     for (int k = 0; k < 4; k++) {
@@ -658,168 +529,89 @@ float pylon_scar(int i, vec3 lp) {
     return s;
 }
 
-// Clip a ray to a Z-aligned cylinder in local space. Twin of tower_bound_clip.
-bool pylon_bound_clip(vec3 ro, vec3 rd, float z0, float z1, float radius, float max_t,
-                      out float t0, out float t1) {
-    float enter = 0.0;
-    float exit = max_t;
-    t0 = 0.0;
-    t1 = 0.0;
-
-    if (abs(rd.z) < 1e-6) {
-        if (ro.z < z0 || ro.z > z1) return false;
-    } else {
-        float inv = 1.0 / rd.z;
-        float a = (z0 - ro.z) * inv;
-        float b = (z1 - ro.z) * inv;
-        enter = max(enter, min(a, b));
-        exit = min(exit, max(a, b));
-    }
-
-    float qa = rd.x * rd.x + rd.y * rd.y;
-    float qc = ro.x * ro.x + ro.y * ro.y - radius * radius;
-    if (qa < 1e-12) {
-        if (qc > 0.0) return false;
-    } else {
-        float qb = ro.x * rd.x + ro.y * rd.y;
-        float disc = qb * qb - qa * qc;
-        if (disc < 0.0) return false;
-        float root = sqrt(disc);
-        enter = max(enter, (-qb - root) / qa);
-        exit = min(exit, (-qb + root) / qa);
-    }
-
-    if (enter > exit) return false;
-    t0 = max(enter, 0.0);
-    t1 = exit;
-    return true;
+// Tower i's baked rock at a point in its own frame.
+vec4 pylon_sample(int i, vec3 lp, vec3 inv_size) {
+    vec3 u = (lp - pylon_grid_min[i].xyz) * inv_size;
+    // Slots sit side by side along x; stay half a voxel inside this one so the
+    // filter never reaches the neighbour's rock.
+    float edge = 0.5 / PYLON_GRID.x;
+    u.x = (float(i) + clamp(u.x, edge, 1.0 - edge)) * (1.0 / float(NPYLON));
+    return textureLod(tower_grid, u, 0.0);
 }
 
-// Polynomial smooth-union. Lipschitz is ~1; the marcher steps a fraction of d.
-float pylon_smin(float a, float b, float k) {
-    float kk = max(k, 1e-4);
-    float h = clamp(0.5 + 0.5 * (b - a) / kk, 0.0, 1.0);
-    return mix(b, a, h) - kk * h * (1.0 - h);
-}
-
-float pylon_cyl_sdf(vec3 p, float radius, float z0, float z1) {
-    vec2 d = vec2(length(p.xy) - radius, max(p.z - z1, z0 - p.z));
-    return min(max(d.x, d.y), 0.0) + length(max(d, vec2(0.0)));
-}
-
-// Welded live nodes (+ last-stand core) with grain. `centers` is filled once
-// per ray so collapse morph is not recomputed every step.
-float pylon_shell_sdf(vec3 p, vec3 centers[PYLON_NODE_MAX], int nmax, uint alive_mask,
-                     float node_r, float weld_k, float core_on, float core_h, float seed,
-                     out float part) {
-    float d = 1e5;
-    for (int i = 0; i < PYLON_NODE_MAX; i++) {
-        if (i < nmax && ((alive_mask & (1u << uint(i))) != 0u)) {
-            d = pylon_smin(d, length(p - centers[i]) - node_r, weld_k);
-        }
-    }
-    part = 1.0;
-    if (core_on > 0.5) {
-        float cd = pylon_cyl_sdf(p, PYLON_CORE_R, 0.0, core_h);
-        if (cd < d) part = 0.0;
-        d = pylon_smin(d, cd, weld_k * 0.65);
-    }
-    float grain = pylon_grain(p, max(node_r, 0.5), seed);
-    d += node_r * TOWER_GRAIN_AMP * (grain * 2.0 - 1.0);
-    return d;
-}
-
-// Welded shell in the tower's local frame.
-// part: 0 = last-stand core, 1 = ore node. Slots are fixed by array index;
-// dead bits skip. collapse.x > 0: lerp the k-th live node from the gappy
-// from-mask toward its packed slot, with a mid-morph slump toward the axis.
-bool pylon_trace_local(vec3 ro, vec3 rd, float core_h,
-                       int max_count, float spiral_r, float step, uint alive_mask,
-                       float node_r, float outer_r, float seed, float max_t, vec4 collapse,
-                       out float t, out vec3 n, out float part) {
+// March tower i's slot along a ray given in the tower's frame.
+// mat: x 1 bump .. 0 last-stand core, y damage 0..1.
+bool pylon_trace_local(int i, vec3 ro, vec3 rd, float max_t, out float t, out vec3 n, out vec2 mat) {
     t = max_t;
     n = vec3(0.0, 0.0, 1.0);
-    part = 1.0;
+    mat = vec2(1.0, 0.0);
 
-    float grain_pad = node_r * TOWER_GRAIN_AMP + 0.04;
-    float clip_h = core_h;
-    if (collapse.x > 0.001) clip_h = max(core_h, collapse.y);
-    float clip0, clip1;
-    if (!pylon_bound_clip(ro, rd, -grain_pad, clip_h + grain_pad, outer_r, max_t, clip0, clip1)) {
-        return false;
-    }
+    // The slot, less the half voxel at each face the filter cannot fill.
+    vec3 size = pylon_grid_size[i].xyz;
+    vec3 cell = size / PYLON_GRID;
+    vec3 bmin = pylon_grid_min[i].xyz + 0.5 * cell;
+    vec3 bmax = pylon_grid_min[i].xyz + size - 0.5 * cell;
+    vec3 sd = mix(rd, vec3(1e-6), lessThan(abs(rd), vec3(1e-6)));
+    vec3 ta = (bmin - ro) / sd;
+    vec3 tb = (bmax - ro) / sd;
+    vec3 tlo = min(ta, tb);
+    vec3 thi = max(ta, tb);
+    float t0 = max(max(tlo.x, tlo.y), max(tlo.z, PYLON_TMIN));
+    float t1 = min(min(thi.x, thi.y), min(thi.z, max_t));
+    if (t0 >= t1) return false;
 
-    int nmax = max_count;
-    if (nmax > PYLON_NODE_MAX) nmax = PYLON_NODE_MAX;
-
-    vec3 centers[PYLON_NODE_MAX];
-    int live = 0;
-    int rank = 0;
-    for (int k = 0; k < PYLON_NODE_MAX; k++) {
-        centers[k] = vec3(0.0);
-        if (k < nmax && ((alive_mask & (1u << uint(k))) != 0u)) {
-            centers[k] = pylon_node_center(k, max_count, spiral_r, step, node_r, collapse, rank);
-            rank += 1;
-            live += 1;
-        }
-    }
-
-    float core_on = (live > 0 && live <= TOWER_CORE_EXPOSE_LIVE && core_h > 0.01) ? 1.0 : 0.0;
-    float weld_k = node_r * TOWER_WELD_K;
-    float tcur = max(clip0, PYLON_TMIN);
-    float hit_t = max_t;
-    float hit_part = 1.0;
+    vec3 inv_size = 1.0 / size;
+    float tcur = t0;
+    float prev_t = t0;
+    float prev_d = 0.0;
+    float d = 0.0;
     bool hit = false;
-    float scale = 0.55;
-
     for (int s = 0; s < PYLON_MARCH; s++) {
-        vec3 p = ro + rd * tcur;
-        float part_s;
-        float d = pylon_shell_sdf(p, centers, nmax, alive_mask, node_r, weld_k, core_on, core_h, seed, part_s);
-        if (d < 0.0018 * max(tcur, 1.0)) {
+        d = pylon_sample(i, ro + rd * tcur, inv_size).r;
+        float eps = PYLON_HIT * max(tcur, 1.0);
+        if (d < eps) {
             hit = true;
-            hit_t = tcur;
-            hit_part = part_s;
             break;
         }
-        tcur += max(d * scale, 0.003);
-        if (tcur > clip1 || tcur > max_t) break;
+        prev_t = tcur;
+        prev_d = d;
+        tcur += max(d * PYLON_RELAX, eps);
+        if (tcur > t1) return false;
+    }
+    // Out of steps along a face it has been skimming: closer to rock than to
+    // open air, so it is rock. Saying "miss" here is what punches holes.
+    if (!hit && d > 0.03) return false;
+    // Overshot into the rock: back up along the last step to the crossing.
+    if (d < 0.0 && prev_d > 0.0) {
+        tcur = mix(prev_t, tcur, prev_d / (prev_d - d));
     }
 
-    if (!hit) return false;
-
-    vec3 p = ro + rd * hit_t;
-    vec2 e = vec2(0.04, -0.04);
-    float p0, p1, p2, p3;
-    float d0 = pylon_shell_sdf(p + e.xyy, centers, nmax, alive_mask, node_r, weld_k, core_on, core_h, seed, p0);
-    float d1 = pylon_shell_sdf(p + e.yyx, centers, nmax, alive_mask, node_r, weld_k, core_on, core_h, seed, p1);
-    float d2 = pylon_shell_sdf(p + e.yxy, centers, nmax, alive_mask, node_r, weld_k, core_on, core_h, seed, p2);
-    float d3 = pylon_shell_sdf(p + e.xxx, centers, nmax, alive_mask, node_r, weld_k, core_on, core_h, seed, p3);
-    vec3 g = e.xyy * d0 + e.yyx * d1 + e.yxy * d2 + e.xxx * d3;
+    vec3 p = ro + rd * tcur;
+    float e = 0.75 * min(cell.x, cell.z);
+    vec2 k = vec2(e, -e);
+    vec4 s0 = pylon_sample(i, p + k.xyy, inv_size);
+    vec4 s1 = pylon_sample(i, p + k.yyx, inv_size);
+    vec4 s2 = pylon_sample(i, p + k.yxy, inv_size);
+    vec4 s3 = pylon_sample(i, p + k.xxx, inv_size);
+    vec3 g = k.xyy * s0.r + k.yyx * s1.r + k.yxy * s2.r + k.xxx * s3.r;
     n = g * inversesqrt(max(dot(g, g), 1e-12));
-    t = hit_t;
-    part = hit_part;
+    mat = 0.25 * (s0.gb + s1.gb + s2.gb + s3.gb);
+    t = tcur;
     return true;
 }
 
-// Nearest pylon along the ray. `local` and `part` come back so the material
-// stage can tell core from node without redoing the transform.
-bool pylon_trace(vec3 ro, vec3 rd, float tmax, out float t, out vec3 n, out int idx, out vec3 local, out float part) {
+// Nearest pylon along the ray. `local` and `mat` come back so the material
+// stage can tell core from bump, and whole rock from chewed, without redoing
+// the transform.
+bool pylon_trace(vec3 ro, vec3 rd, float tmax, out float t, out vec3 n, out int idx, out vec3 local, out vec2 mat) {
     bool hit = false;
     t = tmax;
     n = vec3(0.0, 0.0, 1.0);
     idx = 0;
     local = vec3(0.0);
-    part = 0.0;
+    mat = vec2(1.0, 0.0);
     for (int i = 0; i < NPYLON; i++) {
-        vec4 b = pylon_bound[i];
-        if (b.w <= 0.002 || b.x < 0.5) continue;
-        vec4 sh = pylon_shape[i];
-        vec4 meta = pylon_node_meta[i];
-        int max_count = int(b.x + 0.5);
-        float spiral_r = meta.x;
-        float step = meta.y;
-        uint alive_mask = uint(meta.z + 0.5) | (uint(meta.w + 0.5) << 16u);
+        if (pylon_bound[i].x < 0.5) continue;
         float yaw = pylons[i].w;
         float s = sin(yaw);
         float c = cos(yaw);
@@ -827,14 +619,13 @@ bool pylon_trace(vec3 ro, vec3 rd, float tmax, out float t, out vec3 n, out int 
         vec3 ld = rot_z(rd, s, c);
         float lt;
         vec3 ln;
-        float lp_part;
-        if (!pylon_trace_local(lo, ld, sh.x, max_count, spiral_r, step, alive_mask, b.y, b.z, sh.z, t, pylon_collapse[i], lt, ln, lp_part)) continue;
-        vec3 lp = lo + ld * lt;
+        vec2 lm;
+        if (!pylon_trace_local(i, lo, ld, t, lt, ln, lm)) continue;
         t = lt;
         n = unrot_z(ln, s, c);
         idx = i;
-        local = lp;
-        part = lp_part;
+        local = lo + ld * lt;
+        mat = lm;
         hit = true;
     }
     return hit;
@@ -1603,10 +1394,10 @@ void main() {
 
     int py_idx = 0;
     vec3 py_local = vec3(0.0);
-    float py_part = 0.0;
+    vec2 py_mat = vec2(1.0, 0.0);
     float pyt;
     vec3 pyn;
-    if (pylon_trace(ro, rd, best, pyt, pyn, py_idx, py_local, py_part)) {
+    if (pylon_trace(ro, rd, best, pyt, pyn, py_idx, py_local, py_mat)) {
         best = pyt; hit_n = pyn; mat = MAT_PYLON;
     }
 
@@ -2007,35 +1798,50 @@ void main() {
         spec_amt = 0.08;
     } else if (mat == MAT_PYLON) {
         vec4 sh = pylon_shape[py_idx];
-        // The last-stand stick glows as whoever holds the stump. The shell
-        // is per course, so a rival's rock stays their colour even when
-        // they are not the ones ahead.
-        float ore = py_part < 0.5 ? pylon_glow_ore(py_idx) : pylon_hit_ore(py_idx, py_local);
+        // One ore for the whole tower: a tower is one team's rock, and the
+        // centre is gold or it is whoever is raising theirs.
+        float ore = pylon_glow_ore(py_idx);
         vec3 tint = ore_tint(ore);
         vec3 stone = ore_stone(ore);
-        float ndv = clamp(dot(hit_n, -rd), 0.0, 1.0);
         float node_r = max(pylon_bound[py_idx].y, 0.5);
-        float grain = pylon_grain(py_local, node_r, sh.z);
+        float bump = py_mat.x;      // 1 bump .. 0 last-stand core
+        float chewed = py_mat.y;    // 0 whole .. 1 about to break off
+
+        // Grain, and the fine half of it as a bump on the normal: the grid
+        // carries the lumps, this carries the grit it is too coarse for.
+        float gscale = PYLON_GRAIN_FREQ / node_r;
+        vec3 gq = py_local * gscale + vec3(sh.z, sh.z * 0.3, -sh.z);
+        vec4 g_lo = pylon_vnoise_d(gq);
+        vec4 g_hi = pylon_vnoise_d(gq * 2.13);
+        float grain = g_lo.x * 0.65 + g_hi.x * 0.35;
+        float pys = sin(pylons[py_idx].w);
+        float pyc = cos(pylons[py_idx].w);
+        vec3 gw = unrot_z(g_hi.yzw, pys, pyc) * (gscale * 2.13 * 0.70 * pylon_bound[py_idx].y * TOWER_GRAIN_AMP);
+        hit_n = normalize(hit_n + (gw - hit_n * dot(gw, hit_n)) * (1.0 + chewed));
+        float ndv = clamp(dot(hit_n, -rd), 0.0, 1.0);
+
         float vein = pylon_vein(py_local, sh.z);
         float scar = pylon_scar(py_idx, py_local);
 
-        if (py_part < 0.5) {
-            // Last-stand stick: darker, stripped, still the ore of whoever holds it.
-            albedo = stone * (0.42 + 0.22 * grain);
-            albedo = mix(albedo, tint * 0.35, 0.20);
-            emissive += tint * (0.04 + 0.20 * vein);
-            spec_pow = 28.0;
-            spec_amt = 0.16;
-        } else {
-            albedo = stone * (0.55 + 0.70 * grain);
-            albedo = mix(albedo, tint * 0.55, 0.18 + 0.50 * vein);
-            albedo = mix(albedo, albedo * 0.55 + vec3(0.38, 0.32, 0.26), scar * 0.70);
-            emissive += tint * (0.10 + 1.55 * vein);
-            emissive += tint * scar * (0.55 + 2.4 * vein);
-            emissive += tint * pow(1.0 - ndv, 2.4) * (0.22 + 0.65 * vein);
-            spec_pow = 14.0;
-            spec_amt = 0.05 + 0.22 * scar + 0.10 * vein;
-        }
+        // Last-stand stick: darker, stripped, still the ore of whoever holds it.
+        vec3 core_albedo = mix(stone * (0.42 + 0.22 * grain), tint * 0.35, 0.20);
+        vec3 core_emissive = tint * (0.04 + 0.20 * vein);
+
+        // Rock that has been chewed on is paler, rawer and lit from inside:
+        // a bump that is about to break off says so before it goes.
+        float raw = max(scar, chewed * 0.65);
+        vec3 rock_albedo = stone * (0.55 + 0.70 * grain);
+        rock_albedo = mix(rock_albedo, tint * 0.55, 0.18 + 0.50 * vein);
+        rock_albedo = mix(rock_albedo, rock_albedo * 0.55 + vec3(0.38, 0.32, 0.26), raw * 0.70);
+        vec3 rock_emissive = tint * (0.10 + 1.55 * vein);
+        rock_emissive += tint * scar * (0.55 + 2.4 * vein);
+        rock_emissive += tint * chewed * (0.10 + 1.6 * vein);
+        rock_emissive += tint * pow(1.0 - ndv, 2.4) * (0.22 + 0.65 * vein);
+
+        albedo = mix(core_albedo, rock_albedo, bump);
+        emissive += mix(core_emissive, rock_emissive, bump);
+        spec_pow = mix(28.0, 14.0, bump);
+        spec_amt = mix(0.16, 0.05 + 0.22 * raw + 0.10 * vein, bump);
     } else if (mat == MAT_CHUNK) {
         vec4 ch = chunks[ch_idx];
         float ore = chunk_fx[ch_idx].x;

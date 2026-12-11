@@ -25,3 +25,5 @@ Compile (Join-Path $Here "../scene.glsl") "scene_ref.frag.spv" @("-S", "frag")
 Compile (Join-Path $Here "scene_ref.vert") "scene_ref.vert.spv"
 Compile (Join-Path $Here "hud.vert") "hud.vert.spv"
 Compile (Join-Path $Here "hud.frag") "hud.frag.spv"
+# The tower bake: a compute shader that writes the 3D texture the scene marches.
+Compile (Join-Path $Here "tower_bake.comp") "tower_bake.comp.spv"
