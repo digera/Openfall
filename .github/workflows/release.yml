@@ -56,7 +56,10 @@ jobs:
 
   linux:
     needs: meta
-    runs-on: ubuntu-latest
+    # Pinned rather than ubuntu-latest: the client ships the libSDL3 built here,
+    # and it needs at least this runner's glibc (2.39), so a newer runner would
+    # lock out older desktops.
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
