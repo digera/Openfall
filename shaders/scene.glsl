@@ -1,33 +1,6 @@
-@header package main
-@header import sg "sokol:gfx"
-
-@ctype vec3 vec3
-@ctype vec4 vec4
-
-@vs vs
-layout(binding=0) uniform vs_params {
-    vec3 cam_pos;
-    float half_w;
-    vec3 cam_right;
-    float half_h;
-    vec3 cam_up;
-    float _pad0;
-    vec3 cam_forward;
-    float _pad1;
-};
-
-in vec2 position;
-out vec3 ray_origin;
-out vec3 ray_dir;
-
-void main() {
-    gl_Position = vec4(position, 0.0, 1.0);
-    ray_origin = cam_pos;
-    ray_dir = cam_forward + cam_right * (position.x * half_w) + cam_up * (position.y * half_h);
-}
-@end
-
-@fs fs
+#version 450
+// The scene: one fullscreen fragment shader that ray-traces everything.
+// shaders/vk/scene_ref.vert feeds it ray_origin and ray_dir.
 // Analytic ray tracer for the Nexus Arena greybox.
 // World = union of yaw-rotated boxes (walkable) minus solid cover boxes.
 layout(binding=1) uniform fs_params {
@@ -2363,6 +2336,3 @@ void main() {
     }
     frag_color = vec4(clamp(color, 0.0, 1.0), 1.0);
 }
-@end
-
-@program scene vs fs

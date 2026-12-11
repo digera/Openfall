@@ -18,7 +18,7 @@ The vision evolves toward a larger open world. Spitball ideas.
 
 ## We're not excited for / please don't:
 
-- **Engine rewrites or "port to X."** Openfall is an Odin project using Sokol. Proposals to rewrite it in another language or engine will be closed.
+- **Engine rewrites or "port to X."** Openfall is an Odin project on SDL3 and Vulkan. Proposals to rewrite it in another language or engine will be closed.
 
 - **Large binary asset drops that bypass the code pipeline.** If you have meshes or textures, consider how they could be generated or represented procedurally instead.
 

@@ -8,13 +8,13 @@
 #   GLSLANG       glslangValidator (default: on PATH)
 #
 # Needs SDL 3.4 (libSDL3) at build and run time, and a Vulkan driver at run
-# time. Output: bin/nexus_client_vk
+# time. Output: bin/nexus_client
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ODIN_BIN="${ODIN_ROOT:?set ODIN_ROOT to the Odin installation}/odin"
 SRC="$ROOT/src"
-OUT="$ROOT/bin/nexus_client_vk"
+OUT="$ROOT/bin/nexus_client"
 STAGE="$ROOT/bin/vk_client_src"
 
 command -v "${GLSLANG:-glslangValidator}" >/dev/null || {

@@ -18,21 +18,20 @@ Set `GLSLANG` to the shader compiler executable, or install the Vulkan SDK / put
 `glslangValidator` on PATH. The Windows scripts also read saved user values for
 `ODIN_ROOT` and `GLSLANG`, so a terminal opened before installation still works.
 SDL3.dll is copied from Odin's vendor directory beside the client automatically.
-**Sokol is not required for the default build or movement tests.**
 
 ## Build
 
 ```powershell
-.\build.ps1                 # server + Vulkan client
+.\build.ps1                 # server + client
 .\build.ps1 -Target server
-.\build.ps1 -Target client_vk
+.\build.ps1 -Target client
 .\build.ps1 -Release
 ```
 
 Output:
 
 - `bin\nexus_server.exe` (Windows dedicated server)
-- `bin\nexus_client_vk.exe` and `bin\SDL3.dll`
+- `bin\nexus_client.exe` and `bin\SDL3.dll`
 
 ### Source layout
 
@@ -41,18 +40,17 @@ Every target is one Odin package built from the shared game code in `src/*.odin`
 | Target | Folders on top of `src/` |
 |---|---|
 | Server | `src/server` |
-| Legacy Sokol client | `src/client`, `src/client/sokol` |
-| Vulkan client | `src/client`, `src/client/vk` |
+| Client | `src/client`, `src/client/vk` |
 | Headless test client | `src/test_client` |
 
-`src/client` is the client's game side and talks to the window only through the `platform_*` procedures. It also decides everything that is drawn: `render_scene.odin` places the camera and packs every object into a `Render_Scene`, `robe_cloth.odin` and `camera_fx.odin` animate the robes and the view, and `hud.odin` lays out the HUD on a character grid. `src/client/sokol` is the Sokol backend: it implements the platform procedures, uploads the `Render_Scene` to the ray-tracing shader, and draws the HUD's text. `src/client/vk` is the SDL3 + Vulkan backend that replaces it (see [Vulkan client](#vulkan-client)). `src/persistence` is unwired scaffolding that no target builds yet.
+`src/client` is the client's game side and talks to the window only through the `platform_*` procedures. It also decides everything that is drawn: `render_scene.odin` places the camera and packs every object into a `Render_Scene`, `robe_cloth.odin` and `camera_fx.odin` animate the robes and the view, and `hud.odin` lays out the HUD on a character grid. `src/client/vk` is the SDL3 + Vulkan backend: it implements the platform procedures, uploads the `Render_Scene` to the ray-tracing shader, and draws the HUD's text (see [Vulkan client](#vulkan-client)). `src/persistence` is unwired scaffolding that no target builds yet.
 
 ## Playtest
 
 The graphical client defaults to `primord.io:27015`. Launch it after the dedicated server is up on that host:
 
 ```powershell
-.\bin\nexus_client_vk.exe
+.\bin\nexus_client.exe
 ```
 
 Local dedicated server (this machine):
@@ -60,7 +58,7 @@ Local dedicated server (this machine):
 ```powershell
 .\bin\nexus_server.exe
 $env:SERVER_IP = "127.0.0.1"
-.\bin\nexus_client_vk.exe
+.\bin\nexus_client.exe
 ```
 
 On connect the client shows a team-select screen with live player counts and a name field. Type a name of up to sixteen characters and press `Enter` to finish it, then `1` / `2` / `3` to join Ember / Tide / Verdant. The field has to be finished before the number keys mean teams rather than letters, and leaving it blank gets you a `Player-NN`. You cannot join the team that currently has strictly the most players.
@@ -234,7 +232,7 @@ The snapshot and roster byte budgets are `#assert`ed against `MAX_PACKET_SIZE` f
 
 ## Rendering
 
-The client is a single fullscreen fragment shader (`shaders/scene.glsl`) that ray-traces the whole scene analytically: boxes for the arena, quadrics for everything else. There is no mesh pipeline. The default Windows build compiles its fragment stage to Vulkan SPIR-V. The optional legacy Sokol build regenerates `src/client/sokol/scene.odin` when the shader is newer.
+The client is a single fullscreen fragment shader (`shaders/scene.glsl`) that ray-traces the whole scene analytically: boxes for the arena, quadrics for everything else. There is no mesh pipeline. The build compiles it to Vulkan SPIR-V with glslang.
 
 Other players are wisps: a hooded robe with nothing inside it but light, and three motes orbiting it. The hood is an ellipsoid leaned back so its peak droops behind, with an opening cut toward the front; through it is the dark lining and a face - two eyes and a smile - drawn as light on a disc, which is also where the wisp's light comes from. The body is two stacked open cones, shoulder to waist to hem, with an elliptical cross-section and pleats that displace the surface so the silhouette scallops. The cloth is simulated on the CPU per entity (`robe_simulate`, ported from the cloak in [blendi/oil-paint](https://patch.gg/blendi/oil-paint)): a tube of 10 x 6 points sewn to the shoulder ring and held together by threads that pull when stretched and barely push when slack, stepped at a fixed 120 Hz with Verlet integration. Gravity hangs it, the air it moves through drags it back and sends ripples down it that grow toward the hem, rubbing against the body settles a swing in one overshoot, a core of light keeps the front from swinging through the back, and the floor stops the hem. Travel lifts the hem out behind, a stop swings it forward past the body, a turn wrings it, and a Blink carries it along unchanged. Each step takes the shoulders where they were at that step's moment, so the result does not depend on the frame rate. The shader is handed the centres of the cloth's waist and hem rows, kept inside its bounding sphere, and how far the hem has been wrung round; it draws the surface through those two rings with two ray-cone intersections per wisp refined onto the pleats by two Newton steps, twists the pleats between the body's yaw and a lagging hem yaw, runs ripples down them, flutters the hem edge with a travelling wave that speeds up with the wearer, and stitches team-coloured trim along the hem and the hood's rim. It is all analytic - no marching - and only evaluated for rays that pass the wisp's bounding sphere.
 
@@ -242,28 +240,18 @@ A wisp that is killed swells where it fell, as though the light inside were fill
 
 ## Vulkan client
 
-The Vulkan client (`src/client/vk`) is the default Windows renderer, on the way to standalone VR (OpenXR on Steam Frame and Quest). SDL3 owns the window and input; the renderer is Vulkan 1.1 with classic render passes, which is what mobile drivers support best and what multiview and fragment-density-map foveation attach to. For now it draws the scene with the same ray-tracing shader as the Sokol client (the fragment stage of `shaders/scene.glsl`, compiled to SPIR-V unchanged), so it plays and looks the same, and it times every frame on the GPU with timestamp queries: the HUD's top line and the `[Perf]` log show `gpu … ms`. The analytic renderer replaces that pass next and is measured against it.
+The Vulkan client (`src/client/vk`) is the only renderer, on the way to standalone VR (OpenXR on Steam Frame and Quest). SDL3 owns the window and input; the renderer is Vulkan 1.1 with classic render passes, which is what mobile drivers support best and what multiview and fragment-density-map foveation attach to. For now it draws the scene with the reference ray-tracing shader (`shaders/scene.glsl`), and it times every frame on the GPU with timestamp queries: the HUD's top line and the `[Perf]` log show `gpu … ms`. The analytic renderer replaces that pass next and is measured against it.
 
 It needs SDL 3.4 (`libSDL3`), a Vulkan driver, and `glslangValidator` to build (`apt install glslang-tools`, or the Vulkan SDK on Windows). Debug builds turn on the Khronos validation layer when it is installed.
 
 ```bash
-./build_vk_client.sh                    # bin/nexus_client_vk
-SERVER_IP=127.0.0.1 ./bin/nexus_client_vk
+./build_vk_client.sh                    # bin/nexus_client
+SERVER_IP=127.0.0.1 ./bin/nexus_client
 ```
 
 ```powershell
-.\build.ps1 -Target client_vk            # bin\nexus_client_vk.exe, with SDL3.dll beside it
+.\build.ps1 -Target client               # bin\nexus_client.exe, with SDL3.dll beside it
 ```
-
-### Optional legacy Sokol backend
-
-`build.ps1 -Target client` builds `bin/nexus_client.exe` using Sokol/D3D11.
-Only this legacy target needs `third_party/sokol-odin` and `sokol-shdc` on PATH
-(or `SOKOL_SHDC` set to its executable). Build its C libraries with
-`third_party/build_sokol_d3d11.cmd` from an x64 VS prompt.
-`check.ps1 -LegacySokol` adds this backend to the default checks.
-The existing deployment script below still publishes this legacy client; local
-movement development uses Vulkan and does not require that deployment path.
 
 ## Linux
 
@@ -271,7 +259,7 @@ movement development uses Vulkan and does not require that deployment path.
 ./check.sh                           # type-check every target
 ODIN_TARGET=linux_arm64 ./check.sh   # ...for 64-bit ARM
 ./build.sh server
-./build_graphical_client.sh
+./build_vk_client.sh
 ./bin/nexus_server
 ./bin/nexus_client
 ```
@@ -295,7 +283,7 @@ Test harnesses are in `tests/`. Run them from the repo root:
 Builds both binaries locally, uploads one archive, then on the VPS installs the Linux dedicated server and publishes the Windows client for download. The VPS does not compile.
 
 - **Linux server** via WSL → `/opt/nexus-arena/nexus_server` + systemd
-- **Windows client** via `build.ps1 -Target client -Release` → `/downloads/nexus_client.exe` (under the site document root when present)
+- **Windows client** via `build.ps1 -Target client -Release` → `/downloads/nexus_client.exe` (under the site document root when present). The client needs `SDL3.dll` in the same folder, so the download has to carry it too.
 
 Needs WSL with `gcc` or `clang` for the server build.
 
