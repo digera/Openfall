@@ -23,8 +23,8 @@ concurrency:
 
 env:
   ODIN_RELEASE: dev-2026-07
-  SOKOL_ODIN_SHA: 132fa9d26acf98cf6358a61e8baadf985196ab42
-  SOKOL_SHDC_SHA: 11d0cf678105d614d675e6d9bd2aaf3eeff12f8c
+  GLSLANG_RELEASE: 16.7.0
+  SDL3_RELEASE: 3.4.22
 
 jobs:
   meta:
@@ -64,10 +64,14 @@ jobs:
       - name: Install system packages
         run: |
           sudo apt-get update
+          # SDL3 is built from source below; these are its X11 and Wayland
+          # headers. It loads the libraries themselves at run time.
           sudo apt-get install -y --no-install-recommends \
-            build-essential clang \
-            libgl1-mesa-dev libglu1-mesa-dev mesa-common-dev \
-            xorg-dev libasound2-dev
+            build-essential clang cmake ninja-build patchelf \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev \
+            libxi-dev libxss-dev libxtst-dev libxkbcommon-dev \
+            libwayland-dev wayland-protocols libdecor-0-dev \
+            libegl1-mesa-dev libdrm-dev libgbm-dev libudev-dev libdbus-1-dev
 
       - name: Build Linux client and server
         shell: bash
@@ -80,10 +84,8 @@ jobs:
           ROOT=$(ci_root)
           export ROOT
           install_odin
-          install_shdc
-          clone_sokol
-          chmod +x "$SOKOL/build_clibs_linux.sh"
-          ( cd "$SOKOL" && ./build_clibs_linux.sh )
+          install_glslang
+          build_sdl3
           bash .github/scripts/release-build.sh both
 
       - uses: actions/upload-artifact@v5
@@ -103,7 +105,7 @@ jobs:
         with:
           arch: x64
 
-      - name: Install Odin, sokol-shdc, and sokol-odin
+      - name: Install Odin and glslang
         shell: bash
         run: |
           set -euo pipefail
@@ -112,23 +114,15 @@ jobs:
           ROOT=$(ci_root)
           export ROOT
           install_odin
-          install_shdc
-          clone_sokol
+          install_glslang
           {
             echo "ODIN_BIN<<EOF"
             echo "$ODIN_BIN"
             echo "EOF"
-            echo "SHDC<<EOF"
-            echo "$SHDC"
-            echo "EOF"
-            echo "SOKOL<<EOF"
-            echo "$SOKOL"
+            echo "GLSLANG<<EOF"
+            echo "$GLSLANG"
             echo "EOF"
           } >> "$GITHUB_ENV"
-
-      - name: Build Sokol D3D11 libraries
-        shell: cmd
-        run: .github\scripts\build_sokol_d3d11_release.cmd
 
       - name: Build Windows client and server
         shell: bash
@@ -177,16 +171,16 @@ jobs:
           Openfall ${VERSION}
 
           Windows x64
-          - openfall-${VERSION}-windows-amd64-client.zip — nexus_client.exe
+          - openfall-${VERSION}-windows-amd64-client.zip — nexus_client.exe and SDL3.dll
           - openfall-${VERSION}-windows-amd64-server.zip — nexus_server.exe
 
           Linux x64
-          - openfall-${VERSION}-linux-amd64-client.tar.gz — nexus_client
+          - openfall-${VERSION}-linux-amd64-client.tar.gz — nexus_client and libSDL3.so.0
           - openfall-${VERSION}-linux-amd64-server.tar.gz — nexus_server
 
           The client connects to primord.io:27015. Point it at another host with SERVER_IP. NEXUS_PORT changes the port on both (default 27015).
 
-          The Linux client needs a desktop session with OpenGL, X11, and ALSA. If Windows reports a missing VCRUNTIME140.dll, install the Microsoft Visual C++ 2015-2022 redistributable.
+          The client renders with Vulkan, so it needs a GPU driver with Vulkan 1.1 (any current NVIDIA, AMD or Intel driver). Keep the SDL3 library in the same folder as the client. The Linux client needs an X11 or Wayland desktop session. If Windows reports a missing VCRUNTIME140.dll, install the Microsoft Visual C++ 2015-2022 redistributable.
 
           Each archive includes the MIT license.
           EOF
