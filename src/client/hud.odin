@@ -460,6 +460,7 @@ hud_playing :: proc(gc: ^Game_Client, cols, rows: f32) {
 	// --- Hotbar (bottom center) ------------------------------------------------
 	slot_w: f32 = 14
 	start := cols * 0.5 - slot_w * f32(HOTBAR_SLOTS) * 0.5
+	_, have_strike_target := client_world_strike_target(world)
 	for i in 0..<HOTBAR_SLOTS {
 		spell := HOTBAR[i]
 		col := start + f32(i) * slot_w
@@ -522,6 +523,10 @@ hud_playing :: proc(gc: ^Game_Client, cols, rows: f32) {
 		} else if !ready {
 			hud_color3f(0.45, 0.55, 0.85)
 			hud_printf("need %.0f mp", def.mana_cost)
+		} else if def.payload == .Strike && !have_strike_target {
+			// Affordable and off cooldown, but nobody under the crosshair.
+			hud_color3f(0.6, 0.6, 0.65)
+			hud_puts("no target")
 		} else {
 			hud_color3f(0.5, 0.75, 0.55)
 			hud_puts("==========")
