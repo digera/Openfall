@@ -4,7 +4,6 @@
     "enable_hover": true,
     "enable_snippets": true,
     "collections": [
-        {"name": "sokol", "path": "third_party/sokol-odin/sokol"},
         {"name": "game", "path": "."}
     ]
 }

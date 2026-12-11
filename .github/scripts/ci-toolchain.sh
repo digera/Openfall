@@ -1,5 +1,6 @@
 # Toolchain setup for the release workflow.
-# Sourced from bash. Expects ODIN_RELEASE, SOKOL_ODIN_SHA, and SOKOL_SHDC_SHA.
+# Sourced from bash. Expects ODIN_RELEASE and GLSLANG_RELEASE, plus
+# SDL3_RELEASE for build_sdl3 on Linux.
 
 ci_root() {
 	local here
@@ -64,37 +65,62 @@ install_odin() {
 	"$ODIN_BIN" version
 }
 
-install_shdc() {
-	local tools
-	tools="$(ci_tools_dir)/shdc"
-	local os name url
+install_glslang() {
+	local tools os asset
 	os=$(ci_os)
-	mkdir -p "$tools"
+	tools="$(ci_tools_dir)/glslang"
+	mkdir -p "$tools/unpack"
 	if [ "$os" = linux ]; then
-		name="sokol-shdc"
-		url="https://raw.githubusercontent.com/floooh/sokol-tools-bin/${SOKOL_SHDC_SHA}/bin/linux/sokol-shdc"
+		asset="glslang-${GLSLANG_RELEASE}-linux-x86_64-release.tar.gz"
 	else
-		name="sokol-shdc.exe"
-		url="https://raw.githubusercontent.com/floooh/sokol-tools-bin/${SOKOL_SHDC_SHA}/bin/win32/sokol-shdc.exe"
+		asset="glslang-${GLSLANG_RELEASE}-windows-x86_64-release.zip"
 	fi
-	echo ">> Downloading sokol-shdc"
-	curl -fL --retry 3 --retry-delay 2 "$url" -o "$tools/$name"
-	chmod +x "$tools/$name" 2>/dev/null || true
-	if head -c 80 "$tools/$name" | grep -q "git-lfs"; then
-		echo "sokol-shdc download is a git-lfs pointer" >&2
+	echo ">> Downloading glslang ${GLSLANG_RELEASE}"
+	curl -fL --retry 3 --retry-delay 2 \
+		"https://github.com/KhronosGroup/glslang/releases/download/${GLSLANG_RELEASE}/${asset}" \
+		-o "$tools/glslang-pkg"
+	if [ "$os" = windows ]; then
+		local win_tar
+		win_tar="$(cygpath -u "${SYSTEMROOT:-C:/Windows}")/System32/tar.exe"
+		"$win_tar" -xf "$(cygpath -w "$tools/glslang-pkg")" -C "$(cygpath -w "$tools/unpack")"
+	else
+		tar -xzf "$tools/glslang-pkg" -C "$tools/unpack"
+	fi
+	# Newer packages name the compiler glslang; older ones glslangValidator.
+	GLSLANG=$(find "$tools/unpack" -type f \( -name glslangValidator -o -name glslangValidator.exe \) -print -quit)
+	if [ -z "$GLSLANG" ]; then
+		GLSLANG=$(find "$tools/unpack" -type f \( -name glslang -o -name glslang.exe \) -print -quit)
+	fi
+	if [ -z "$GLSLANG" ]; then
+		echo "glslang package did not contain a compiler" >&2
 		return 1
 	fi
-	export SHDC="$tools/$name"
+	chmod +x "$GLSLANG" 2>/dev/null || true
+	export GLSLANG
+	"$GLSLANG" --version | head -1
 }
 
-clone_sokol() {
-	local dest="$ROOT/third_party/sokol-odin"
-	rm -rf "$dest"
-	mkdir -p "$ROOT/third_party"
-	echo ">> Cloning sokol-odin ${SOKOL_ODIN_SHA}"
-	git init "$dest"
-	git -C "$dest" remote add origin https://github.com/floooh/sokol-odin.git
-	git -C "$dest" fetch --depth 1 origin "$SOKOL_ODIN_SHA"
-	git -C "$dest" checkout --detach FETCH_HEAD
-	export SOKOL="$dest/sokol"
+# Linux runners have no SDL3 package, so build the shared library from a
+# pinned release. The client links against it and ships libSDL3.so.0 beside
+# itself. SDL loads X11, Wayland and Vulkan at run time, so the headers below
+# are only needed here.
+build_sdl3() {
+	local tools src
+	tools="$(ci_tools_dir)/sdl3"
+	src="$tools/SDL3-${SDL3_RELEASE}"
+	mkdir -p "$tools"
+	echo ">> Downloading SDL ${SDL3_RELEASE}"
+	curl -fL --retry 3 --retry-delay 2 \
+		"https://github.com/libsdl-org/SDL/releases/download/release-${SDL3_RELEASE}/SDL3-${SDL3_RELEASE}.tar.gz" \
+		-o "$tools/sdl3.tar.gz"
+	tar -xzf "$tools/sdl3.tar.gz" -C "$tools"
+	echo ">> Building SDL ${SDL3_RELEASE}"
+	cmake -S "$src" -B "$src/build" -G Ninja \
+		-DCMAKE_BUILD_TYPE=Release \
+		-DCMAKE_INSTALL_PREFIX="$tools/prefix" -DCMAKE_INSTALL_LIBDIR=lib \
+		-DSDL_SHARED=ON -DSDL_STATIC=OFF \
+		-DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF
+	cmake --build "$src/build"
+	cmake --install "$src/build"
+	export SDL3_LIB="$tools/prefix/lib"
 }

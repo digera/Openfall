@@ -4,8 +4,8 @@
 #
 #   ODIN_BIN   compiler
 #   VERSION    0.0.1.0
-#   SHDC       sokol-shdc (client)
-#   SOKOL      third_party/sokol-odin/sokol (client)
+#   GLSLANG    glslangValidator (client)
+#   SDL3_LIB   directory holding libSDL3.so.0 (Linux client)
 #
 # Usage: release-build.sh [server|client|both]
 set -euo pipefail
@@ -47,16 +47,6 @@ stage_sources() {
 	done
 }
 
-compile_shaders() {
-	: "${SHDC:?SHDC is required to build the client}"
-	echo ">> Compiling shaders"
-	"$SHDC" \
-		-i "$ROOT/shaders/scene.glsl" \
-		-o "$SRC/client/sokol/scene.odin" \
-		-l hlsl5:glsl430:metal_macos:wgsl \
-		-f sokol_odin
-}
-
 build_server() {
 	local staged="$ROOT/bin/server_src"
 	local out="$ROOT/bin/$SERVER_BIN"
@@ -71,40 +61,45 @@ build_server() {
 	pack server "$out" "$SERVER_BIN"
 }
 
+# SDL3 + Vulkan client. It needs the SDL3 shared library at run time, which
+# ships beside it: SDL3.dll from Odin's vendor folder on Windows, and on
+# Linux the libSDL3.so.0 that ci-toolchain.sh built, found through an
+# $ORIGIN rpath.
 build_client() {
-	: "${SOKOL:?SOKOL is required to build the client}"
-	local staged="$ROOT/bin/gfx_client_src"
+	: "${GLSLANG:?GLSLANG is required to build the client}"
+	local staged="$ROOT/bin/vk_client_src"
 	local out="$ROOT/bin/$CLIENT_BIN"
-	compile_shaders
+	local sdl
 	echo ">> Building graphical client"
-	stage_sources "$staged" client client/sokol
-	if [ ! -f "$staged/scene.odin" ]; then
-		echo "staged client sources missing scene.odin" >&2
-		exit 1
-	fi
-	local -a extra=()
+	stage_sources "$staged" client client/vk
+	echo ">> Compiling shaders"
+	"$ROOT/shaders/vk/compile.sh" "$staged/spv"
 	if [ "$OS" = linux ]; then
-		extra+=(-extra-linker-flags:"-lGL -lX11 -lXi -lXcursor -lasound -lpthread -lm -ldl")
-	fi
-	if [ "${#extra[@]}" -eq 0 ]; then
+		: "${SDL3_LIB:?SDL3_LIB is required to build the Linux client}"
+		sdl="$SDL3_LIB/libSDL3.so.0"
 		"$ODIN_BIN" build "$staged" -out:"$out" -o:speed \
-			-collection:sokol="$SOKOL" \
-			-collection:game="$ROOT"
-	else
-		"$ODIN_BIN" build "$staged" -out:"$out" -o:speed \
-			-collection:sokol="$SOKOL" \
 			-collection:game="$ROOT" \
-			"${extra[@]}"
+			-extra-linker-flags:"-L$SDL3_LIB"
+		# shellcheck disable=SC2016 # a literal $ORIGIN, for the dynamic loader
+		patchelf --set-rpath '$ORIGIN' "$out"
+	else
+		sdl="$(dirname "$ODIN_BIN")/vendor/sdl3/SDL3.dll"
+		"$ODIN_BIN" build "$staged" -out:"$out" -o:speed \
+			-collection:game="$ROOT"
 	fi
 	rm -rf "$staged"
-	pack client "$out" "$CLIENT_BIN"
+	pack client "$out" "$CLIENT_BIN" "$sdl"
 }
 
+# pack KIND BINARY NAME [LIBRARY...]: archive the binary as NAME with the
+# license and any shared libraries it loads from its own folder.
 pack() {
 	local kind=$1
 	local bin=$2
 	local name=$3
-	local stage archive
+	shift 3
+	local stage archive lib
+	local -a files=("$name" LICENSE)
 	if [ ! -f "$bin" ]; then
 		echo "missing binary: $bin" >&2
 		exit 1
@@ -112,6 +107,15 @@ pack() {
 	stage=$(mktemp -d)
 	cp "$bin" "$stage/$name"
 	cp "$ROOT/LICENSE" "$stage/LICENSE"
+	for lib in "$@"; do
+		if [ ! -f "$lib" ]; then
+			echo "missing library: $lib" >&2
+			exit 1
+		fi
+		# -L: libSDL3.so.0 is a symlink to the versioned file.
+		cp -L "$lib" "$stage/$(basename "$lib")"
+		files+=("$(basename "$lib")")
+	done
 	mkdir -p "$ROOT/bin/release"
 	if [ "$OS" = linux ]; then
 		chmod +x "$stage/$name"
@@ -122,7 +126,7 @@ pack() {
 			exit 1
 		fi
 		archive="$ROOT/bin/release/openfall-${VERSION}-linux-amd64-${kind}.tar.gz"
-		tar -C "$stage" -czf "$archive" "$name" LICENSE
+		tar -C "$stage" -czf "$archive" "${files[@]}"
 	else
 		archive="$ROOT/bin/release/openfall-${VERSION}-windows-amd64-${kind}.zip"
 		rm -f "$archive"
@@ -131,7 +135,7 @@ pack() {
 		local win_root win_tar
 		win_root=$(cygpath -u "${SYSTEMROOT:-C:/Windows}")
 		win_tar="$win_root/System32/tar.exe"
-		"$win_tar" -a -c -f "$(cygpath -w "$archive")" -C "$(cygpath -w "$stage")" "$name" LICENSE
+		"$win_tar" -a -c -f "$(cygpath -w "$archive")" -C "$(cygpath -w "$stage")" "${files[@]}"
 	fi
 	rm -rf "$stage"
 	echo ">> Packed $archive"
