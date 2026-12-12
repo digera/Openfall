@@ -583,7 +583,7 @@ hud_playing :: proc(gc: ^Game_Client, cols, rows: f32) {
 			if team_index(holder) < 0 {
 				hud_center_text(cols, 6, "the centre is open - the first whole tower there wins")
 			} else if holder == world.local_team {
-				hud_center_text(cols, 6, "your tower is going up - keep your waves alive and their beams off it")
+				hud_center_text(cols, 6, "your tower is going up - keep your waves alive and their picks off it")
 			} else {
 				hud_color(team_color(holder))
 				hud_center_text(cols, 6, fmt.tprintf("%s is building the centre - knock it down before it is whole", team_name(holder)))
