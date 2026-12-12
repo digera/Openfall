@@ -34,7 +34,7 @@ import "core:strconv"
 // two towers that changed this tick so cover you are standing in does not
 // wait on the HUD packet.
 
-PROTOCOL_VERSION :: u8(26)  // Tower bumps collide at their eroded radius; the centre is one team's at a time
+PROTOCOL_VERSION :: u8(27)  // Towers are mined with the pickaxe, not spells; entity flags carry the swing
 MAX_PACKET_SIZE  :: 1400
 
 Packet_Type :: enum u8 {
@@ -130,6 +130,10 @@ Snapshot_Entity :: struct {
 	// charge for as long as it is lit.
 	channel_spell: Spell_ID,
 	channel_frac:  f32,
+
+	// Mid-swing with the pickaxe. Everyone else runs their own stroke clock
+	// from the edge this makes, so one bit is the whole animation.
+	mining: bool,
 
 	// Ore carry: per-kind amounts. On the wire each kind is one u8 scaled by
 	// CARRY_WIRE_SCALE, not a float: four bytes, not sixteen.
@@ -896,6 +900,7 @@ serialize_server_snapshot :: proc(packet: ^Server_Snapshot_Packet, buffer: []u8)
 		if e.sprint_active { flags |= 8 }
 		if e.crouched      { flags |= 16 }
 		if e.sliding       { flags |= 32 }
+		if e.mining        { flags |= 64 }
 		bw_u8(&w, flags)
 		bw_u16(&w, quant_u16(e.health, 1))
 		bw_u16(&w, quant_u16(e.mana, 1))
@@ -1045,6 +1050,7 @@ deserialize_server_snapshot :: proc(buffer: []u8) -> (packet: Server_Snapshot_Pa
 		e.sprint_active = flags & 8 != 0
 		e.crouched = flags & 16 != 0
 		e.sliding = flags & 32 != 0
+		e.mining = flags & 64 != 0
 		e.health = f32(br_u16(&r))
 		e.mana = f32(br_u16(&r))
 		e.stamina = f32(br_u16(&r)) / STAMINA_WIRE_SCALE

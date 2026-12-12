@@ -13,9 +13,9 @@ purpose.
   correctly.
 
 The rule that ties them together: a bump's size is a function of its HP, the
-same function on both sides (`tower_node_radius`). Blast a bump and it
-shrinks, on the server's ray and on your screen, from the first tick of the
-beam. Kill it and it is gone from both.
+same function on both sides (`tower_node_radius`). Strike a bump and it
+shrinks, on the server's ray and on your screen, from the first strike. Kill
+it and it is gone from both.
 
 ## What a tower is
 
@@ -32,7 +32,7 @@ beam. Kill it and it is gone from both.
   HP is still something you can see and hit.
 - **Core.** A thin cylinder, radius 0.55 m, that only exists as a last stand
   once `TOWER_CORE_EXPOSE_LIVE` (2) or fewer bumps remain. While the shell
-  is up there is no core to swallow beams. Derived, not synced.
+  is up there is no core to catch the pick. Derived, not synced.
 
 Hits address the `Node_ID` found at the impact point: the bump whose
 (eroded) surface is nearest. After a bite, live nodes re-sort by
@@ -68,32 +68,60 @@ screen and that was 25 to 50 ms of GPU a frame. Now:
 `Tower.shown` is the one client-only softener: each slot's drawn radius
 eases toward what its HP says, so a bump laid by a wave swells in and a
 killed one is gone in a blink rather than between two frames. Erosion from
-a beam tracks within a frame or two.
+a strike tracks within a frame or two.
 
 Measured at 1920x1080 on the A770 with vsync off: 1.2 to 1.5 ms of GPU a
 frame in every view, towers on screen or not. The old path was 26 ms at
 2.6 m from the golden tower and 48 ms at its foot looking up.
 
-## Damage
+## Mining: the pickaxe
 
-Beams and blasts raycast analytically (sphere per live node, cylinder for the
-core). Splash collects overlapping nodes first, then applies damage by array
-index, then re-sorts. Each node has the same HP as a fodder
-(`NODE_HP` = `MINION_FODDER_HP`). Thunderbolt bites at combat DPS on the
-mining cadence; projectiles stamp their combat damage. Fractional HP counts:
-a chip must dirty the wire and stamp a scar, not truncate to zero.
+Spells do not touch towers. Rock comes off with the pickaxe
+(`src/pickaxe.odin`, ticked by `mining_pick_tick` in `src/mining.odin`):
+
+- **It swings by itself.** Look at rock you may mine, within
+  `PICK_REACH_M` (2.6 m) of your eye, and a pick of light comes out of your
+  hand orb and swings every `PICK_PERIOD` (0.55 s) for as long as the rock
+  stays under the crosshair. There is no button.
+- **Spells put it away.** Winding, holding or firing any spell stops the
+  swing at once, and it waits `PICK_CAST_QUIET_S` (0.45 s) after the cast
+  before it comes back out. Mining is something you stand at the rock and
+  commit to, with your spells down.
+- **The slam is the strike.** Damage lands at `PICK_SLAM_END` of the stroke,
+  on the bump under the crosshair at that moment, found by `Node_ID`
+  (`tower_strike`) so a re-sort cannot move it and neighbours are not
+  touched. A swing that started on rock finishes even if you look away; the
+  head then lands on nothing.
+- **Bodies shield the rock.** A hostile player or minion between your eye
+  and the face blocks the strike, so a wave that walks in to defend a tower
+  does defend it.
+
+Each strike is `PICK_DAMAGE` (28) before toughness: two strikes kill a lane
+bump (`NODE_HP` = `MINION_FODDER_HP` = 55), about nine a gold one
+(toughness 4.5). Fractional HP counts: a chip must dirty the wire and stamp
+a scar, not truncate to zero. A strike on the last-stand core (node 0)
+snaps onto the nearest live bump.
+
+The client runs the same stroke clock to draw the swing. Your own is
+predicted: the client has the same towers, your view and what you are
+casting, so the pick comes out the frame the rock is in reach. Everyone
+else's comes from one bit in the entity snapshot (`mining`, flag 64); the
+client starts the stroke on its rising edge and runs it at the shared period.
+The swing's shape (raise, a cubic slam, the settle, the lunge that carries
+the head out to the rock) is Yearning's.
+
+Bots walk in to the face (`BOT_PICK_STAND_M` off the tower's outer radius)
+and look at the nearest live bump, favouring low ones; with nobody to fight
+they cast nothing and the pick does the work.
 
 **Ore payout is 1:1 with node death.** One node killed yields one ore chunk
 carrying that node's full ore (8 team / 18 gold). Chips shrink the bump and
-scar its face for immediate feedback, but do not pay ore. Splash that kills
-N nodes emits N chunks. Gold toughness still divides incoming amount.
+scar its face for immediate feedback, but do not pay ore. Gold toughness
+still divides incoming amount.
 
 You cannot mine your own rock: your lane towers, or the centre while your
 team holds it (`tower_mineable_by`). A bump a team laid on the centre pays
 that team's ore, not gold.
-
-A projectile that stops a hair short of the surface snaps to the nearest live
-node inside a short fallback, so side hits and core grazes still carve.
 
 ## Collapse
 
@@ -168,7 +196,7 @@ every team wants its own tower on.
   (`tower_hop`). Only what is left over once the stump is bare goes into its
   own team's tower. If Verdant has two bumps up, Ember has to take those two
   down before its first red one appears.
-- **Players do the same with a beam.** Rivals can mine the holder's bumps
+- **Players do the same with a pick.** Rivals can mine the holder's bumps
   for the holder's ore. The holder cannot mine its own.
 - **Win.** The first team whose tower stands whole (every bump live,
   `CENTRE_CLAIM_FRAC` = 1) takes the round. Chips do not delay it. There is
@@ -219,7 +247,7 @@ shared ore vocabulary and placement constants.
 ## Why not a server-side density grid
 
 A voxel grid as the authority (carve cells, sync dirty bricks) would let a
-beam dig an arbitrary hole. It would also put seven volumes on the wire and
+pick dig an arbitrary hole. It would also put seven volumes on the wire and
 in client prediction, and give minions, bots, the win condition and the
 collapse rule nothing as simple as "how many bumps are up" to reason about.
 Bumps that shrink give the feel of digging at 32 bytes a tower. If free-form

@@ -240,6 +240,7 @@ tower_world_init :: proc(world: ^Tower_World) {
 	when WALLRUN_GEOMETRY_DEMO==6 { wallrun_ore_course_init(world) }
 	g_towers = world
 	tower_selftest()
+	pick_selftest()
 	fmt.printf("[Tower] %d shield-node towers (gold %d, near %d, far %d)\n",
 		MAX_PYLONS, TOWER_NODES_GOLD, TOWER_NODES_NEAR, TOWER_NODES_FAR)
 }
@@ -936,7 +937,6 @@ tower_mine :: proc(
 	}
 
 	local := tower_to_local(t, at)
-	damage := amount / max(t.tough, 0.01)
 	reach := max(radius, t.node_radius * 1.15)
 	reach2 := reach * reach
 
@@ -961,8 +961,8 @@ tower_mine :: proc(
 	}
 
 	if n_hit == 0 {
-		// Projectile and beam stops sit a hair short of the surface. Snap onto
-		// the nearest live node so a core graze or a near miss still bites.
+		// A strike on the last-stand core, or one that lands a hair short of
+		// the surface, snaps onto the nearest live node so it still bites.
 		fallback2 := (reach + t.node_radius) * (reach + t.node_radius)
 		best_i := -1
 		best_d2 := fallback2
@@ -990,6 +990,43 @@ tower_mine :: proc(
 	if n_hit == 0 {
 		return 0, false
 	}
+	return tower_damage_nodes(world, t, hit_idx[:n_hit], at, amount, miner)
+}
+
+// One pick strike: the bump the swing hit and nothing beside it, found by its
+// `Node_ID` so a re-sort between aim and impact cannot move it. Node 0 is the
+// last-stand core (or rock that died under the swing); that falls back to the
+// nearest live bump, the way a graze always has.
+tower_strike :: proc(
+	world:   ^Tower_World,
+	id:      Pylon_ID,
+	node_id: Node_ID,
+	at:      vec3,
+	amount:  f32,
+	miner:   Entity_ID,
+	team:    Team_ID,
+) -> (ore: f32, ok: bool) {
+	t := tower_get(world, id)
+	if t == nil || t.live_count == 0 || !tower_mineable_by(t, team) {
+		return 0, false
+	}
+	if node_id != 0 {
+		for idx in 0 ..< t.max_count {
+			if t.nodes[idx].alive && t.nodes[idx].id == node_id {
+				hit := [1]int{idx}
+				return tower_damage_nodes(world, t, hit[:], at, amount, miner)
+			}
+		}
+	}
+	return tower_mine(world, id, at, MINE_BITE_MIN_R, amount, miner, team)
+}
+
+// Take `amount` (before toughness) off each of `hit_idx`, pay ore for the
+// kills, scar the face at `at`.
+@(private = "file")
+tower_damage_nodes :: proc(world: ^Tower_World, t: ^Tower, hit_idx: []int, at: vec3, amount: f32, miner: Entity_ID) -> (ore: f32, ok: bool) {
+	local := tower_to_local(t, at)
+	damage := amount / max(t.tough, 0.01)
 
 	// Read before the kills: the last bump of a team's centre tower still
 	// pays that team's ore, not the gold the bare stump reverts to.
@@ -999,8 +1036,7 @@ tower_mine :: proc(
 	removed: f32 = 0
 	killed := 0
 	hit_n := vec3{0, 0, 1}
-	for i in 0 ..< n_hit {
-		idx := hit_idx[i]
+	for idx in hit_idx {
 		if idx < 0 || idx >= t.max_count {
 			continue
 		}
@@ -1614,6 +1650,110 @@ tower_world_tick :: proc(world: ^Tower_World, chunks: ^Ore_Chunk_World, dt: f32)
 
 @(private = "file")
 tower_selftest_ran: bool
+
+// The pickaxe against a real lane tower: the cadence, a spell putting it
+// away, and a strike taking exactly the bump it was aimed at.
+pick_selftest :: proc() {
+	@(static) ran: bool
+	if ran {
+		return
+	}
+	ran = true
+
+	// The stroke clock: one slam per period while the rock stays in front.
+	p: Pick_State
+	assert(!pick_swinging(p), "a zero pick is at rest")
+	dt := f32(1.0 / 60.0)
+	slams := 0
+	for _ in 0 ..< 600 {
+		if pick_step(&p, dt, true, false) {
+			slams += 1
+		}
+	}
+	span := f32(10.0)
+	want := int(span / PICK_PERIOD)
+	assert(slams >= want - 1 && slams <= want + 1, "the pick slams once a period")
+	assert(pick_swinging(p), "still swinging at rock")
+
+	// A spell puts it away at once and keeps it away for the quiet.
+	assert(!pick_step(&p, dt, true, true), "no slam while casting")
+	assert(!pick_swinging(p), "casting puts the pick away")
+	quiet_ticks := 0
+	for !pick_step(&p, dt, true, false) && quiet_ticks < 600 {
+		quiet_ticks += 1
+	}
+	assert(f32(quiet_ticks) * dt >= PICK_CAST_QUIET_S, "the pick waits out the quiet after a cast")
+
+	// A swing that loses the rock finishes and stops.
+	pick_reset(&p)
+	assert(!pick_step(&p, dt, false, false), "no rock, no swing")
+	assert(!pick_swinging(p), "a pick does not start on nothing")
+	_ = pick_step(&p, dt, true, false)
+	steps := 0
+	for pick_swinging(p) && steps < 600 {
+		_ = pick_step(&p, dt, false, false)
+		steps += 1
+	}
+	assert(!pick_swinging(p) && f32(steps) * dt <= PICK_PERIOD, "a swing that lost its rock ends with its stroke")
+
+	// A strike on one bump of a lane tower.
+	world: Tower_World
+	world.count = 1
+	t := &world.towers[0]
+	t.pylon_id = 0
+	t.base = pylon_base_position(1)
+	t.base.z = WORLD_FLOOR_Z
+	tower_configure(t, 1)
+	tower_build_full(t)
+	assert(t.owner != .None, "pylon 1 is a lane tower")
+	miner := Team_ID.None
+	for team in TEAMS {
+		if tower_mineable_by(t, team) && team != t.owner {
+			miner = team
+			break
+		}
+	}
+	assert(miner != .None, "someone can mine a lane tower")
+	if t.owner != .None {
+		assert(!tower_mineable_by(t, t.owner), "nobody picks their own rock")
+	}
+
+	target := 0
+	centre := tower_node_world_pos(t, target)
+	away := norm_vec3(vec3{centre.x - t.base.x, centre.y - t.base.y, 0})
+	eye := centre + away * (tower_node_radius(t, target) + 1.0)
+	dir := norm_vec3(centre - eye)
+	at, dist, id, node, ok := pick_aim(&world, eye, dir, miner)
+	assert(ok && id == 0 && dist <= PICK_REACH_M, "rock a metre off the face is in reach")
+	_, _, _, _, far := pick_aim(&world, eye + away * PICK_REACH_M, dir, miner)
+	assert(!far, "rock past the reach is not")
+	if t.owner != .None {
+		_, _, _, _, own := pick_aim(&world, eye, dir, t.owner)
+		assert(!own, "the owner's pick does not come out at its own rock")
+	}
+
+	hp_before: [MAX_NODES_PER_TOWER]f32
+	for k in 0 ..< t.max_count {
+		hp_before[k] = t.nodes[k].hp
+	}
+	struck_id := node
+	_, mined := tower_strike(&world, id, node, at, PICK_DAMAGE, 1, miner)
+	assert(mined, "the strike lands")
+	changed := 0
+	for k in 0 ..< t.max_count {
+		if t.nodes[k].hp != hp_before[k] {
+			changed += 1
+			assert(t.nodes[k].id == struck_id, "the strike takes the bump it was aimed at")
+		}
+	}
+	assert(changed == 1, "one strike, one bump")
+	strikes := 1
+	for t.live_count == t.max_count && strikes < 20 {
+		_, _ = tower_strike(&world, id, struck_id, at, PICK_DAMAGE, 1, miner)
+		strikes += 1
+	}
+	assert(strikes == int(math.ceil(NODE_HP * t.tough / PICK_DAMAGE)), "a lane bump takes the strikes its HP says")
+}
 
 tower_selftest :: proc() {
 	if tower_selftest_ran {

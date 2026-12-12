@@ -89,6 +89,9 @@ Game_Client :: struct {
 	// does not live here.
 	tap_spell: Spell_ID,
 	tap_armed: bool,
+
+	// Every body's pickaxe swing, for drawing it (pick_view.odin).
+	picks: Client_Picks,
 }
 
 game_client: Game_Client
@@ -236,6 +239,7 @@ client_frame :: proc() {
 	client_audio_update(gc, dt)
 	client_world_update(&gc.client_world, dt)
 	client_update_target(gc)
+	client_picks_tick(gc, dt)
 	camera_fx_update(&gc.fx, gc, dt)
 
 	for spell in Spell_ID {

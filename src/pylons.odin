@@ -112,8 +112,7 @@ PYLON_GOLD_RADIUS :: f32(3.6)
 PYLON_TOUGHNESS_TEAM :: f32(1.0)
 PYLON_TOUGHNESS_GOLD :: f32(4.5)
 
-// Mining cadence. A held beam bites at a fixed rate rather than every tick,
-// so mining has an audible rhythm instead of melting the rock smoothly.
-MINE_BITE_HZ    :: f32(10.0)
-MINE_BITE_DT    :: 1.0 / MINE_BITE_HZ
+// A pick strike that finds no bump by identity (the last-stand core) snaps
+// onto the nearest live one inside this reach. The pick's own cadence and
+// damage live in pickaxe.odin.
 MINE_BITE_MIN_R :: f32(0.30)

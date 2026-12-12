@@ -23,6 +23,9 @@ Render_View :: struct {
 
 RENDER_MAX_WISPS :: 16
 
+// Picks drawn at once: your own and the four nearest bodies swinging one.
+RENDER_MAX_PICKS :: 5
+
 // One frame of the scene: the view, the records of everything in it, and the
 // bumps of every tower for the bake.
 Render_Scene :: struct {
@@ -81,6 +84,9 @@ Scene_Records :: struct {
 	beam_chains:     [MAX_SNAPSHOT_BEAMS * BEAM_MAX_CHAINS]vec4,
 	target_mark:     vec4,
 	pads:            [MAX_SNAPSHOT_PADS]vec4,
+	pick_a:          [RENDER_MAX_PICKS]vec4,
+	pick_b:          [RENDER_MAX_PICKS]vec4,
+	pick_c:          [RENDER_MAX_PICKS]vec4,
 }
 
 // State the scene builder carries from frame to frame.
@@ -127,6 +133,25 @@ cast_orb_pos :: proc(center: vec3, yaw: f32, aim: vec3, scale: f32) -> vec3 {
 	       camera_right(yaw) * (CAST_ORB_SIDE_M * scale) +
 	       aim * (CAST_ORB_REACH_M * scale) +
 	       vec3{0, 0, CAST_ORB_RISE_M * scale}
+}
+
+// One pick into its records: the handle from wrist to neck, the head along
+// the blade, the team's light, and how hot the head is from the slam.
+@(private = "file")
+pack_pick :: proc(scene: ^Render_Scene, n: ^int, v: ^Pick_View, eye, right, up, fwd: vec3, team: Team_ID, scale: f32) {
+	if n^ >= RENDER_MAX_PICKS || v.size < 0.01 {
+		return
+	}
+	stroke: f32 = v.arm.active ? v.arm.stroke : -1
+	size := v.size * scale
+	wrist, neck, blade := pick_pose(eye, right, up, fwd, stroke, v.hit_dist, size)
+	_, _, _, slam_k := pick_angles(stroke)
+	// The head flares when it bites rock, and only then: a whiff stays dim.
+	flare := clampf(1 - v.slam_t / 0.18, 0, 1)
+	scene.pick_a[n^] = {wrist.x, wrist.y, wrist.z, size}
+	scene.pick_b[n^] = {neck.x, neck.y, neck.z, f32(u8(team))}
+	scene.pick_c[n^] = {blade.x, blade.y, blade.z, max(slam_k * 0.35, flare)}
+	n^ += 1
 }
 
 @(private = "file")
@@ -231,6 +256,12 @@ render_scene_build_frame :: proc(scene: ^Render_Scene, sb: ^Scene_Builder, gc: ^
 		}
 		scene.hand_pos = {hand.x, hand.y, hand.z, 1.0 + gc.cast_pulse * 0.9 + charge * 0.35}
 		scene.hand_cast = {code, charge, 0, 0}
+	}
+
+	// Your own pick comes out of the hand orb, in the view you see it from.
+	npick := 0
+	if playing && dead < 0.5 && int(world.local_entity_id) > 0 && int(world.local_entity_id) < MAX_ENTITIES {
+		pack_pick(scene, &npick, &gc.picks.views[world.local_entity_id], eye, right, up, fwd, world.local_team, 1)
 	}
 
 	for i in 0..<NUM_FLOOR_BOXES {
@@ -420,6 +451,17 @@ render_scene_build_frame :: proc(scene: ^Render_Scene, sb: ^Scene_Builder, gc: ^
 				scene.wisp_cast[k] = {orb.x, orb.y, orb.z, code}
 				scene.wisp_aim[k] = {aim.x, aim.y, aim.z, clampf(remote.channel_frac, 0, 1)}
 				sb.orbs[ids[k]] = {orb.x, orb.y, orb.z, 1}
+			}
+
+			// Their pick swings in their own view, from where their eye would be
+			// on the bobbing body. Wisps are nearest first, so the picks are too.
+			if !dead {
+				pv := &gc.picks.views[ids[k]]
+				if pv.size >= 0.01 {
+					r_right, r_up, r_fwd := camera_view_basis(yaw, remote.display_state.pitch, 0)
+					r_eye := pos + vec3{0, 0, character_eye_height(remote.display_state) - height * 0.5}
+					pack_pick(scene, &npick, pv, r_eye, r_right, r_up, r_fwd, remote.team, scale)
+				}
 			}
 		}
 		// Wisps too far away to draw are not simulated either; their cloth
