@@ -4,7 +4,7 @@ Competitive first-person spell-slinger arena (Odin). Headless 60Hz server + SDL3
 
 MIT-licensed — see [LICENSE](LICENSE) and [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidelines. Design docs (minions, towers, HUD) are in `docs/`; test harnesses are in `tests/`.
 
-Three teams (Ember / Tide / Verdant) fight over seven obelisks on a three-lane map: each lane runs from a team base through a far and near objective to an open central plaza. Bring the golden centre tower down, then raise your own in its place: only one team's tower stands there at a time, and the first to finish theirs wins the round. Rounds auto-reset. By default each team has 1 bot. Humans can join up to `TEAM_SIZE` per team (currently 6), and bots stay in the match alongside them.
+Three teams (Ember / Tide / Verdant) fight over seven obelisks on a three-lane map: each lane runs from a team base through a far and near objective to an open central plaza. Bring the golden centre tower down, then raise your own in its place: only one team's tower stands there at a time, and the first to finish theirs wins the round. Towers are mined with a pickaxe, not spells: walk up to rival rock, look at it, and the pick swings on its own until you cast (see `docs/TOWERS.md`). Rounds auto-reset. By default each team has 1 bot. Humans can join up to `TEAM_SIZE` per team (currently 6), and bots stay in the match alongside them.
 
 ## Requirements (Windows)
 
@@ -108,6 +108,7 @@ $env:BOTS_PER_TEAM = "3"
 | Hold LMB | Charge the selected spell (Thunderbolt runs for as long as it is held) |
 | Release LMB | Commit the cast — it finishes charging to full power, then fires. Holding through the full wind-up still waits for the release. |
 | Hold RMB | Aim lock: draw the view onto the hostile sticky target (drains stamina faster than sprinting) |
+| Look at rock in reach | Mine: with no spell in hand, your pickaxe swings at the tower by itself |
 | Esc | Open menu (while playing) or unlock mouse (in lobby) |
 
 ### In-Game Menu
