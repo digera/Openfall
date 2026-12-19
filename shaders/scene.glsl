@@ -37,6 +37,9 @@ layout(binding=1) uniform fs_params {
     vec4 beam_chains[8];    // xyz chain target, w = 1 valid; 2 per beam
     vec4 target_mark;       // xyz sticky target centre, w = 0 none, 1 hostile, 2 friendly
     vec4 pads[4];           // Gust runes: xyz centre on the floor, w = team + life 0..1 (0 = none)
+    vec4 pick_a[5];         // pickaxes: xyz wrist (hand end of the handle), w size 0..1 (0 = none)
+    vec4 pick_b[5];         // xyz neck (where the head sits), w team
+    vec4 pick_c[5];         // xyz blade direction (unit; spike along it, butt against), w head heat 0..1
 };
 
 // Every tower's rock as signed distance, one slot per tower side by side along
@@ -54,6 +57,7 @@ const int NSOLID = 15;
 const int NPYLON = 7;
 const int NCHUNK = 8;
 const int NPAD = 4;
+const int NPICK = 5;
 
 const int MAT_NONE = 0;
 const int MAT_WALL = 1;
@@ -68,6 +72,7 @@ const int MAT_ROBE = 9;
 const int MAT_CAST_ORB = 10;
 const int MAT_CHUNK = 11;
 const int MAT_MINION = 12;
+const int MAT_PICK = 13;
 
 const vec3 MOON_DIR = normalize(vec3(0.35, -0.55, 0.75));
 
@@ -191,6 +196,70 @@ bool bounds_hit(vec3 ro, vec3 rd, vec3 c, float r, float tmax) {
     float h = b * b - cc;
     float t = -b - sqrt(max(h, 0.0));
     return h >= 0.0 && t > 0.0 && t < tmax;
+}
+
+// Ray against a capsule from pa to pb. Returns the distance, or -1 for a miss.
+// NaN-free on every path, like intersect_sphere.
+float capsule_hit(vec3 ro, vec3 rd, vec3 pa, vec3 pb, float r) {
+    vec3 ba = pb - pa;
+    vec3 oa = ro - pa;
+    float baba = dot(ba, ba);
+    float bard = dot(ba, rd);
+    float baoa = dot(ba, oa);
+    float rdoa = dot(rd, oa);
+    float oaoa = dot(oa, oa);
+    float a = max(baba - bard * bard, 1e-8);
+    float b = baba * rdoa - baoa * bard;
+    float c = baba * oaoa - baoa * baoa - r * r * baba;
+    float h = b * b - a * c;
+    if (h < 0.0) return -1.0;
+    float t = (-b - sqrt(h)) / a;
+    float y = baoa + t * bard;
+    if (y > 0.0 && y < baba) return t;
+    // The caps: a sphere at whichever end the body missed past.
+    vec3 oc = (y <= 0.0) ? oa : ro - pb;
+    float bb = dot(rd, oc);
+    float hh = bb * bb - (dot(oc, oc) - r * r);
+    return hh > 0.0 ? -bb - sqrt(hh) : -1.0;
+}
+
+vec3 capsule_normal(vec3 p, vec3 pa, vec3 pb, float r) {
+    vec3 ba = pb - pa;
+    vec3 pa_p = p - pa;
+    float h = clamp(dot(pa_p, ba) / max(dot(ba, ba), 1e-8), 0.0, 1.0);
+    return (pa_p - h * ba) / max(r, 1e-4);
+}
+
+// Pickaxes of light: a handle from the wrist to the neck, a spike out along
+// the blade and a shorter, heavier butt behind it. Everything scales with
+// the size, so a pick coming out of the hand grows from the wrist.
+// part: 0 handle, 1 head.
+bool pick_trace(vec3 ro, vec3 rd, float tmax, out float t, out vec3 n, out int idx, out float part) {
+    t = tmax;
+    n = vec3(0.0, 0.0, 1.0);
+    idx = 0;
+    part = 0.0;
+    bool hit = false;
+    for (int i = 0; i < NPICK; i++) {
+        float s = pick_a[i].w;
+        if (s < 0.01) continue;
+        vec3 wr = pick_a[i].xyz;
+        vec3 nk = pick_b[i].xyz;
+        vec3 bl = pick_c[i].xyz;
+        if (!bounds_hit(ro, rd, 0.5 * (wr + nk), 0.5 * length(nk - wr) + 0.18 * s, t)) continue;
+        vec3 tip = nk + bl * (0.14 * s);
+        vec3 butt = nk - bl * (0.06 * s);
+        float r0 = 0.011 * s;
+        float r1 = 0.010 * s;
+        float r2 = 0.017 * s;
+        float th = capsule_hit(ro, rd, wr, nk, r0);
+        if (th > 0.02 && th < t) { t = th; n = capsule_normal(ro + rd * th, wr, nk, r0); idx = i; part = 0.0; hit = true; }
+        th = capsule_hit(ro, rd, nk, tip, r1);
+        if (th > 0.02 && th < t) { t = th; n = capsule_normal(ro + rd * th, nk, tip, r1); idx = i; part = 1.0; hit = true; }
+        th = capsule_hit(ro, rd, butt, nk, r2);
+        if (th > 0.02 && th < t) { t = th; n = capsule_normal(ro + rd * th, butt, nk, r2); idx = i; part = 1.0; hit = true; }
+    }
+    return hit;
 }
 
 bool intersect_ellipsoid(vec3 ro, vec3 rd, vec3 c, vec3 rad, float tmin, float tmax, out float t, out vec3 n) {
@@ -1454,6 +1523,14 @@ void main() {
         }
     }
 
+    int pk_idx = 0;
+    float pk_part = 0.0;
+    float pkt;
+    vec3 pkn;
+    if (pick_trace(ro, rd, best, pkt, pkn, pk_idx, pk_part)) {
+        best = pkt; hit_n = pkn; mat = MAT_PICK;
+    }
+
     hit_t = best;
     vec3 hp = ro + rd * hit_t;
     // Surfaces are two-sided; remember which side we are on for the robe lining.
@@ -1602,6 +1679,15 @@ void main() {
     if (hand_pos.w > 0.001) {
         vec3 ht = mix(hand_core(), hand_tint(), 0.5);
         aura += ht * corona(ro, rd, glow_tmax, hand_pos.xyz, 0.06 * hand_pos.w) * (0.35 + 0.9 * fx.w + 0.35 * hand_cast.y);
+    }
+    // A pick's head glows a little always and flares where it bites.
+    for (int i = 0; i < NPICK; i++) {
+        float s = pick_a[i].w;
+        if (s < 0.01) continue;
+        float heat = pick_c[i].w;
+        vec3 head = pick_b[i].xyz + pick_c[i].xyz * (0.08 * s);
+        vec3 pt = mix(team_core(pick_b[i].w), team_tint(pick_b[i].w), 0.5);
+        aura += pt * corona(ro, rd, glow_tmax, head, (0.05 + 0.07 * heat) * s) * (0.25 + 1.1 * heat);
     }
     // Pylons: the ore inside lights the air around a standing tower, dimming as
     // mass is chipped off, so how far a fight has got is visible from the far
@@ -1925,6 +2011,25 @@ void main() {
         float fres = pow(1.0 - ndv, 2.0);
         emissive = mix(core, tint, 0.5 + 0.5 * fres) * (0.9 + 1.6 * fx.w + 0.5 * hand_cast.y) + core * pow(ndv, 6.0) * 0.6;
         albedo = vec3(0.0);
+    } else if (mat == MAT_PICK) {
+        // Light given a shape, in the team's colour like the hand that holds
+        // it: a dim banded handle and a head that goes white where it bites.
+        float team = pick_b[pk_idx].w;
+        float heat = pick_c[pk_idx].w;
+        vec3 tint = team_tint(team);
+        vec3 core = team_core(team);
+        float ndv = clamp(dot(hit_n, -rd), 0.0, 1.0);
+        float fres = pow(1.0 - ndv, 2.0);
+        if (pk_part > 0.5) {
+            emissive = mix(core, vec3(1.0), 0.15 + 0.6 * heat) * (1.2 + 2.2 * heat) + tint * fres * 0.9;
+        } else {
+            vec3 wr = pick_a[pk_idx].xyz;
+            vec3 axis = pick_b[pk_idx].xyz - wr;
+            float along = dot(hp - wr, axis) / max(dot(axis, axis), 1e-6);
+            float band = 0.7 + 0.3 * sin(along * 38.0 - WORLD_T * 4.0);
+            emissive = mix(tint, core, 0.25) * (0.45 + 0.45 * fres) * band;
+        }
+        albedo = vec3(0.0);
     } else if (mat == MAT_ROBE) {
         vec4 w = wisps[robe_idx];
         float team = floor(w.w);
@@ -2107,6 +2212,13 @@ void main() {
         if (hand_pos.w > 0.001) {
             color += albedo * point_light(hp, hit_n, hand_pos.xyz, hand_tint(), 0.9 + 1.4 * fx.w + 0.6 * hand_cast.y, 6.0);
         }
+        // The bite lights the rock it lands on.
+        for (int i = 0; i < NPICK; i++) {
+            float heat = pick_c[i].w;
+            if (pick_a[i].w < 0.01 || heat < 0.05) continue;
+            vec3 head = pick_b[i].xyz + pick_c[i].xyz * (0.12 * pick_a[i].w);
+            color += albedo * point_light(hp, hit_n, head, team_core(pick_b[i].w), 3.0 * heat, 4.0);
+        }
         for (int i = 0; i < 4; i++) {
             float code = beams[i].w;
             if (code < 0.5) continue;
@@ -2117,7 +2229,7 @@ void main() {
 
     // Distance fog toward the horizon color
     float fog = 1.0 - exp(-hit_t * 0.0066);
-    if (mat == MAT_WISP || mat == MAT_PROJ || mat == MAT_HAND || mat == MAT_ROBE || mat == MAT_CAST_ORB) fog *= 0.5;
+    if (mat == MAT_WISP || mat == MAT_PROJ || mat == MAT_HAND || mat == MAT_PICK || mat == MAT_ROBE || mat == MAT_CAST_ORB) fog *= 0.5;
     color = mix(color, sky_here * 1.15, fog);
     color += aura;
 

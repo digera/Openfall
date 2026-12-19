@@ -2,123 +2,86 @@ package main
 
 import "core:fmt"
 
-// Turning spells into mined ore.
+// Turning towers into ore with the pickaxe.
 //
-// Pylons are not entities, so none of the targeted combat paths can touch them.
-// Only positional damage carves: a projectile stamps a blast sphere where it
-// lands, and a held beam bites on a fixed cadence. Call Lightning and Heal name
-// an Entity_ID and therefore cannot reach a tower at all, which is the behaviour
-// we want and costs no special case to get.
-//
-// The bite cadence is the load-bearing choice here. A beam could carve every
-// tick, but then mining would melt the rock in a single hold. At ten bites a
-// second the tower comes apart with an audible rhythm, and node HP on the
-// wire moves as soon as a bite actually removes rock.
+// Spells do not mine. Every living body has a pick (src/pickaxe.odin): with
+// rock it may mine under the crosshair and in reach, and no spell in hand, the
+// pick swings on its own cadence and each slam takes one bump's worth of
+// damage off the bump it hit. The stroke clock here is the one the client
+// runs to draw the swing; the server's is the one that counts.
 
-// Per-entity mining cadence. Lives beside the pylons rather than in the spell
-// state because it is a property of chewing rock, not of casting.
 Mining_State :: struct {
-	bite_timer: [MAX_ENTITIES]f32,
-}
-
-// A beam bite is combat DPS on the mining cadence, so a second of Thunderbolt
-// on a node is the same budget that kills a fodder. Toughness then scales that
-// into node HP, so gold still takes several bites more than a lane slot.
-BLAST_RADIUS_MULT :: f32(0.55)
-
-// Which spells can work rock at all. A beam is a cutting tool; a bolt of
-// lightning aimed at a person is not.
-spell_mines :: proc(id: Spell_ID) -> bool {
-	def := &SPELL_DEFS[id]
-	return def.payload == .Beam || def.payload == .Projectile
+	picks: [MAX_ENTITIES]Pick_State,
 }
 
 mining_reset :: proc(state: ^Mining_State) {
-	state^ = {}
+	for &p in state.picks {
+		pick_reset(&p)
+	}
 }
 
-// One tick of every lit beam against the towers.
+// Is this body mid-swing? Sent in the snapshot so everyone else can draw it.
+mining_swinging :: proc(state: ^Mining_State, id: Entity_ID) -> bool {
+	if state == nil || int(id) <= 0 || int(id) >= MAX_ENTITIES {
+		return false
+	}
+	return pick_swinging(state.picks[id])
+}
+
+// One tick of every body's pick.
 //
-// Runs after `beams_tick` so a beam that just went out this tick does not get a
-// free bite. The raycast is independent of the beam's own trace because the beam
-// stops at whatever `world_point_free` says is solid -- which now includes ore --
-// and what we need here is specifically *which* pylon and *where* on it.
-mining_beams_tick :: proc(
+// Runs after the beams and the casts so a spell picked up this tick already
+// holds the pick, and before the tower tick so a strike that cuts a column is
+// resolved in the tick it landed.
+mining_pick_tick :: proc(
 	state:   ^Mining_State,
 	towers:  ^Tower_World,
-	chunks:  ^Ore_Chunk_World,
 	world:   ^Entity_World,
 	dt:      f32,
 	allowed: bool,
 ) {
-	if towers == nil {
-		return
-	}
 	for i in 1 ..< MAX_ENTITIES {
 		id := Entity_ID(i)
-		ss := &world.spell_states[i]
-		if !allowed || !spell_state_beaming(ss) || !entity_alive(world, id) {
-			state.bite_timer[i] = 0
+		p := &state.picks[i]
+		team := world.teams[i]
+		if towers == nil || !allowed || !entity_alive(world, id) || team == .None || team == .Spectator {
+			pick_reset(p)
 			continue
 		}
-		if !spell_mines(ss.channel_spell) {
-			continue
-		}
-
-		state.bite_timer[i] += dt
-		if state.bite_timer[i] < MINE_BITE_DT {
-			continue
-		}
-		// Carry the remainder rather than dropping it, so the bite rate does not
-		// drift with the tick rate.
-		state.bite_timer[i] -= MINE_BITE_DT
-
-		def := &SPELL_DEFS[ss.channel_spell]
 		char := world.characters[i]
-		origin := character_eye_position(char)
+		eye := character_eye_position(char)
 		dir := camera_forward(char.yaw, char.pitch)
-
-		t, tower_id, _, hit := tower_raycast(towers, origin, dir, def.range)
-		if !hit {
+		at, dist, tower_id, node_id, ready := pick_aim(towers, eye, dir, team)
+		casting := world.spell_states[i].channel_spell != .None
+		if !pick_step(p, dt, ready, casting) || !ready {
+			// No slam this tick, or the head came down on nothing: the swing
+			// carried on after the rock left the crosshair.
 			continue
 		}
-		// A body in front of the rock shields it: you cannot mine through a
-		// player standing against the tower, or through the wave that walked in
-		// to defend it -- which is the whole point of sending one.
-		if body_blocks_beam(world, id, origin, dir, t) {
+		// A body in front of the rock shields it: you cannot dig through a
+		// player standing against the tower, or through the wave that walked
+		// in to defend it -- which is the whole point of sending one.
+		if body_blocks_pick(world, id, eye, dir, dist) {
 			continue
 		}
-		if _, _, blocked := minion_raycast(g_minions, world.teams[i], origin, dir, t); blocked {
+		if _, _, blocked := minion_raycast(g_minions, team, eye, dir, dist); blocked {
 			continue
 		}
-		tw := tower_get(towers, tower_id)
-		if tw == nil {
-			continue
-		}
-		amount := def.beam_dps * MINE_BITE_DT
-		if amount <= 0 {
-			continue
-		}
-		at := origin + dir * t
-		radius := max(MINE_BITE_MIN_R, tw.node_radius * 1.15)
-		ore, ok := tower_mine(towers, tower_id, at, radius, amount, id, world.teams[i])
+		ore, ok := tower_strike(towers, tower_id, node_id, at, PICK_DAMAGE, id, team)
 		if !ok {
 			continue
 		}
 		tower_credit_ore(towers, tower_id, ore)
-		_ = chunks
 	}
 }
 
-// Is a hostile body between the caster's eye and the rock at `dist`? Mirrors
-// how `beam_trace` picks its victim, so the beam cannot both damage a player and
-// chew the tower behind them in the same tick.
+// Is a hostile body between the miner's eye and the rock at `dist`?
 @(private = "file")
-body_blocks_beam :: proc(world: ^Entity_World, caster: Entity_ID, origin, dir: vec3, dist: f32) -> bool {
-	team := world.teams[caster]
+body_blocks_pick :: proc(world: ^Entity_World, miner: Entity_ID, origin, dir: vec3, dist: f32) -> bool {
+	team := world.teams[miner]
 	for i in 1 ..< MAX_ENTITIES {
 		id := Entity_ID(i)
-		if id == caster || !entity_alive(world, id) {
+		if id == miner || !entity_alive(world, id) {
 			continue
 		}
 		if !teams_are_enemies(team, world.teams[i]) {
@@ -129,36 +92,6 @@ body_blocks_beam :: proc(world: ^Entity_World, caster: Entity_ID, origin, dir: v
 		}
 	}
 	return false
-}
-
-// A detonation against a tower. Called from the projectile impact path, which
-// already knows it ran into something solid but not what. `amount` is the
-// projectile's combat damage so an orb that pops a fodder also pops a node.
-//
-// Reads the tower world through the global rather than taking it as an argument
-// because the projectile system is shared with the client and has no server
-// handle to thread through -- the same reason `world_point_free` finds the map
-// boxes that way.
-mining_blast :: proc(at: vec3, radius: f32, amount: f32, owner: Entity_ID, team: Team_ID) {
-	if g_towers == nil || amount <= 0 {
-		return
-	}
-	pad := max(radius, 0.5) + 2.5
-	id, ok := tower_at_point(g_towers, at, pad)
-	if !ok {
-		return
-	}
-	tw := tower_get(g_towers, id)
-	if tw == nil {
-		return
-	}
-
-	r := max(MINE_BITE_MIN_R, max(radius * BLAST_RADIUS_MULT, tw.node_radius * 0.85))
-	ore, mined := tower_mine(g_towers, id, at, r, amount, owner, team)
-	if !mined {
-		return
-	}
-	tower_credit_ore(g_towers, id, ore)
 }
 
 // ---------------------------------------------------------------------------

@@ -176,10 +176,10 @@ server_tick :: proc(server: ^Server) {
 	server_age_strikes(server, SIMULATION_DT)
 	combat_log_tick(&server.world.combat_log, SIMULATION_DT)
 
-	// Mining comes after the beams so a beam that went out this tick gets no
-	// free bite, and before the structure check so a bite that severs a slab is
-	// resolved in the same tick the player made it.
-	mining_beams_tick(&server.mining, &server.towers, &server.chunks, &server.world, SIMULATION_DT, live)
+	// Mining comes after the casts so a spell taken up this tick already holds
+	// the pick, and before the structure check so a strike that severs the
+	// column is resolved in the same tick the player made it.
+	mining_pick_tick(&server.mining, &server.towers, &server.world, SIMULATION_DT, live)
 	when WALLRUN_ORE_BREAK_DEMO { wallrun_demo_break_ore(server) }
 	tower_world_tick(&server.towers, &server.chunks, SIMULATION_DT)
 	ore_chunk_tick(&server.chunks, SIMULATION_DT)
@@ -816,6 +816,7 @@ server_send_snapshots :: proc(server: ^Server) {
 				slow_ticks    = char.slow_ticks,
 				channel_spell = spell_state.channel_spell,
 				channel_frac  = channel_frac,
+				mining        = mining_swinging(&server.mining, id),
 				carrying_ore  = char.carrying_ore,
 			}
 		}

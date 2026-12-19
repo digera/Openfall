@@ -71,13 +71,16 @@ BOT_TURN_RATE     :: f32(5.5)   // rad/s toward aim
 BOT_AIM_NOISE     :: f32(0.055) // rad
 BOT_PROBE_DIST    :: f32(1.7)
 
-// How close a bot gets before it starts working a tower. Comfortably inside
-// beam range so it does not lose the rock every time it strafes.
+// How close a bot gets before it switches from travelling to working a
+// tower. Working means walking up to the rock: the pick only reaches
+// PICK_REACH_M, so a mining bot circles just off the face (BOT_PICK_STAND_M).
 BOT_MINE_STANDOFF :: f32(9.0)
+BOT_PICK_STAND_M  :: f32(0.7)
 // Bots aim low on purpose. Chewing the base undercuts the tower and drops the
 // whole top of it, which is both the efficient way to mine and the reason they
-// look like they know what they are doing.
-BOT_MINE_HEIGHT_FRAC :: f32(0.28)
+// look like they know what they are doing. A metre of height costs as much as
+// this many metres of distance when a bot picks which bump to swing at.
+BOT_MINE_LOW_BIAS :: f32(0.6)
 
 // ---------------------------------------------------------------------------
 // Roster management
@@ -228,8 +231,8 @@ bot_update :: proc(server: ^Server, b: ^Bot, char: Character_State, dt: f32) {
 	to_obj.z = 0
 	obj_dist := len_vec3(to_obj)
 
-	// Stand off far enough not to be inside the rock, close enough to hold a
-	// beam on it. Hysteresis so a bot at the boundary does not flicker.
+	// Inside this, the bot is working the tower and walks in to the face.
+	// Hysteresis so a bot at the boundary does not flicker.
 	stand := obj.design_radius + BOT_MINE_STANDOFF
 	haul := carry_total(char.carrying_ore)
 	if haul >= CARRY_DUMP_THRESHOLD || (b.mode == .Dump && haul > 0) {
@@ -239,7 +242,7 @@ bot_update :: proc(server: ^Server, b: ^Bot, char: Character_State, dt: f32) {
 	} else if obj_dist > stand * 1.25 {
 		b.mode = .Travel
 	}
-	b.mine_point = obj_pos + vec3{0, 0, obj.design_height * BOT_MINE_HEIGHT_FRAC}
+	b.mine_point = bot_mine_point(obj, eye)
 
 	// --- Target ----------------------------------------------------------
 	b.target_timer -= dt
@@ -274,10 +277,11 @@ bot_update :: proc(server: ^Server, b: ^Bot, char: Character_State, dt: f32) {
 		wp := nav_next_waypoint(char.pos, obj_pos)
 		move_dir = norm_vec3(vec3{wp.x - char.pos.x, wp.y - char.pos.y, 0})
 	} else {
-		// Circle the tower at mining distance so bots working the same rock
-		// spread around it instead of stacking on one face.
-		b.orbit_phase += dt * 0.5
-		ring := vec3{math.cos(b.orbit_phase), math.sin(b.orbit_phase), 0} * (obj.design_radius + BOT_MINE_STANDOFF * 0.6)
+		// Circle the tower just off the face, inside pick reach, so bots
+		// working the same rock spread around it instead of stacking on one
+		// face. Slowly: the pick only bites while the rock stays in front.
+		b.orbit_phase += dt * 0.25
+		ring := vec3{math.cos(b.orbit_phase), math.sin(b.orbit_phase), 0} * (tower_outer_radius(obj) + BOT_PICK_STAND_M)
 		goal := obj_pos + ring
 		d := vec3{goal.x - char.pos.x, goal.y - char.pos.y, 0}
 		if len2_vec3(d) > 0.6 * 0.6 {
@@ -464,10 +468,9 @@ bot_update :: proc(server: ^Server, b: ^Bot, char: Character_State, dt: f32) {
 		} else {
 			b.charge_time += dt
 			lit := spell_state_beaming(&server.world.spell_states[b.id])
-			// Mining holds far longer than a duel: the burst length exists so a
-			// bot does not stand in the open lasering one player forever, and a
-			// tower is not going to shoot back.
-			if (!have_target && !b.mining) || !lit || b.charge_time >= b.beam_hold {
+			// The burst length exists so a bot does not stand in the open
+			// lasering one player forever.
+			if !have_target || !lit || b.charge_time >= b.beam_hold {
 				beam_quench(&server.world, b.id)
 				b.charge_spell = .None
 				b.charge_time = 0
@@ -523,18 +526,9 @@ bot_update :: proc(server: ^Server, b: ^Bot, char: Character_State, dt: f32) {
 			} else {
 				b.cast_timer = 0.3
 			}
-		} else if b.mining && abs(yaw_diff) < 0.25 {
-			// The beam is the mining tool. Nothing else in the hotbar works rock at
-			// a useful rate, so there is no choice to make here.
-			char_now := server.world.characters[b.id]
-			if spell_castable(.Thunderbolt, char_now, server.world.spell_states[b.id].cooldowns[.Thunderbolt]) {
-				b.charge_spell = .Thunderbolt
-				b.charge_time = 0
-				b.beam_hold = rand.float32_range(3.5, 6.0)
-			} else {
-				b.cast_timer = 0.6
-			}
 		}
+		// A bot at its rock with nobody to fight casts nothing: the pick
+		// swings by itself while the hands are empty (mining_pick_tick).
 	}
 
 	// A bot times its own wind-up rather than going through the input path a
@@ -547,6 +541,27 @@ bot_update :: proc(server: ^Server, b: ^Bot, char: Character_State, dt: f32) {
 		spell_state.channel_spell = b.charge_spell
 		spell_state.channel_time = b.charge_time
 	}
+}
+
+// The bump a bot swings at: the nearest live one, favouring low ones. A fixed
+// spot on the column would stall the bot as soon as the pick had cut a hole
+// there.
+@(private = "file")
+bot_mine_point :: proc(t: ^Tower, eye: vec3) -> vec3 {
+	best := t.base + vec3{0, 0, 1}
+	best_score := max(f32)
+	for idx in 0 ..< t.max_count {
+		if !t.nodes[idx].alive {
+			continue
+		}
+		p := tower_node_world_pos(t, idx)
+		score := len_vec3(p - eye) + max(p.z - t.base.z, 0) * BOT_MINE_LOW_BIAS
+		if score < best_score {
+			best_score = score
+			best = p
+		}
+	}
+	return best
 }
 
 @(private = "file")

@@ -180,7 +180,7 @@ Minion_World :: struct {
 }
 
 // The live pool. Reachable the way `g_towers` is, because the damage paths that
-// have to find minions -- projectile splash, the blast that carves rock -- are
+// have to find minions -- projectile splash, the pick's line to the rock -- are
 // shared with the client and have no server handle to thread through. Nil on a
 // client, which is what makes those paths no-ops there.
 g_minions: ^Minion_World

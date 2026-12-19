@@ -43,7 +43,7 @@ Only **standard lane fodder** drop ore, and only their team's ore. That is the r
 
 **Summoned minions drop nothing.** Extra pushers bought with enemy ore, and the gold heavy, are spent force. Killing them is the reward.
 
-Players mining pylons still knock chunks out of the tower itself. That is not minion loot. It is the pylon shedding.
+Players picking at pylons still knock chunks out of the tower itself. That is not minion loot. It is the pylon shedding.
 
 ## Rebuild
 
