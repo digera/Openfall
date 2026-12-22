@@ -19,7 +19,7 @@ CRUSHER_RIM_Z      :: f32(2.00)   // top of the hopper at the front
 CRUSHER_THROAT_Z   :: f32(1.25)   // where the hopper has narrowed to the rolls
 CRUSHER_THROAT     :: f32(0.55)   // half its width there
 CRUSHER_ROLL_Z     :: f32(0.95)   // axle height
-CRUSHER_ROLL_X     :: f32(0.52)   // axle distance either side of the middle
+CRUSHER_ROLL_Y     :: f32(0.52)   // axle distance either side of the middle; they run front to back
 CRUSHER_ROLL_R     :: f32(0.40)
 // A ramp climbs from the back rim into the corner of the base, so a shot that
 // goes long lands on it and slides back in: over the front rim is all a player
@@ -38,8 +38,9 @@ CRUSHER_ROLL_SPEED :: f32(2.6)    // rad/s with the rolls at full tilt
 // A gold heavy is built as soon as there is this much in the hopper's account
 // and the last one is dead. More gold than this is a bigger body.
 CRUSHER_HEAVY_GOLD :: f32(45.0)
-// With the team at its minion cap there is nowhere to put another, so the
-// rolls stop once this much is owed rather than eating ore for nothing.
+// With the team at its minion cap and every one of them busy there is nowhere
+// to put another, so once this much of a colour is owed the rolls leave that
+// colour alone rather than eat it for nothing.
 CRUSHER_OWED_MAX   :: f32(20.0)
 
 crusher_position :: proc(team: Team_ID) -> vec3 {

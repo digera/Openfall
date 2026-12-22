@@ -261,18 +261,18 @@ rock_build_crusher :: proc(phys: ^Rock_Physics, team: Team_ID) {
 
 	// Rolls: two crossed bars each, near enough to a toothed drum to grip.
 	for s, k in ([2]f32{-1, 1}) {
-		body := rock_static_box(phys, crusher_to_world(team, {s * CRUSHER_ROLL_X, 0, CRUSHER_ROLL_Z}),
-			{CRUSHER_ROLL_R, CRUSHER_THROAT + 0.2, CRUSHER_ROLL_R * 0.5}, q, .kinematicBody)
-		rock_add_box(body, {CRUSHER_ROLL_R * 0.5, CRUSHER_THROAT + 0.2, CRUSHER_ROLL_R}, {})
+		body := rock_static_box(phys, crusher_to_world(team, {0, s * CRUSHER_ROLL_Y, CRUSHER_ROLL_Z}),
+			{CRUSHER_THROAT + 0.2, CRUSHER_ROLL_R, CRUSHER_ROLL_R * 0.5}, q, .kinematicBody)
+		rock_add_box(body, {CRUSHER_THROAT + 0.2, CRUSHER_ROLL_R * 0.5, CRUSHER_ROLL_R}, {})
 		phys.rolls[team_index(team)][k] = body
 	}
 }
 
 // Turn the rolls at `spin` of full speed, inwards at the top.
 rock_turn_rolls :: proc(phys: ^Rock_Physics, team: Team_ID, spin: f32) {
-	axis := box_unrot(&world_solid_boxes[NUM_COVER_BOXES + team_index(team)], {0, -1, 0})
+	axis := box_unrot(&world_solid_boxes[NUM_COVER_BOXES + team_index(team)], {-1, 0, 0})
 	for s, k in ([2]f32{-1, 1}) {
-		b3.Body_SetAngularVelocity(phys.rolls[team_index(team)][k], b3v(axis * (-s * CRUSHER_ROLL_SPEED * spin)))
+		b3.Body_SetAngularVelocity(phys.rolls[team_index(team)][k], b3v(axis * (s * CRUSHER_ROLL_SPEED * spin)))
 	}
 }
 
