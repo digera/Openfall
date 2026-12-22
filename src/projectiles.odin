@@ -426,6 +426,8 @@ splash_damage :: proc(
 	// the same call is what keeps a grenade from being good against players and
 	// useless against a wave standing in the same crater.
 	minion_splash(g_minions, at, owner_team, damage, radius)
+	// Rocks belong to nobody, so every blast throws them.
+	rock_blast(at, radius, min(3 + knockback * 0.6, 11))
 	def := &SPELL_DEFS[spell_id]
 	for entity_idx in 1..<MAX_ENTITIES {
 		id := Entity_ID(entity_idx)

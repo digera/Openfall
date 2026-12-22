@@ -11,15 +11,13 @@ layout(binding=1) uniform fs_params {
     vec4 hand_pos;          // xyz hand orb position, w scale
     vec4 hand_cast;         // x spell render code being charged (0 = none), y charge 0..1
     vec4 floor_boxes[22];   // pairs: (center.xyz, sin yaw), (half.xyz, cos yaw)
-    vec4 solid_boxes[30];   // pairs, same layout
+    vec4 solid_boxes[30];   // pairs, same layout: the cover, not the crushers
     vec4 pylons[7];         // xyz base centre on the floor, w yaw
     vec4 pylon_shape[7];    // x height of the rock still up, y design radius, z noise seed, w ore kind it draws as
     vec4 pylon_bound[7];    // x 1 if there is rock to draw, y node radius, z outer radius, w remaining mass 0..1
     vec4 pylon_grid_min[7]; // xyz corner of this tower's slot of tower_grid, in the tower's own frame
     vec4 pylon_grid_size[7]; // xyz size of that slot in metres
     vec4 pylon_wounds[28];  // 4 per tower: xyz local scar centre, w radius (0 = none)
-    vec4 chunks[8];         // xyz pos, w radius (0 = none)
-    vec4 chunk_fx[8];       // x ore, y seed, z settled, w land [0,1) / pickup [1,2)
     vec4 minions[14];       // xyz feet pos, w = ore kind + 1 (0 = none)
     vec4 minion_fx[14];     // x yaw, y hp 0..1, z kind (1 fodder, 2 pusher, 3 heavy), w seed
     vec4 projectiles[12];   // xyz pos, w = type + radius
@@ -40,6 +38,17 @@ layout(binding=1) uniform fs_params {
     vec4 pick_a[5];         // pickaxes: xyz wrist (hand end of the handle), w size 0..1 (0 = none)
     vec4 pick_b[5];         // xyz neck (where the head sits), w team
     vec4 pick_c[5];         // xyz blade direction (unit; spike along it, butt against), w head heat 0..1
+    vec4 view_right;        // xyz unit, w 1 / tangent of the half field of view that way
+    vec4 view_up;           // same, up
+    vec4 crushers[3];       // xyz centre on the floor, w the way the front faces
+    vec4 crusher_fx[3];     // x roll speed 0..1, y how far they have turned, z team, w ore in the rolls (-1 = none)
+    vec4 vacs[6];           // running vacuums: xyz mouth, w strength 0..1 (0 = none)
+    vec4 vac_dir[6];        // xyz way it points, w team
+    vec4 rocks[128];        // xyz centre, w radius
+    vec4 rock_rot[128];     // unit quaternion, xyzw
+    vec4 rock_fx[128];      // x ore, y shape, z seed, w glow 0..1
+    vec4 rock_slabs[24];    // 6 per shape: x how far the face along ROCK_AXIS sits out, y the one against it
+    uvec4 rock_tiles[576];  // per screen tile, a bit for every rock that may show in it
 };
 
 // Every tower's rock as signed distance, one slot per tower side by side along
@@ -62,7 +71,7 @@ out vec4 frag_color;
 const int NFLOOR = 11;
 const int NSOLID = 15;
 const int NPYLON = 7;
-const int NCHUNK = 8;
+const int NVAC = 6;
 const int NPAD = 4;
 const int NPICK = 5;
 
@@ -77,9 +86,10 @@ const int MAT_PROJ = 7;
 const int MAT_HAND = 8;
 const int MAT_ROBE = 9;
 const int MAT_CAST_ORB = 10;
-const int MAT_CHUNK = 11;
+const int MAT_ROCK = 11;
 const int MAT_MINION = 12;
 const int MAT_PICK = 13;
+const int MAT_CRUSHER = 14;
 
 const vec3 MOON_DIR = normalize(vec3(0.35, -0.55, 0.75));
 
@@ -564,15 +574,6 @@ vec3 ore_tint(float ore) {
     return vec3(1.00, 0.82, 0.32);                  // gold
 }
 
-// chunk_fx.w: landing flash in [0,1), pickup pop in [1,2). One channel so a
-// mixed fade cannot unpack as the other event. x = land, y = pickup.
-vec2 chunk_vfx(float packed) {
-    if (packed >= 1.0) {
-        return vec2(0.0, clamp(packed - 1.0, 0.0, 1.0));
-    }
-    return vec2(max(packed, 0.0), 0.0);
-}
-
 // The rock itself, before any vein light. Darker and warmer than the arena
 // walls so a pylon does not camouflage as furniture. Gold is the prize.
 vec3 ore_stone(float ore) {
@@ -729,27 +730,278 @@ bool pylon_trace(vec3 ro, vec3 rd, float tmax, out float t, out vec3 n, out int 
 }
 
 // ---------------------------------------------------------------------------
-// Ore chunks
+// Rocks
 //
-// Lumps knocked off a pylon, lying about waiting to be carried home. Drawn as
-// analytic spheres with the grain field folded into the normal: at a third of a
-// metre across the silhouette is a couple of pixels wide and what sells the
-// rock is the shading, not the outline.
-bool chunk_trace(vec3 ro, vec3 rd, float tmax, out float t, out vec3 n, out int idx) {
+// Loose ore, tumbling. Twelve flat faces, traced as six slabs: each axis has a
+// face out one way and another out the other, and the ray is inside the rock
+// where it is inside all six. Which rocks a pixel has to try comes from
+// rock_tiles, worked out on the CPU (src/client/render_rocks.odin).
+
+const int ROCK_TILES_X = 32;
+const int ROCK_TILES_Y = 18;
+
+// Twin of ROCK_AXIS in src/ore_chunks.odin.
+const vec3 ROCK_AXIS[6] = vec3[6](
+    vec3(0.0, 0.5257311, 0.8506508),
+    vec3(0.0, -0.5257311, 0.8506508),
+    vec3(0.5257311, 0.8506508, 0.0),
+    vec3(-0.5257311, 0.8506508, 0.0),
+    vec3(0.8506508, 0.0, 0.5257311),
+    vec3(0.8506508, 0.0, -0.5257311)
+);
+
+vec3 quat_rot(vec4 q, vec3 v) {
+    vec3 t = 2.0 * cross(q.xyz, v);
+    return v + q.w * t + cross(q.xyz, t);
+}
+vec3 quat_unrot(vec4 q, vec3 v) {
+    return quat_rot(vec4(-q.xyz, q.w), v);
+}
+
+bool rock_hit(int i, vec3 ro, vec3 rd, float tmax, out float t, out vec3 n) {
+    vec4 rk = rocks[i];
+    t = tmax;
+    n = vec3(0.0, 0.0, 1.0);
+    vec3 oc = ro - rk.xyz;
+    float b = dot(oc, rd);
+    if (dot(oc, oc) - b * b > rk.w * rk.w) return false;
+    // Start from the near side of the sphere: from across the arena the slabs
+    // would otherwise be a small difference of large numbers.
+    float skip = max(-b - rk.w, 0.0);
+    vec3 lo = quat_unrot(rock_rot[i], oc + rd * skip) / rk.w;
+    vec3 ld = quat_unrot(rock_rot[i], rd) / rk.w;
+    int base = int(rock_fx[i].y + 0.5) * 6;
+    float tn = -1e6;
+    float tf = 1e6;
+    vec3 ln = vec3(0.0, 0.0, 1.0);
+    for (int a = 0; a < 6; a++) {
+        vec2 cut = rock_slabs[base + a].xy;
+        float o = dot(lo, ROCK_AXIS[a]);
+        float d = dot(ld, ROCK_AXIS[a]);
+        if (abs(d) < 1e-6) d = 1e-6;
+        float ta = (cut.x - o) / d;
+        float tb = (-cut.y - o) / d;
+        float enter = min(ta, tb);
+        if (enter > tn) { tn = enter; ln = ROCK_AXIS[a] * -sign(d); }
+        tf = min(tf, max(ta, tb));
+    }
+    if (tn > tf || tn + skip < 0.02 || tn + skip >= tmax) return false;
+    t = tn + skip;
+    n = quat_rot(rock_rot[i], ln);
+    return true;
+}
+
+bool rock_trace(vec3 ro, vec3 rd, float tmax, out float t, out vec3 n, out int idx) {
     bool hit = false;
     t = tmax;
     n = vec3(0.0, 0.0, 1.0);
     idx = 0;
-    for (int i = 0; i < NCHUNK; i++) {
-        vec4 ch = chunks[i];
-        if (ch.w < 0.01) continue;
-        float et;
-        vec3 en;
-        if (intersect_sphere(ro, rd, ch.xyz, ch.w, 0.02, t, et, en)) {
-            t = et; n = en; idx = i; hit = true;
+    vec2 scr = vec2(dot(ray_dir, view_right.xyz) * view_right.w, dot(ray_dir, view_up.xyz) * view_up.w) * 0.5 + 0.5;
+    ivec2 tile = clamp(ivec2(floor(scr * vec2(float(ROCK_TILES_X), float(ROCK_TILES_Y)))),
+                       ivec2(0), ivec2(ROCK_TILES_X - 1, ROCK_TILES_Y - 1));
+    uvec4 mask = rock_tiles[tile.y * ROCK_TILES_X + tile.x];
+    for (int w = 0; w < 4; w++) {
+        uint bits = mask[w];
+        for (int k = 0; k < 32; k++) {
+            if (bits == 0u) break;
+            int i = w * 32 + findLSB(int(bits));
+            bits &= bits - 1u;
+            float rt;
+            vec3 rn;
+            if (rock_hit(i, ro, rd, t, rt, rn)) {
+                t = rt; n = rn; idx = i; hit = true;
+            }
         }
     }
     return hit;
+}
+
+// How close a point on a rock (in its own unit frame) is to the edge between
+// two faces: the second smallest distance to any of the twelve planes.
+float rock_edge(int i, vec3 lp) {
+    int base = int(rock_fx[i].y + 0.5) * 6;
+    float a0 = 1e3;
+    float a1 = 1e3;
+    for (int a = 0; a < 6; a++) {
+        vec2 cut = rock_slabs[base + a].xy;
+        float o = dot(lp, ROCK_AXIS[a]);
+        float d = min(cut.x - o, cut.y + o);
+        if (d < a0) { a1 = a0; a0 = d; } else { a1 = min(a1, d); }
+    }
+    return a1;
+}
+
+// ---------------------------------------------------------------------------
+// Crushers
+//
+// A square iron case with a hopper sunk in the top, two toothed rolls under
+// it, and a window in the front so the rolls can be watched. Marched, because
+// the rolls are not a shape with an answer, but only by rays that enter its
+// box. Dimensions are CRUSHER_* in src/crusher.odin; local x points out of the
+// front.
+
+const float CR_HALF = 1.45;
+const float CR_RIM_Z = 2.00;
+const float CR_THROAT_Z = 1.25;
+const float CR_THROAT = 0.55;
+const float CR_ROLL_Z = 0.95;
+const float CR_ROLL_X = 0.52;
+const float CR_CHEEK = 0.6;
+const vec2 CR_RAMP = vec2(1.8, 2.6);
+const int CR_MARCH = 56;
+
+const float CR_CASE = 0.0;
+const float CR_ROLL = 1.0;
+const float CR_PLATE = 2.0;
+
+float sd_box(vec3 p, vec3 h) {
+    vec3 q = abs(p) - h;
+    return length(max(q, vec3(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0);
+}
+
+// x distance, y which part.
+vec2 crusher_sdf(vec3 p, float turn) {
+    float m = max(abs(p.x), abs(p.y));
+    // The case, less the hopper, less the space the rolls turn in, less the
+    // window in front of them.
+    float body = sd_box(p - vec3(0.0, 0.0, 0.5 * CR_RIM_Z), vec3(CR_HALF, CR_HALF, 0.5 * CR_RIM_Z) - 0.03) - 0.03;
+    float wide = mix(CR_THROAT, CR_HALF - 0.12, clamp((p.z - CR_THROAT_Z) / (CR_RIM_Z - CR_THROAT_Z), 0.0, 1.4));
+    float hopper = max((m - wide) * 0.66, CR_THROAT_Z - p.z);
+    float well = sd_box(p - vec3(0.0, 0.0, 0.80), vec3(0.98, 0.80, 0.52));
+    float window = sd_box(p - vec3(1.3, 0.0, 0.82), vec3(0.6, 0.80, 0.36));
+    body = max(body, -min(hopper, min(well, window)));
+    // Sides standing up past the rim, sloped down to the front.
+    float cheek_top = CR_RIM_Z + CR_CHEEK * clamp(0.75 - p.x * 0.35, 0.3, 1.0);
+    float cheek = max(sd_box(vec3(p.x, abs(p.y) - (CR_HALF - 0.07), p.z - 2.1), vec3(CR_HALF, 0.07, 0.6)), (p.z - cheek_top) * 0.9);
+    // Corner posts and axle caps.
+    float post = sd_box(vec3(abs(p.x) - CR_HALF + 0.03, abs(p.y) - CR_HALF + 0.03, p.z - 1.04), vec3(0.10, 0.10, 1.04)) - 0.015;
+    vec2 ax = vec2(abs(p.x) - CR_ROLL_X, p.z - CR_ROLL_Z);
+    float cap = max(length(ax) - 0.19, abs(p.y) - CR_HALF - 0.09);
+    vec2 best = vec2(min(min(body, cheek), min(post, cap)), CR_CASE);
+    // The ramp up into the corner behind.
+    vec2 u = normalize(vec2(-CR_RAMP.x, CR_RAMP.y));
+    vec2 q = p.xz - vec2(-CR_HALF + 0.05, CR_RIM_Z);
+    float len = 0.5 * length(CR_RAMP);
+    float ramp = sd_box(vec3(dot(q, u) - len, p.y, dot(q, vec2(u.y, -u.x)) + 0.07), vec3(len, 2.3, 0.07));
+    if (ramp < best.x) best = vec2(ramp, CR_PLATE);
+    // Rolls, teeth and all. They turn in at the top, so the two run opposite ways.
+    float side = p.x < 0.0 ? -1.0 : 1.0;
+    vec2 rp = vec2(p.x - side * CR_ROLL_X, p.z - CR_ROLL_Z);
+    float ang = atan(rp.y, rp.x) - side * turn;
+    float tooth = smoothstep(-0.2, 0.7, cos(ang * 7.0 + p.y * 4.0));
+    float roll = max((length(rp) - (0.31 + 0.10 * tooth)) * 0.62, abs(p.y) - 0.78);
+    if (roll < best.x) best = vec2(roll, CR_ROLL);
+    return best;
+}
+
+// Finds the one machine the ray enters, then marches it. crusher_sdf is called
+// from one place on purpose. Every call is a whole copy of it in the compiled
+// shader, and this shader is close to the size where a driver (Intel's, at
+// least) falls back to running half as many pixels at once: with a second copy
+// here the whole frame took nearly twice as long, crusher in sight or not.
+bool crusher_trace(vec3 ro, vec3 rd, float tmax, out float t, out vec3 n, out int idx, out float part, out vec3 local) {
+    t = tmax;
+    n = vec3(0.0, 0.0, 1.0);
+    idx = -1;
+    part = 0.0;
+    local = vec3(0.0);
+    float t0 = tmax;
+    float t1 = tmax;
+    vec3 lo = vec3(0.0);
+    vec3 ld = vec3(0.0, 0.0, 1.0);
+    vec2 sc = vec2(0.0, 1.0);
+    // They stand 200 m apart, one to a base with walls between, so the nearest
+    // one entered is the only one that matters.
+    for (int i = 0; i < 3; i++) {
+        if (!bounds_hit(ro, rd, crushers[i].xyz + vec3(0.0, 0.0, 2.3), 4.9, t0)) continue;
+        vec2 s = vec2(sin(crushers[i].w), cos(crushers[i].w));
+        vec3 o = rot_z(ro - crushers[i].xyz, s.x, s.y);
+        vec3 d = rot_z(rd, s.x, s.y);
+        d = mix(d, vec3(1e-6), lessThan(abs(d), vec3(1e-6)));
+        vec3 ta = (vec3(-CR_HALF - CR_RAMP.x, -2.35, 0.0) - o) / d;
+        vec3 tb = (vec3(CR_HALF + 0.1, 2.35, CR_RIM_Z + CR_RAMP.y + 0.1) - o) / d;
+        vec3 tl = min(ta, tb);
+        vec3 th = max(ta, tb);
+        float enter = max(max(tl.x, tl.y), max(tl.z, 0.02));
+        float leave = min(min(th.x, th.y), min(th.z, tmax));
+        if (enter >= leave || enter >= t0) continue;
+        t0 = enter; t1 = leave; lo = o; ld = d; sc = s; idx = i;
+    }
+    if (idx < 0) { idx = 0; return false; }
+
+    float turn = crusher_fx[idx].y;
+    float tc = t0;
+    // The march, and then four more samples round the point it stopped at (the
+    // corners of a tetrahedron) for the normal.
+    int tap = -1;
+    float e = 0.0;
+    vec3 c = vec3(0.0);
+    vec3 g = vec3(0.0);
+    for (int k = 0; k < CR_MARCH + 4; k++) {
+        vec2 d = crusher_sdf(lo + ld * tc + c * e, turn);
+        if (tap < 0) {
+            if (d.x >= 0.0012 * max(tc, 1.0)) {
+                tc += d.x;
+                if (tc >= t1 || k >= CR_MARCH) return false;
+                continue;
+            }
+            part = d.y;
+            e = 0.004 * max(1.0, tc * 0.1);
+        } else {
+            g += c * d.x;
+        }
+        tap++;
+        if (tap > 3) break;
+        vec2 s = vec2((tap & 2) != 0 ? 1.0 : -1.0, (tap & 1) != 0 ? 1.0 : -1.0);
+        c = vec3(s.x * s.y, s);
+    }
+    if (tap < 4) return false;
+    local = lo + ld * tc;
+    g *= inversesqrt(max(dot(g, g), 1e-16));
+    t = tc;
+    n = unrot_z(g, sc.x, sc.y);
+    return true;
+}
+
+// Where the rock is being bitten.
+vec3 crusher_nip(int i) {
+    return crushers[i].xyz + vec3(0.0, 0.0, CR_ROLL_Z + 0.25);
+}
+
+// ---------------------------------------------------------------------------
+// Vacuums: air winding into the mouth. Bands of it run down a cone and turn as
+// they come, taken at a few points along the ray where it crosses the cone.
+vec3 vacuum_glow(vec3 ro, vec3 rd, float tmax) {
+    vec3 sum = vec3(0.0);
+    const float REACH = 4.6;
+    for (int i = 0; i < NVAC; i++) {
+        float strength = vacs[i].w;
+        if (strength < 0.01) continue;
+        vec3 at = vacs[i].xyz;
+        vec3 dir = vac_dir[i].xyz;
+        if (!ray_near(ro, rd, at, at + dir * REACH, 2.2)) continue;
+        vec3 side = normalize(cross(dir, abs(dir.z) > 0.9 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0)));
+        vec3 up = cross(side, dir);
+        float mid = dot(at + dir * (REACH * 0.5) - ro, rd);
+        float t0 = max(mid - REACH * 0.62, 0.05);
+        float t1 = min(mid + REACH * 0.62, tmax);
+        if (t1 <= t0) continue;
+        float acc = 0.0;
+        for (int k = 0; k < 7; k++) {
+            vec3 p = ro + rd * mix(t0, t1, (float(k) + 0.5) / 7.0) - at;
+            float s = dot(p, dir);
+            if (s < 0.0 || s > REACH) continue;
+            vec2 q = vec2(dot(p, side), dot(p, up));
+            float wide = 0.08 + s * 0.42;
+            float r = length(q) / wide;
+            if (r > 1.0) continue;
+            float ang = atan(q.y, q.x + 1e-6);
+            float band = smoothstep(0.35, 1.0, sin(ang * 3.0 + s * 4.5 + WORLD_T * 15.0));
+            acc += band * r * (1.0 - r) * 4.0 * (1.0 - s / REACH);
+        }
+        sum += mix(vec3(0.85, 0.92, 1.0), team_tint(vac_dir[i].w), 0.45) * acc * strength * 0.20;
+    }
+    return sum;
 }
 
 // ---------------------------------------------------------------------------
@@ -1498,11 +1750,20 @@ void main() {
         best = pyt; hit_n = pyn; mat = MAT_PYLON;
     }
 
-    int ch_idx = 0;
-    float cht;
-    vec3 chn;
-    if (chunk_trace(ro, rd, best, cht, chn, ch_idx)) {
-        best = cht; hit_n = chn; mat = MAT_CHUNK;
+    int cr_idx = 0;
+    float cr_part = 0.0;
+    vec3 cr_local = vec3(0.0);
+    float crt;
+    vec3 crn;
+    if (crusher_trace(ro, rd, best, crt, crn, cr_idx, cr_part, cr_local)) {
+        best = crt; hit_n = crn; mat = MAT_CRUSHER;
+    }
+
+    int rk_idx = 0;
+    float rkt;
+    vec3 rkn;
+    if (rock_trace(ro, rd, best, rkt, rkn, rk_idx)) {
+        best = rkt; hit_n = rkn; mat = MAT_ROCK;
     }
 
     int mn_idx = 0;
@@ -1729,19 +1990,14 @@ void main() {
         float pulse = 0.80 + 0.20 * sin(WORLD_T * 1.7 + float(i));
         aura += tint * corona(ro, rd, glow_tmax, c, pylon_shape[i].y * 1.2) * 0.22 * standing * pulse;
     }
-    // Loose ore glints where it fell, which is the whole reason to look at the
-    // floor in this mode.
-    for (int i = 0; i < NCHUNK; i++) {
-        if (chunks[i].w < 0.01) continue;
-        vec3 tint = ore_tint(chunk_fx[i].x);
-        vec2 ev = chunk_vfx(chunk_fx[i].w);
-        float twinkle = 0.7 + 0.3 * sin(WORLD_T * 3.0 + chunk_fx[i].y * 6.283);
-        float land_glow = ev.x * ev.x * 2.5;
-        float pickup_glow = ev.y * (1.0 + ev.y * 1.2);
-        float corona_size = chunks[i].w * 2.4 * (1.0 + ev.y * 0.8);
-        aura += tint * corona(ro, rd, glow_tmax, chunks[i].xyz, corona_size) *
-                (0.5 * twinkle + land_glow + pickup_glow);
+    // Ore going through the rolls lights the hopper from below.
+    for (int i = 0; i < 3; i++) {
+        float spin = crusher_fx[i].x;
+        if (spin < 0.05 || crusher_fx[i].w < 0.0) continue;
+        float flick = 0.75 + 0.25 * sin(WORLD_T * 41.0 + float(i)) * sin(WORLD_T * 27.0);
+        aura += ore_tint(crusher_fx[i].w) * corona(ro, rd, glow_tmax + 0.4, crusher_nip(i), 0.45) * spin * flick * 0.8;
     }
+    aura += vacuum_glow(ro, rd, glow_tmax);
 
     aura += target_mark_glow(ro, rd, glow_tmax, target_mark.xyz, target_mark.w);
 
@@ -1856,21 +2112,19 @@ void main() {
                 emissive += otint * edge * 0.30 * standing;
             }
         }
-        // Dump aprons: a team-coloured ring at the back of each base.
-        // Geometry must match DUMP_ZONE_BACK (2) and DUMP_ZONE_RADIUS (8) in
-        // src/mining.odin: centre at WORLD_SPAWN_R + 2 = 116.
-        // fx.z is local team (1 Ember, 2 Tide, 3 Verdant). Only that apron
-        // gets the bright pulse so "bank here" is your porch, not a rival's.
+        // Crusher aprons: a team-coloured arc round each machine, at about the
+        // range it is easy to shoot rocks in from. fx.z is the local team, and
+        // only its own arc gets the bright pulse, so "bring it here" is your
+        // porch and not a rival's.
         for (int t = 0; t < 3; t++) {
-            float ta = 1.5707963 + float(t) * 2.0943951;
-            vec2 dc = vec2(cos(ta), sin(ta)) * 116.0;
-            float od = length(hp.xy - dc);
-            float home = 1.0 - step(0.5, abs(fx.z - (float(t) + 1.0)));
-            float disc = 1.0 - smoothstep(7.2, 8.0, od);
-            float edge = 1.0 - smoothstep(0.0, mix(0.22, 0.30, home), abs(od - 8.0));
+            float od = length(hp.xy - crushers[t].xy);
+            if (od > 7.0) continue;
+            float home = 1.0 - step(0.5, abs(fx.z - crusher_fx[t].z));
+            float disc = 1.0 - smoothstep(5.6, 6.4, od);
+            float edge = 1.0 - smoothstep(0.0, mix(0.14, 0.22, home), abs(od - 6.4));
             float pulse = mix(1.0, 0.85 + 0.15 * sin(WORLD_T * 1.8 + float(t) * 2.094), home);
-            vec3 dtint = team_tint(float(t) + 1.0);
-            albedo = mix(albedo, albedo * mix(0.55, 0.45, home) + dtint * mix(0.45, 0.55, home), disc * mix(0.28, 0.45, home));
+            vec3 dtint = team_tint(crusher_fx[t].z);
+            albedo = mix(albedo, albedo * 0.5 + dtint * 0.5, disc * mix(0.22, 0.38, home));
             emissive += dtint * edge * pulse * mix(0.40, 0.75, home);
         }
         // Gust runes: a bright rim and three arms of wind turning inside it.
@@ -1957,30 +2211,70 @@ void main() {
         emissive += mix(core_emissive, rock_emissive, bump);
         spec_pow = mix(28.0, 14.0, bump);
         spec_amt = mix(0.16, 0.05 + 0.22 * raw + 0.10 * vein, bump);
-    } else if (mat == MAT_CHUNK) {
-        vec4 ch = chunks[ch_idx];
-        float ore = chunk_fx[ch_idx].x;
-        float seed = chunk_fx[ch_idx].y * 8.0;
-        vec2 ev = chunk_vfx(chunk_fx[ch_idx].w);
+    } else if (mat == MAT_ROCK) {
+        vec4 rk = rocks[rk_idx];
+        float ore = rock_fx[rk_idx].x;
+        float seed = rock_fx[rk_idx].z * 8.0;
+        float hot = rock_fx[rk_idx].w;
         vec3 tint = ore_tint(ore);
-        // Roughen the sphere: the grain field perturbed along the gradient reads
-        // as a broken lump without costing a march.
-        vec3 lp = (hp - ch.xyz) * (1.0 / max(ch.w, 0.01));
-        float e = 0.35;
-        vec3 gn = vec3(
-            pylon_grain(lp + vec3(e, 0.0, 0.0), 1.0, seed) - pylon_grain(lp - vec3(e, 0.0, 0.0), 1.0, seed),
-            pylon_grain(lp + vec3(0.0, e, 0.0), 1.0, seed) - pylon_grain(lp - vec3(0.0, e, 0.0), 1.0, seed),
-            pylon_grain(lp + vec3(0.0, 0.0, e), 1.0, seed) - pylon_grain(lp - vec3(0.0, 0.0, e), 1.0, seed));
-        hit_n = normalize(hit_n + gn * 1.4);
+        // In the rock's own frame, so the grain and the seams turn with it.
+        vec3 lp = quat_unrot(rock_rot[rk_idx], hp - rk.xyz) / rk.w;
+        vec3 flat_n = quat_unrot(rock_rot[rk_idx], hit_n);
+        vec4 grit = pylon_vnoise_d(lp * 3.1 + vec3(seed, -seed, seed * 0.5));
+        vec3 bump = quat_rot(rock_rot[rk_idx], grit.yzw - flat_n * dot(grit.yzw, flat_n));
+        hit_n = normalize(hit_n + bump * 0.16);
         float ndv = clamp(dot(hit_n, -rd), 0.0, 1.0);
-        albedo = ore_stone(ore) * (0.85 + 0.5 * pylon_grain(lp, 1.0, seed));
-        // All of a chunk is broken surface, so the seams are open all over it.
-        float base_glow = 0.55 + 0.9 * pylon_vein(lp * 2.0, seed);
-        float land_boost = ev.x * ev.x * 1.8;
-        float pickup_boost = ev.y * (2.0 + 1.5 * (1.0 - ev.y));
-        emissive += tint * base_glow * (0.5 + 0.5 * ndv) * (1.0 + land_boost + pickup_boost);
-        spec_pow = 20.0;
-        spec_amt = 0.10;
+        // Broken edges catch the light, which is what makes twelve flat faces
+        // read as rock and not as a die.
+        float edge = 1.0 - smoothstep(0.015, 0.11, rock_edge(rk_idx, lp) + (grit.x - 0.5) * 0.06);
+        float facet = 0.80 + 0.40 * hash13(floor(flat_n * 7.0) + seed);
+        float vein = pylon_vein(lp * 1.6, seed);
+        albedo = ore_stone(ore) * (0.60 + 0.70 * grit.x) * facet;
+        albedo = mix(albedo, albedo * 1.5 + tint * 0.12, edge * 0.7);
+        emissive += tint * (0.10 + 1.25 * vein) * (0.55 + 0.45 * ndv) * (1.0 + 1.6 * hot);
+        emissive += tint * edge * (0.14 + 0.55 * hot);
+        spec_pow = 22.0;
+        spec_amt = 0.12 + 0.14 * edge;
+    } else if (mat == MAT_CRUSHER) {
+        vec3 p = cr_local;
+        float spin = crusher_fx[cr_idx].x;
+        float ore = crusher_fx[cr_idx].w;
+        vec3 ttint = team_tint(crusher_fx[cr_idx].z);
+        float wear = pylon_vnoise(p * 7.0);
+        if (cr_part > CR_PLATE - 0.5) {
+            // The ramp: scraped bright down the middle where the ore slides.
+            float lane = 1.0 - smoothstep(0.5, 1.5, abs(p.y));
+            albedo = mix(vec3(0.15, 0.15, 0.17), vec3(0.42, 0.42, 0.45), lane * (0.35 + 0.65 * wear));
+            float slat = abs(fract(p.z * 2.2) - 0.5);
+            albedo *= 0.72 + 0.28 * smoothstep(0.02, 0.06, slat);
+            spec_pow = 30.0; spec_amt = 0.25 * lane;
+        } else if (cr_part > CR_ROLL - 0.5) {
+            // Steel, bright on the teeth and dark between them.
+            float r = length(vec2(abs(p.x) - CR_ROLL_X, p.z - CR_ROLL_Z));
+            float top = smoothstep(0.31, 0.40, r);
+            albedo = mix(vec3(0.10, 0.10, 0.11), vec3(0.62, 0.61, 0.60), top) * (0.7 + 0.5 * wear);
+            spec_pow = 40.0; spec_amt = 0.5 * top;
+        } else {
+            float inside = 1.0 - step(CR_HALF - 0.11, max(abs(p.x), abs(p.y)));
+            albedo = mix(vec3(0.17, 0.17, 0.20), vec3(0.30, 0.29, 0.29), inside) * (0.65 + 0.6 * wear);
+            // Bolts along the seams of the case.
+            vec2 face = abs(hit_n.z) < 0.5 ? vec2(abs(p.x) > abs(p.y) ? p.y : p.x, p.z) : p.xy;
+            vec2 bolt = vec2(abs(face.x) - 1.24, fract(face.y * 2.5) - 0.5);
+            albedo += vec3(0.16) * (1.0 - smoothstep(0.03, 0.045, length(bolt * vec2(1.0, 0.4)))) * (1.0 - inside);
+            // The team's light: along the rim, and round the window.
+            float rim = 1.0 - smoothstep(0.02, 0.05, abs(p.z - CR_RIM_Z + 0.10));
+            rim *= (1.0 - inside);
+            float win = sd_box(vec3(p.y, p.z - 0.82, 0.0), vec3(0.80, 0.36, 1.0));
+            float frame = (1.0 - smoothstep(0.02, 0.05, abs(win - 0.07))) * step(CR_HALF - 0.05, p.x);
+            emissive += ttint * (rim * 0.8 + frame * (0.7 + 0.8 * spin));
+            // Down in the throat it is lit by what the rolls have hold of.
+            spec_pow = 24.0; spec_amt = 0.16;
+        }
+        if (ore >= 0.0) {
+            float near_nip = exp(-3.2 * length(p - vec3(0.0, 0.0, CR_ROLL_Z + 0.2)));
+            emissive += ore_tint(ore) * near_nip * spin * 1.5;
+        }
+        albedo *= 0.6 + 0.4 * smoothstep(0.0, 0.5, p.z);
     } else if (mat == MAT_MINION) {
         float ore = minions[mn_idx].w - 1.0;
         float seed = minion_fx[mn_idx].w * 8.0;
@@ -2221,11 +2515,11 @@ void main() {
             vec3 c = pylons[i].xyz + vec3(0.0, 0.0, pylon_shape[i].x * 0.5);
             color += albedo * point_light(hp, hit_n, c, ore_tint(pylon_glow_ore(i)), 9.0 * standing, 22.0);
         }
-        for (int i = 0; i < NCHUNK; i++) {
-            if (chunks[i].w < 0.01) continue;
-            vec2 ev = chunk_vfx(chunk_fx[i].w);
-            float intensity = 0.9 * (1.0 + ev.x * 2.2 + ev.y * 3.0);
-            color += albedo * point_light(hp, hit_n, chunks[i].xyz, ore_tint(chunk_fx[i].x), intensity, 4.0);
+        for (int i = 0; i < 3; i++) {
+            float spin = crusher_fx[i].x;
+            if (spin < 0.05 || crusher_fx[i].w < 0.0) continue;
+            float flick = 0.75 + 0.25 * sin(WORLD_T * 41.0 + float(i)) * sin(WORLD_T * 27.0);
+            color += albedo * point_light(hp, hit_n, crusher_nip(i), ore_tint(crusher_fx[i].w), 4.5 * spin * flick, 7.0);
         }
         for (int i = 0; i < 12; i++) {
             vec4 p = projectiles[i];

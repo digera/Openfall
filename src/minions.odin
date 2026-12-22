@@ -5,12 +5,11 @@ import "core:math"
 
 // Lane minions: the layer that spends the four wallets.
 //
-// Every WAVE_PERIOD_SEC each team gets a wave out of its base. The base wave
-// is free. Each coloured ore then buys at most one extra body, and only while
-// the wallet still holds WAVE_ORE_COST: own ore is one more fodder, a rival's
-// ore is one pusher aimed at the *other* rival's lane. Leftover ore waits for
-// the next wave, so a stack of 100 is ten waves of one extra, not a flood.
-// Gold is the exception: the whole stack still buys one heavy that stays home.
+// Every WAVE_PERIOD_SEC each team gets a free wave of fodder out of its base.
+// Everything past that is bought, one body at a time, by the crusher at the
+// back of the base (crusher.odin) as ore goes through it: own ore is one more
+// fodder, a rival's ore is one pusher aimed at the *other* rival's lane, and
+// gold is a heavy that stays home. A body steps out the moment it is paid for.
 //
 // Minions are deliberately not entities. A Character_State carries mana, a
 // spell bar, a name and a roster slot, and there are only MAX_ENTITIES of them
@@ -52,12 +51,11 @@ Minion_Mode :: enum u8 {
 WAVE_PERIOD_SEC  :: f32(30.0)
 WAVE_FODDER_BASE :: 3        // what a team that banked nothing still gets
 
-// One extra body per coloured ore per wave, paid up front. 100 ore is ten
-// waves of one extra, then the wallet is empty. Gold does not use this.
+// One body per this much of a colour, the moment the crusher has ground it.
 WAVE_ORE_COST :: f32(10.0)
 
-// Gold buys one heavy, and only while the last one is dead. The whole stack
-// is dumped into that one body: HEAVY_GOLD_COST is the 1.0x HP mark.
+// Gold buys one heavy, and only while the last one is dead. All the gold
+// ground so far goes into that one body: HEAVY_GOLD_COST is the 1.0x HP mark.
 HEAVY_GOLD_COST :: f32(90.0)
 
 MINION_FODDER_HP :: f32(55.0)
@@ -113,7 +111,7 @@ PYLON_REBUILD_FRAC :: f32(0.85)
 CENTRE_CLAIM_FRAC :: f32(1.0)
 
 // Only fodder pay out, and only in their own team's ore. This is the renewable
-// trickle the whole economy runs on: kill their wave, walk over their rock.
+// trickle the whole economy runs on: kill their wave, take their rock.
 MINION_ORE_DROP :: f32(10.0)
 
 // How many live nodes close the centre race. 1.0 of 24 is 24; a fractional
@@ -304,88 +302,68 @@ minion_spawn :: proc(
 	return m
 }
 
-// One team's wave. The free fodder always walk. Each coloured ore then pays
-// WAVE_ORE_COST for one extra body, at most one per colour, and the rest of
-// the stack stays in the wallet. Gold is still dumped whole into one heavy.
-//
-// Spend only after the body exists. A failed claim must not eat the ore.
-minion_wave_spawn :: proc(world: ^Minion_World, match: ^Match, team: Team_ID) {
-	ti := team_index(team)
-	if ti < 0 {
+// One team's free wave.
+minion_wave_spawn :: proc(world: ^Minion_World, team: Team_ID) {
+	if team_index(team) < 0 {
 		return
 	}
-	alive, heavies := minion_count_for(world, team)
-	room := MAX_MINIONS_PER_TEAM - alive
-	if room <= 0 {
-		return
-	}
-	slot := 0
-
-	fodder := min(WAVE_FODDER_BASE, room)
-	for _ in 0 ..< fodder {
+	alive, _ := minion_count_for(world, team)
+	n := min(WAVE_FODDER_BASE, MAX_MINIONS_PER_TEAM - alive)
+	for slot in 0 ..< n {
 		if minion_spawn(world, .Fodder, team, team, slot, 1, MINION_BUILD_RADIUS) == nil {
 			break
 		}
-		slot += 1
 	}
-	room -= fodder
+}
 
-	// --- Own ore: one extra fodder on your own lane -------------------------
-	own := team_ore(team)
-	if room > 0 && match.wallets[ti][ore_index_of(own)] >= WAVE_ORE_COST {
-		if minion_spawn(world, .Fodder, team, team, slot, 1, MINION_BUILD_RADIUS) != nil {
-			match_spend_ore(match, team, own, WAVE_ORE_COST)
-			slot += 1
+// Turn what a team's crusher has ground into bodies, as many as it covers.
+// They step out of the machine's chute. Returns how many.
+//
+// Spend only after the body exists. A failed claim must not eat the ore.
+minion_buy :: proc(world: ^Minion_World, match: ^Match, team: Team_ID) -> (bought: int) {
+	ti := team_index(team)
+	if ti < 0 {
+		return 0
+	}
+	alive, heavies := minion_count_for(world, team)
+	room := MAX_MINIONS_PER_TEAM - alive
+
+	// Own ore: one more fodder on your own lane. Rival ore: one pusher, aimed
+	// around the triangle. Ember in the hopper sends a body at Tide, Tide sends
+	// one at Ember, and the same rotation for the third colour. Steal from one
+	// neighbour, hit the other.
+	for ore_of in TEAMS {
+		kind := team_ore(ore_of)
+		// Ground a sixtieth of a second at a time, ten ore can add up to a hair
+		// under ten.
+		purse := &match.wallets[ti][ore_index_of(kind)]
+		for room > 0 && purse^ >= WAVE_ORE_COST - 0.01 {
+			own := ore_of == team
+			m := minion_spawn(world, own ? .Fodder : .Pusher, team, own ? team : team_third(team, ore_of),
+				0, 1, own ? MINION_BUILD_RADIUS : 0)
+			if m == nil {
+				return
+			}
+			m.pos = crusher_chute(team, int(m.id))
+			purse^ = max(purse^ - WAVE_ORE_COST, 0)
 			room -= 1
-			fodder += 1
+			bought += 1
 		}
 	}
 
-	// --- Rival ore: one pusher per colour, aimed around the triangle --------
-	// Ember in the wallet sends a body at Tide, Tide sends one at Ember, and
-	// the same rotation for the third colour. Steal from one neighbour, hit
-	// the other.
-	pushers := 0
-	for rival in TEAMS {
-		if rival == team || room <= 0 {
-			continue
-		}
-		kind := team_ore(rival)
-		target_lane := team_third(team, rival)
-		if target_lane == .None {
-			continue
-		}
-		if match.wallets[ti][ore_index_of(kind)] < WAVE_ORE_COST {
-			continue
-		}
-		if minion_spawn(world, .Pusher, team, target_lane, slot, 1, 0) == nil {
-			break
-		}
-		match_spend_ore(match, team, kind, WAVE_ORE_COST)
-		slot += 1
-		room -= 1
-		pushers += 1
-	}
-
-	// --- Gold: one heavy, dump the whole stack, scale the body --------------
-	//
-	// Only while the last one is dead. Leftover gold is not a save for later:
-	// HEAVY_GOLD_COST is the 1.0x mark, more gold is a thicker bodyguard, less
-	// is a thinner one. Scaling one body reads in a 4.5 m lane; stacking
-	// several would not.
-	heavy := 0
+	// Gold: one heavy, only while the last one is dead, scaled by everything
+	// that has gone through since. Scaling one body reads in a 4.5 m lane;
+	// stacking several would not.
 	gold := match.wallets[ti][ore_index_of(.Gold)]
-	if room > 0 && heavies == 0 && gold > 0 && match_spend_ore(match, team, .Gold, gold) {
+	if room > 0 && heavies == 0 && gold >= CRUSHER_HEAVY_GOLD - 0.01 {
 		hp := clampf(gold / HEAVY_GOLD_COST, 0.35, 2.5)
-		if minion_spawn(world, .Heavy, team, team, slot, hp, 0) != nil {
-			heavy = 1
+		if m := minion_spawn(world, .Heavy, team, team, 0, hp, 0); m != nil {
+			m.pos = crusher_chute(team, 1)
+			match_spend_ore(match, team, .Gold, gold)
+			bought += 1
 		}
 	}
-
-	if SERVER_VERBOSE {
-		server_log("[Wave] %s: %d fodder, %d pushers, %d heavy",
-			team_name(team), fodder, pushers, heavy)
-	}
+	return
 }
 
 // ---------------------------------------------------------------------------
@@ -884,7 +862,7 @@ minions_tick :: proc(
 		world.wave_timer += WAVE_PERIOD_SEC
 		world.wave_number += 1
 		for team in TEAMS {
-			minion_wave_spawn(world, match, team)
+			minion_wave_spawn(world, team)
 		}
 		if SERVER_VERBOSE {
 			minions_report(world)

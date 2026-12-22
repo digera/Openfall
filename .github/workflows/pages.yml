@@ -19,7 +19,7 @@ concurrency:
 
 env:
   # The WebGPU glue is Odin's, so this is the release the web build is developed
-  # against rather than release.yml's.
+  # against. release.yml uses the same one.
   ODIN_RELEASE: dev-2026-12
   GLSLANG_RELEASE: 16.7.0
   NAGA_RELEASE: 29.0.3

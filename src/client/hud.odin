@@ -141,7 +141,7 @@ hud_lobby_frame :: proc(gc: ^Game_Client, cols, rows: f32, title: string) {
 	}
 
 	hud_color3f(0.42, 0.40, 0.38)
-	hud_center_text(cols, rows - 1, fmt.tprintf("WASD move  /  Shift sprint  /  Space jump, on landing hop  /  E gust  /  G drop haul  /  1-%d spells  /  LMB cast  /  Z X C transfers  /  Esc unlock mouse", HOTBAR_SLOTS))
+	hud_center_text(cols, rows - 1, fmt.tprintf("WASD move  /  Shift sprint  /  Space jump, on landing hop  /  E gust  /  hold F vacuum  /  hold G shoot rocks  /  1-%d spells  /  LMB cast  /  Z X C transfers  /  Esc unlock mouse", HOTBAR_SLOTS))
 }
 
 @(private = "file")
@@ -394,7 +394,8 @@ hud_playing :: proc(gc: ^Game_Client, cols, rows: f32) {
 			}
 		}
 
-		// The wallet: what the local team has banked, one column per ore.
+		// The wallet: what the local team's crusher has eaten and not yet turned
+		// into a body, one column per ore.
 		// Enemy ore buys extra pushers that walk the *other* rival's lane, so a
 		// stack of Ember on Verdant's HUD is a Tide problem, not an Ember one.
 		if world.local_team != .None && world.local_team != .Spectator {
@@ -449,18 +450,8 @@ hud_playing :: proc(gc: ^Game_Client, cols, rows: f32) {
 		glow := world.haul_pulse * world.haul_pulse
 		hud_color(base * (1.0 + glow * 0.8) + vec3{glow * 0.4, glow * 0.4, glow * 0.4})
 		hud_printf("HAUL %.0f/%.0f  ", haul, CARRY_CAPACITY_MAX)
-		// G is ignored in your own dump — standing there already banks — so the
-		// haul line says BANKING instead of offering a drop that will not fire.
-		// The server owns the dump; this hint lives for the snapshot delay
-		// while predicted haul is still in the pack.
-		if in_dump_zone(local.pos, world.local_team) {
-			pulse := 0.7 + 0.3 * math.sin(f32(world.local_time) * 3.0)
-			hud_color3f(0.85 * pulse, 0.95 * pulse, 0.50 * pulse)
-			hud_puts("BANKING")
-		} else {
-			hud_puts("[G drop]")
-		}
 	}
+	hud_rock_hint(world, local, haul, cols, rows)
 
 	// --- Hotbar (bottom center) ------------------------------------------------
 	slot_w: f32 = 14
@@ -567,8 +558,8 @@ hud_playing :: proc(gc: ^Game_Client, cols, rows: f32) {
 
 	if world.have_game_state && Match_State(gs.match_state) == .Waiting {
 		hud_color3f(0.7, 0.68, 0.62)
-		hud_center_text(cols, 6, "carry ore back to your base dump to bank it - your own rock thickens the next wave")
-		hud_center_text(cols, 7, "bring the golden tower down, then raise your own in its place")
+		hud_center_text(cols, 6, "mine rocks loose, hold F to vacuum them up, then hold G to shoot them into the crusher at your base")
+		hud_center_text(cols, 7, "every 10 ore crushed is a minion  /  bring the golden tower down, then raise your own in its place")
 	}
 
 	// Taking a tower does not open a push; it turns the owner's waves into a
@@ -766,6 +757,28 @@ hud_target_panel :: proc(world: ^Client_World, cols: f32, row: f32) {
 	if haul > 0 {
 		hud_color(ore_color(carry_dominant(remote.carrying_ore)))
 		hud_center_text(cols, row + 2, fmt.tprintf("haul %.0f/%.0f", haul, CARRY_CAPACITY_MAX))
+	}
+}
+
+// One line over the hotbar saying what the vacuum key or the shoot key is good
+// for right now, and nothing when neither is.
+@(private = "file")
+hud_rock_hint :: proc(world: ^Client_World, local: Character_State, haul, cols, rows: f32) {
+	if local.dead || team_index(world.local_team) < 0 {
+		return
+	}
+	row := rows - 7
+	to := crusher_position(world.local_team) - local.pos
+	if haul > 0 && to.x * to.x + to.y * to.y < 12 * 12 {
+		pulse := 0.7 + 0.3 * math.sin(f32(world.local_time) * 3.0)
+		hud_color3f(0.85 * pulse, 0.95 * pulse, 0.50 * pulse)
+		hud_center_text(cols, row, "hold G to shoot your rocks into the crusher")
+	} else if haul > CARRY_CAPACITY_MAX - CHUNK_ORE_BASE {
+		hud_color3f(1.0, 0.85, 0.45)
+		hud_center_text(cols, row, "pack full - take it to the crusher in your base")
+	} else if client_rock_in_reach(world, local) {
+		hud_color3f(0.80, 0.86, 0.92)
+		hud_center_text(cols, row, "hold F to vacuum up the rocks")
 	}
 }
 

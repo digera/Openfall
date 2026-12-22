@@ -37,6 +37,10 @@ LIBRARY := [?]Library_Entry {
 	{"land", make_land},
 	{"jump", make_jump},
 	{"gust_launch", make_gust_launch},
+	{"vacuum_loop", make_vacuum_loop},
+	{"rock_gulp", make_rock_gulp},
+	{"rock_shot", make_rock_shot},
+	{"rock_crunch", make_rock_crunch},
 }
 
 @(private)
@@ -636,5 +640,75 @@ make_gust_launch :: proc() -> wb.Patch {
 		{"osc_1", "gain_1"}, {"gain_1", "out"},
 		{"noise_1", "filter_1"}, {"filter_1", "gain_2"}, {"gain_2", "out"},
 		{"noise_2", "filter_2"}, {"filter_2", "gain_3"}, {"gain_3", "panner_1"}, {"panner_1", "out"},
+	}))
+}
+
+// Rocks. The vacuum is a grain of rushing air over a motor's hum, retriggered
+// while it runs. A rock going in is a hollow pop that rises, one going out a
+// thump that falls, so the two are told apart with your eyes elsewhere. The
+// crusher is a retriggered grain too: gravel through a clenched filter, a low
+// lurch under it, and a tooth letting go.
+
+make_vacuum_loop :: proc() -> wb.Patch {
+	nodes := [?]wb.Graph_Node {
+		out_node(),
+		noise("noise_1", 60, "rush", 0.24, 0),
+		filter("filter_1", 60, "rushBp", .Bandpass, 760, 940, 1.1, 0.22, 0.05),
+		gain("gain_1", 60, "rushAmp", 0.13, 0.24, 0, 0.05),
+		osc("osc_1", 260, "motor", .Triangle, 118, 124, 0.22, 0, 0.02, .Lin),
+		gain("gain_2", 260, "motorAmp", 0.07, 0.22, 0, 0.04),
+	}
+	return patch("Vacuum Loop", "play_vacuum_loop", nodes[:], link([][2]string{
+		{"noise_1", "filter_1"}, {"filter_1", "gain_1"}, {"gain_1", "out"},
+		{"osc_1", "gain_2"}, {"gain_2", "out"},
+	}))
+}
+
+make_rock_gulp :: proc() -> wb.Patch {
+	nodes := [?]wb.Graph_Node {
+		out_node(),
+		osc("osc_1", 60, "pop", .Sine, 130, 310, 0.07, 0, 0.09, .Exp),
+		gain("gain_1", 60, "popAmp", 0.18, 0.07, 0, 0.06),
+		osc("osc_2", 240, "knock", .Triangle, 520, 300, 0.03, 0.045, 0.12, .Exp),
+		gain("gain_2", 240, "knockAmp", 0.08, 0.03, 0.045, 0.1),
+	}
+	return patch("Rock Gulp", "play_rock_gulp", nodes[:], link([][2]string{
+		{"osc_1", "gain_1"}, {"gain_1", "out"},
+		{"osc_2", "gain_2"}, {"gain_2", "out"},
+	}))
+}
+
+make_rock_shot :: proc() -> wb.Patch {
+	nodes := [?]wb.Graph_Node {
+		out_node(),
+		osc("osc_1", 60, "thump", .Sine, 210, 58, 0.11, 0, 0.07, .Exp),
+		gain("gain_1", 60, "thumpAmp", 0.24, 0.11, 0, 0.05),
+		noise("noise_1", 240, "puff", 0.09, 0),
+		filter("filter_1", 240, "puffBp", .Bandpass, 1500, 420, 0.9, 0.08, 0.1),
+		gain("gain_2", 240, "puffAmp", 0.13, 0.09, 0, 0.08),
+	}
+	return patch("Rock Shot", "play_rock_shot", nodes[:], link([][2]string{
+		{"osc_1", "gain_1"}, {"gain_1", "out"},
+		{"noise_1", "filter_1"}, {"filter_1", "gain_2"}, {"gain_2", "out"},
+	}))
+}
+
+make_rock_crunch :: proc() -> wb.Patch {
+	nodes := [?]wb.Graph_Node {
+		out_node(),
+		noise("noise_1", 60, "gravel", 0.17, 0),
+		filter("filter_1", 60, "gravelBp", .Bandpass, 620, 380, 1.7, 0.15, 0.25),
+		shaper("shaper_1", 60, "clench", 4),
+		gain("gain_1", 60, "gravelAmp", 0.17, 0.17, 0, 0.18),
+		osc("osc_1", 240, "lurch", .Sawtooth, 54, 41, 0.18, 0, 0.09, .Exp),
+		filter("filter_2", 240, "lurchLp", .Lowpass, 260, 0, 0.9, 0, 0),
+		gain("gain_2", 240, "lurchAmp", 0.20, 0.18, 0, 0.1),
+		osc("osc_2", 420, "tooth", .Triangle, 940, 210, 0.03, 0.05, 0.3, .Exp),
+		gain("gain_3", 420, "toothAmp", 0.07, 0.03, 0.05, 0.3),
+	}
+	return patch("Rock Crunch", "play_rock_crunch", nodes[:], link([][2]string{
+		{"noise_1", "filter_1"}, {"filter_1", "shaper_1"}, {"shaper_1", "gain_1"}, {"gain_1", "out"},
+		{"osc_1", "filter_2"}, {"filter_2", "gain_2"}, {"gain_2", "out"},
+		{"osc_2", "gain_3"}, {"gain_3", "out"},
 	}))
 }

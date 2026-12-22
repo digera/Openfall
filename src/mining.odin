@@ -52,7 +52,7 @@ mining_pick_tick :: proc(
 		eye := character_eye_position(char)
 		dir := camera_forward(char.yaw, char.pitch)
 		at, dist, tower_id, node_id, ready := pick_aim(towers, eye, dir, team)
-		casting := world.spell_states[i].channel_spell != .None
+		casting := world.spell_states[i].channel_spell != .None || pack_in_hand(world.inputs[i])
 		if !pick_step(p, dt, ready, casting) || !ready {
 			// No slam this tick, or the head came down on nothing: the swing
 			// carried on after the rock left the crosshair.
@@ -97,9 +97,9 @@ body_blocks_pick :: proc(world: ^Entity_World, miner: Entity_ID, origin, dir: ve
 // ---------------------------------------------------------------------------
 // Harvest + Carry
 
-// Shared across all ore kinds. A gold node is 18 and a lane node is 8, so a
-// full pack is several prize lumps or a dozen ordinary chunks: you can stay
-// out for a real haul, but you still cannot vacuum the floor.
+// Shared across all ore kinds. A gold rock is 18 and a lane rock is 8, so a
+// full pack is a dozen ordinary rocks or half as many prize ones: you can stay
+// out for a real haul, but you cannot clear the floor.
 CARRY_CAPACITY_MAX :: f32(100.0)
 
 // Linear slow from 1.0 empty to CARRY_SPEED_MIN at a full pack. Load and
@@ -112,14 +112,9 @@ CARRY_SPEED_MIN :: f32(0.60)
 // bytes for four kinds instead of sixteen floats that would blow the MTU.
 CARRY_WIRE_SCALE :: f32(2.55)
 
-// Bots turn for home once they are holding most of a pack, and keep walking
-// until the dump actually empties them.
+// Bots turn for home once they are holding most of a pack, and stay at the
+// crusher until the pack is empty.
 CARRY_DUMP_THRESHOLD :: f32(60.0)
-
-// Dump apron at the back of each base, matching the spawn fan. Shader rings
-// in scene.glsl must stay on these two numbers.
-DUMP_ZONE_BACK   :: f32(2.0)
-DUMP_ZONE_RADIUS :: f32(8.0)
 
 carry_total :: proc(carry: [ORE_COUNT]f32) -> f32 {
 	sum := f32(0)
@@ -144,152 +139,6 @@ carry_dominant :: proc(carry: [ORE_COUNT]f32) -> Ore_Kind {
 carry_speed_mult :: proc(carry: [ORE_COUNT]f32) -> f32 {
 	load := saturate(carry_total(carry) / CARRY_CAPACITY_MAX)
 	return lerpf(1.0, CARRY_SPEED_MIN, load)
-}
-
-// Players walking over settled ore pick it up into personal carry (multi-kind,
-// shared 100 cap). Partial pickup leaves the remainder on the ground.
-//
-// One pass over the floor: each lump goes to the nearest living body in range
-// that still has room. Walking a pile therefore vacuums it in a tick, and two
-// people standing on the same scatter split it by who is closer to each rock
-// rather than by entity-id order taking the whole heap.
-mining_harvest_tick :: proc(chunks: ^Ore_Chunk_World, world: ^Entity_World) {
-	if chunks.count <= 0 {
-		return
-	}
-	reach2 := CHUNK_PICKUP_R * CHUNK_PICKUP_R
-	for ci in 0 ..< MAX_ORE_CHUNKS {
-		c := &chunks.chunks[ci]
-		if !c.active || !c.rest {
-			continue
-		}
-		slot := ore_index_of(c.ore)
-		if slot < 0 {
-			continue
-		}
-		best_i := -1
-		best_d2 := reach2
-		for i in 1 ..< MAX_ENTITIES {
-			id := Entity_ID(i)
-			if !entity_alive(world, id) {
-				continue
-			}
-			team := world.teams[i]
-			if team == .None || team == .Spectator {
-				continue
-			}
-			char := &world.characters[i]
-			if carry_total(char.carrying_ore) >= CARRY_CAPACITY_MAX {
-				continue
-			}
-			// Reach from the body's middle, not its feet, so ore resting against a
-			// step is still collectable.
-			at := char.pos + vec3{0, 0, CHARACTER_HEIGHT_M * 0.5}
-			d2 := len2_vec3(c.pos - at)
-			if d2 < best_d2 {
-				best_d2 = d2
-				best_i = i
-			}
-		}
-		if best_i < 0 {
-			continue
-		}
-		char := &world.characters[best_i]
-		total := carry_total(char.carrying_ore)
-		pickup := min(c.amount, CARRY_CAPACITY_MAX - total)
-		if pickup <= 0 {
-			continue
-		}
-		char.carrying_ore[slot] += pickup
-		if SERVER_VERBOSE {
-			server_log("[Ore] %d picked up %.0f %s (now carrying %.0f / %.0f)",
-				Entity_ID(best_i), pickup, ore_name(c.ore), carry_total(char.carrying_ore), CARRY_CAPACITY_MAX)
-		}
-		if pickup >= c.amount {
-			ore_chunk_consume(chunks, ci)
-		} else {
-			c.amount -= pickup
-			c.radius = ore_chunk_radius_for(c.amount)
-		}
-	}
-}
-
-// G tosses the pack onto the floor. Ignored in your own dump (standing there
-// already banks) and while dead (death has its own drop). Newly tossed lumps
-// are airborne, so harvest this tick cannot swallow them back.
-mining_drop_tick :: proc(chunks: ^Ore_Chunk_World, world: ^Entity_World) {
-	for i in 1 ..< MAX_ENTITIES {
-		id := Entity_ID(i)
-		if !world.inputs[i].drop {
-			continue
-		}
-		if !entity_alive(world, id) {
-			continue
-		}
-		char := world.characters[i]
-		if carry_total(char.carrying_ore) <= 0 {
-			continue
-		}
-		if in_dump_zone(char.pos, world.teams[i]) {
-			continue
-		}
-		entity_drop_carried_ore(&char, chunks, id, camera_forward(char.yaw, 0))
-		world.characters[i] = char
-	}
-}
-
-// Client prediction: clear the pack so the legs speed up this tick. The server
-// still owns the lumps on the floor; a failed spawn reconciles the ore back.
-carry_apply_predicted_drop :: proc(char: ^Character_State, drop: bool) {
-	if drop && !char.dead {
-		char.carrying_ore = {}
-	}
-}
-
-mining_dump_tick :: proc(world: ^Entity_World, match: ^Match) {
-	for i in 1 ..< MAX_ENTITIES {
-		id := Entity_ID(i)
-		if !entity_alive(world, id) {
-			continue
-		}
-		team := world.teams[i]
-		char := &world.characters[i]
-		if carry_total(char.carrying_ore) <= 0 || !in_dump_zone(char.pos, team) {
-			continue
-		}
-		for k in 0 ..< ORE_COUNT {
-			amt := char.carrying_ore[k]
-			if amt <= 0 {
-				continue
-			}
-			kind := ore_from_index(k)
-			match_credit_ore(match, team, kind, amt)
-			if SERVER_VERBOSE {
-				server_log("[Ore] %d banked %.0f %s", id, amt, ore_name(kind))
-			}
-			char.carrying_ore[k] = 0
-		}
-	}
-}
-
-in_dump_zone :: proc(pos: vec3, team: Team_ID) -> bool {
-	if team == .None || team == .Spectator {
-		return false
-	}
-	c := team_dump_position(team)
-	d := vec3{pos.x - c.x, pos.y - c.y, 0}
-	return len2_vec3(d) <= DUMP_ZONE_RADIUS * DUMP_ZONE_RADIUS
-}
-
-// Back of the spawn fan, so walking into your own base to respawn or reset
-// is also the banking trip. Enemy dumps do nothing.
-team_dump_position :: proc(team: Team_ID) -> vec3 {
-	if team == .None || team == .Spectator {
-		return {0, 0, WORLD_FLOOR_Z}
-	}
-	p := team_dir(team) * (WORLD_SPAWN_R + DUMP_ZONE_BACK)
-	p.z = WORLD_FLOOR_Z
-	return p
 }
 
 mining_report :: proc(towers: ^Tower_World) {

@@ -16,6 +16,7 @@ import "core:strconv"
 //   Welcome          entity id + team
 //   Snapshot         per-client world state, 30Hz, nearest-N entities
 //   GameState        match / tower node HP / team wallets, 10Hz
+//   Rocks            every loose rock that is moving, 30Hz, the same to everyone
 //   Roster           who is playing and how they are doing, 2Hz, everyone
 //
 // The snapshot is interest-managed: it carries the nearest handful of bodies
@@ -32,7 +33,7 @@ import "core:strconv"
 // two towers that changed this tick so cover you are standing in does not
 // wait on the HUD packet.
 
-PROTOCOL_VERSION :: u8(27)  // Towers are mined with the pickaxe, not spells; entity flags carry the swing
+PROTOCOL_VERSION :: u8(28)  // Rocks are rigid bodies in their own packet; vacuum and crusher
 MAX_PACKET_SIZE  :: 1400
 
 Packet_Type :: enum u8 {
@@ -46,6 +47,7 @@ Packet_Type :: enum u8 {
 	Server_Lobby        = 7,
 	Server_Roster       = 8,
 	Client_Leave        = 9,
+	Server_Rocks        = 10,
 }
 
 INPUT_REDUNDANCY :: 3
@@ -62,7 +64,6 @@ MAX_SNAPSHOT_PROJECTILES   :: 12
 MAX_SNAPSHOT_STRIKES       :: 4
 MAX_SNAPSHOT_BEAMS         :: 4
 MAX_SNAPSHOT_COMBAT_EVENTS :: 8
-MAX_SNAPSHOT_CHUNKS        :: 8
 MAX_SNAPSHOT_TOWERS        :: 2
 MAX_SNAPSHOT_PADS          :: 4
 
@@ -131,6 +132,7 @@ Snapshot_Entity :: struct {
 
 	// Mid-swing with the pickaxe. Everyone else runs their own stroke clock
 	// from the edge this makes, so one bit is the whole animation.
+	vacuuming:     bool,
 	mining: bool,
 
 	// Ore carry: per-kind amounts. On the wire each kind is one u8 scaled by
@@ -185,19 +187,6 @@ Snapshot_Combat_Event :: struct {
 	damage:     u16,        // running total for this line, whole HP
 }
 
-// A lump of ore on the floor. Unlike everything else in a snapshot these are
-// world state rather than effects, but they are numerous, short-lived and only
-// interesting nearby, so they are interest-managed like projectiles rather than
-// riding the slow GameState packet.
-Snapshot_Chunk :: struct {
-	id:     Ore_Chunk_ID,
-	ore:    Ore_Kind,
-	pos:    vec3,
-	vel:    vec3,
-	radius: f32,
-	rest:   bool,   // settled and ready to pick up
-}
-
 // A Gust rune on the floor. Unlike a projectile the client does more than draw
 // it: the owner's prediction launches off it, so the position is kept to the
 // centimetre and `ridden` says whether the server has already thrown this
@@ -247,10 +236,36 @@ Server_Snapshot_Packet :: struct {
 	combat_events:      [MAX_SNAPSHOT_COMBAT_EVENTS]Snapshot_Combat_Event,
 	tower_count:      u8,
 	towers:           [MAX_SNAPSHOT_TOWERS]Snapshot_Tower_Nodes,
-	chunk_count:      u8,
-	chunks:           [MAX_SNAPSHOT_CHUNKS]Snapshot_Chunk,
 	pad_count:        u8,
 	pads:             [MAX_SNAPSHOT_PADS]Snapshot_Pad,
+}
+
+// One rock, as of the packet's tick.
+Snapshot_Rock :: struct {
+	slot:   u8,
+	gen:    u8,   // low byte of the rock's id: a new one means a different rock in the slot
+	ore:    Ore_Kind,
+	shape:  u8,
+	held:   bool, // between a crusher's rolls
+	radius: f32,
+	pos:    vec3,
+	rot:    Rock_Quat,
+}
+
+// The rocks have a packet of their own because the snapshot is full and they
+// come in heaps. It is one packet for everybody: a rock flying past matters to
+// whoever it flies past, and sorting ninety of them per client would cost more
+// than sending them.
+//
+// `present` says which slots hold a rock at all, so one packet is enough to
+// learn that a rock is gone. Records are only the rocks worth describing:
+// everything moving, everything that stopped a moment ago, and a few of the
+// sleepers in turn so someone who just joined has the lot within half a second.
+Server_Rocks_Packet :: struct {
+	tick_id: u32,
+	present: [ROCKS_MASK_BYTES]u8,
+	count:   u8,
+	rocks:   [MAX_ORE_CHUNKS]Snapshot_Rock,
 }
 
 // Everyone in the match, whether or not they are in view. The same packet
@@ -287,6 +302,7 @@ Server_GameState_Packet :: struct {
 	// Four currencies per team: one ore per team plus gold. Whole units, so u16
 	// on the wire.
 	wallets:      [TEAM_COUNT][ORE_COUNT]u16,
+	crusher_spin: [TEAM_COUNT]u8,  // how fast each team's rolls are turning, 255 flat out
 	essence:      [TEAM_COUNT]f32,
 	// The centre race. Once the golden pylon is flat, one team at a time has
 	// a tower on the stump; `centre_share` is how much of it that team has
@@ -664,6 +680,7 @@ input_flags :: proc(input: Input_State) -> u8 {
 	if input.aim_lock { f |= 4 }
 	if input.drop     { f |= 8 }
 	if input.crouch   { f |= 16 }
+	if input.vacuum   { f |= 32 }
 	return f
 }
 
@@ -705,6 +722,7 @@ deserialize_client_input :: proc(buffer: []u8) -> (packet: Client_Input_Packet, 
 		in_.aim_lock = flags & 4 != 0
 		in_.drop = flags & 8 != 0
 		in_.crouch = flags & 16 != 0
+		in_.vacuum = flags & 32 != 0
 		in_.yaw = dequant_angle(br_i16(&r))
 		in_.pitch = dequant_angle(br_i16(&r))
 		in_.charge_spell = spell_id_from_wire(br_u8(&r))
@@ -766,7 +784,7 @@ deserialize_server_welcome :: proc(buffer: []u8) -> (packet: Server_Welcome_Pack
 WALLRUN_WIRE_BYTES :: 29 // active/timers, XY normals, plane, contact id and solid/ore lock mask
 HOP_WIRE_BYTES :: 2 // packed timing/held key, then spent air jumps
 SLIDE_WIRE_BYTES :: 3 // stance/edge flags, duration and boost cooldown
-SNAPSHOT_HEADER_BYTES :: 2 + 4 + 4 + HOP_WIRE_BYTES + WALLRUN_WIRE_BYTES + SLIDE_WIRE_BYTES + 9
+SNAPSHOT_HEADER_BYTES :: 2 + 4 + 4 + HOP_WIRE_BYTES + WALLRUN_WIRE_BYTES + SLIDE_WIRE_BYTES + 8
 SNAPSHOT_ENTITY_BYTES :: 1 + 12 + 12 + 2 + 2 + 1 + 2 + 2 + 2 + 1 + 1 + 2 + 4
                                           // id, pos, vel, yaw, pitch, flags, hp u16, mana u16, stam u16, team, slow, cast, carry[4] u8
 // Projectiles used to carry full f32 position and velocity, which they never
@@ -781,8 +799,6 @@ SNAPSHOT_BEAM_BYTES   :: 1 + 1 + 6 + 1 + BEAM_MAX_CHAINS + BEAM_MAX_CHAINS * 2
 SNAPSHOT_EVENT_BYTES  :: 1 + 1 + 1 + 1 + 2
 // pylon id + quantized node hp array (1 byte per node, 0=dead)
 SNAPSHOT_TOWER_NODE_BYTES :: 1 + MAX_NODES_PER_TOWER  // 1 + 32 = 33 bytes
-// id, ore+rest flag, pos, coarse velocity, radius
-SNAPSHOT_CHUNK_BYTES  :: 2 + 1 + 6 + 3 + 1
 // id, kind+team, pos, yaw, health
 SNAPSHOT_MINION_BYTES :: 2 + 1 + 6 + 1 + 1
 // id, team+ridden, pos, life
@@ -797,7 +813,6 @@ SNAPSHOT_WORST_BYTES ::
 	MAX_SNAPSHOT_BEAMS * SNAPSHOT_BEAM_BYTES +
 	MAX_SNAPSHOT_COMBAT_EVENTS * SNAPSHOT_EVENT_BYTES +
 	MAX_SNAPSHOT_TOWERS * SNAPSHOT_TOWER_NODE_BYTES +
-	MAX_SNAPSHOT_CHUNKS * SNAPSHOT_CHUNK_BYTES +
 	MAX_SNAPSHOT_PADS * SNAPSHOT_PAD_BYTES
 
 #assert(SNAPSHOT_WORST_BYTES <= MAX_PACKET_SIZE)
@@ -805,10 +820,17 @@ SNAPSHOT_WORST_BYTES ::
 GAMESTATE_TOWER_NODE_BYTES :: 1 + MAX_NODES_PER_TOWER  // intact + node hp array
 GAMESTATE_WORST_BYTES ::
 	2 + 3 + TEAM_COUNT * 4 + 1 + TEAM_COUNT + 4 + TEAM_COUNT +
-	TEAM_COUNT * ORE_COUNT * 2 +
+	TEAM_COUNT * ORE_COUNT * 2 + TEAM_COUNT +
 	MAX_PYLONS * GAMESTATE_TOWER_NODE_BYTES
 
 #assert(GAMESTATE_WORST_BYTES <= MAX_PACKET_SIZE)
+
+ROCKS_MASK_BYTES  :: (MAX_ORE_CHUNKS + 7) / 8
+// slot, generation, ore + shape + flags, radius, position, rotation
+ROCK_RECORD_BYTES :: 1 + 1 + 1 + 1 + 6 + 4
+ROCKS_WORST_BYTES :: 2 + 4 + ROCKS_MASK_BYTES + 1 + MAX_ORE_CHUNKS * ROCK_RECORD_BYTES
+
+#assert(ROCKS_WORST_BYTES <= MAX_PACKET_SIZE)
 
 // id, team, bot flag, kills, deaths, damage dealt, damage taken, length-prefixed name
 ROSTER_ENTRY_BYTES :: 1 + 1 + 1 + 1 + 1 + 2 + 2 + 1 + MAX_PLAYER_NAME_LEN
@@ -852,6 +874,7 @@ serialize_server_snapshot :: proc(packet: ^Server_Snapshot_Packet, buffer: []u8)
 		if e.crouched      { flags |= 16 }
 		if e.sliding       { flags |= 32 }
 		if e.mining        { flags |= 64 }
+		if e.vacuuming     { flags |= 128 }
 		bw_u8(&w, flags)
 		bw_u16(&w, quant_u16(e.health, 1))
 		bw_u16(&w, quant_u16(e.mana, 1))
@@ -943,23 +966,6 @@ serialize_server_snapshot :: proc(packet: ^Server_Snapshot_Packet, buffer: []u8)
 		}
 	}
 
-	kcount := min(int(packet.chunk_count), MAX_SNAPSHOT_CHUNKS)
-	bw_u8(&w, u8(kcount))
-	for i in 0..<kcount {
-		k := &packet.chunks[i]
-		bw_u16(&w, k.id)
-		tag := u8(k.ore) & 0x7F
-		if k.rest { tag |= 0x80 }
-		bw_u8(&w, tag)
-		bw_pos_cm(&w, k.pos)
-		// Half-metre-per-second steps: enough for a client to carry a falling
-		// lump between snapshots, and a resting one sends zeroes anyway.
-		for c in 0..<3 {
-			bw_i8(&w, i8(clampf(math.round(k.vel[c] * 2), -127, 127)))
-		}
-		bw_u8(&w, quant_u8(k.radius, 100))
-	}
-
 	gcount := min(int(packet.pad_count), MAX_SNAPSHOT_PADS)
 	bw_u8(&w, u8(gcount))
 	for i in 0..<gcount {
@@ -1002,6 +1008,7 @@ deserialize_server_snapshot :: proc(buffer: []u8) -> (packet: Server_Snapshot_Pa
 		e.crouched = flags & 16 != 0
 		e.sliding = flags & 32 != 0
 		e.mining = flags & 64 != 0
+		e.vacuuming = flags & 128 != 0
 		e.health = f32(br_u16(&r))
 		e.mana = f32(br_u16(&r))
 		e.stamina = f32(br_u16(&r)) / STAMINA_WIRE_SCALE
@@ -1118,24 +1125,6 @@ deserialize_server_snapshot :: proc(buffer: []u8) -> (packet: Server_Snapshot_Pa
 	}
 	packet.tower_count = u8(tcount)
 
-	kcount := min(int(br_u8(&r)), MAX_SNAPSHOT_CHUNKS)
-	for i in 0..<kcount {
-		k := &packet.chunks[i]
-		k.id = br_u16(&r)
-		tag := br_u8(&r)
-		k.rest = tag & 0x80 != 0
-		k.ore = ore_from_wire(tag & 0x7F)
-		k.pos = br_pos_cm(&r)
-		for c in 0..<3 {
-			k.vel[c] = f32(br_i8(&r)) / 2
-		}
-		k.radius = f32(br_u8(&r)) / 100.0
-		if !r.ok {
-			return {}, false
-		}
-	}
-	packet.chunk_count = u8(kcount)
-
 	gcount := min(int(br_u8(&r)), MAX_SNAPSHOT_PADS)
 	for i in 0..<gcount {
 		g := &packet.pads[i]
@@ -1228,6 +1217,7 @@ serialize_server_gamestate :: proc(packet: ^Server_GameState_Packet, buffer: []u
 	for i in 0..<TEAM_COUNT {
 		for k in 0..<ORE_COUNT { bw_u16(&w, packet.wallets[i][k]) }
 	}
+	for i in 0..<TEAM_COUNT { bw_u8(&w, packet.crusher_spin[i]) }
 	for i in 0..<MAX_PYLONS {
 		t := &packet.towers[i]
 		bw_u8(&w, quant_u8(t.intact, 255))
@@ -1254,6 +1244,7 @@ deserialize_server_gamestate :: proc(buffer: []u8) -> (packet: Server_GameState_
 	for i in 0..<TEAM_COUNT {
 		for k in 0..<ORE_COUNT { packet.wallets[i][k] = br_u16(&r) }
 	}
+	for i in 0..<TEAM_COUNT { packet.crusher_spin[i] = br_u8(&r) }
 	for i in 0..<MAX_PYLONS {
 		t := &packet.towers[i]
 		t.intact = f32(br_u8(&r)) / 255.0
@@ -1261,5 +1252,89 @@ deserialize_server_gamestate :: proc(buffer: []u8) -> (packet: Server_GameState_
 			t.node_hp[k] = br_u8(&r)
 		}
 	}
+	return packet, r.ok
+}
+
+// A rotation in 32 bits: drop the largest of the four numbers, since the other
+// three give it back, and say which one it was. Ten bits each for the rest is
+// about a fifth of a degree.
+rock_quat_pack :: proc(q: Rock_Quat) -> u32 {
+	big := 0
+	for i in 1 ..< 4 {
+		if abs(q[i]) > abs(q[big]) {
+			big = i
+		}
+	}
+	s := f32(q[big] < 0 ? -1 : 1)
+	out := u32(big)
+	for i in 0 ..< 4 {
+		if i != big {
+			v := clampf(q[i] * s * math.SQRT_TWO, -1, 1)
+			out = (out << 10) | u32(math.round((v * 0.5 + 0.5) * 1023))
+		}
+	}
+	return out
+}
+
+rock_quat_unpack :: proc(v: u32) -> Rock_Quat {
+	big := int(v >> 30)
+	q: Rock_Quat
+	shift := u32(20)
+	rest := f32(1)
+	for i in 0 ..< 4 {
+		if i != big {
+			c := (f32((v >> shift) & 1023) / 1023 * 2 - 1) / math.SQRT_TWO
+			q[i] = c
+			rest -= c * c
+			shift -= 10
+		}
+	}
+	q[big] = math.sqrt(max(rest, 0))
+	return rock_quat_norm(q)
+}
+
+serialize_server_rocks :: proc(packet: ^Server_Rocks_Packet, buffer: []u8) -> int {
+	w := bw_init(buffer)
+	write_header(&w, .Server_Rocks)
+	bw_u32(&w, packet.tick_id)
+	for b in packet.present { bw_u8(&w, b) }
+	count := min(int(packet.count), MAX_ORE_CHUNKS)
+	bw_u8(&w, u8(count))
+	for i in 0..<count {
+		k := &packet.rocks[i]
+		bw_u8(&w, k.slot)
+		bw_u8(&w, k.gen)
+		bw_u8(&w, (u8(k.ore) & 0x0F) | ((k.shape & 3) << 4) | (k.held ? 0x80 : 0))
+		bw_u8(&w, quant_u8(k.radius, 200))
+		bw_pos_cm(&w, k.pos)
+		bw_u32(&w, rock_quat_pack(k.rot))
+	}
+	return w.ok ? w.pos : 0
+}
+
+deserialize_server_rocks :: proc(buffer: []u8) -> (packet: Server_Rocks_Packet, ok: bool) {
+	r := br_init(buffer)
+	if !read_header(&r, .Server_Rocks) {
+		return {}, false
+	}
+	packet.tick_id = br_u32(&r)
+	for &b in packet.present { b = br_u8(&r) }
+	count := min(int(br_u8(&r)), MAX_ORE_CHUNKS)
+	for i in 0..<count {
+		k := &packet.rocks[i]
+		k.slot = br_u8(&r)
+		k.gen = br_u8(&r)
+		tag := br_u8(&r)
+		k.ore = ore_from_wire(tag & 0x0F)
+		k.shape = (tag >> 4) & 3
+		k.held = tag & 0x80 != 0
+		k.radius = f32(br_u8(&r)) / 200
+		k.pos = br_pos_cm(&r)
+		k.rot = rock_quat_unpack(br_u32(&r))
+		if !r.ok || int(k.slot) >= MAX_ORE_CHUNKS {
+			return {}, false
+		}
+	}
+	packet.count = u8(count)
 	return packet, r.ok
 }

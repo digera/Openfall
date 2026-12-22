@@ -1626,13 +1626,14 @@ tower_world_tick :: proc(world: ^Tower_World, chunks: ^Ore_Chunk_World, dt: f32)
 	for i in 0 ..< world.count {
 		t := &world.towers[i]
 		tower_collapse_tick(world, t, dt)
-		// One dead node = one chunk carrying that node's full ore. Splash that
-		// kills N nodes credits N * node_ore, so this loop emits N chunks.
+		// One dead node = one rock carrying that node's full ore. Splash that
+		// kills N nodes credits N * node_ore, so this loop emits N rocks.
 		kind := t.debt_ore
 		if kind == .None {
 			kind = t.ore
 		}
 		payout := ore_node_amount(kind)
+		shed := 0
 		for t.ore_debt + 0.001 >= payout && payout > 0.001 {
 			t.ore_debt -= payout
 			local := t.last_bite
@@ -1640,7 +1641,14 @@ tower_world_tick :: proc(world: ^Tower_World, chunks: ^Ore_Chunk_World, dt: f32)
 				local = {t.spiral_radius, 0, t.core_height * 0.5}
 			}
 			wp := tower_to_world(t, local)
-			ore_chunk_spawn_loose(chunks, kind, wp + vec3{0, 0, 0.5}, payout)
+			// Off the face it was cut from, clear of the bumps still standing.
+			// A cut that drops the whole top pays out many rocks from the one
+			// bite, so they come out up the column instead of on one spot.
+			out := norm_vec3(vec3{wp.x - t.base.x, wp.y - t.base.y, 0})
+			face := t.base + out * (tower_outer_radius(t) + 0.1)
+			at := vec3{face.x, face.y, wp.z + 0.3 + f32(shed % 12) * 0.45}
+			ore_chunk_spawn_loose(chunks, kind, at, payout, out)
+			shed += 1
 		}
 	}
 }

@@ -26,6 +26,8 @@
 | `Fizzle` | Charge dropped under 20% or a strike/heal lost its target |
 | `Land` / `Jump` | Movement |
 | `Gust_Launch` | Thrown off a Gust rune: low thump, then two rising bands of air. Flat for your own launch, placed (`Mid`) for someone else's |
+| `Vacuum_Loop` / `Rock_Gulp` / `Rock_Shot` | Vacuum grain, a rock going into a pack, a rock shot out of one |
+| `Rock_Crunch` | Crusher grain, for as long as its rolls have hold of something |
 
 Charge and beam "loops" are overlapping cached grains retriggered by `src/client/client_audio.odin`.
 

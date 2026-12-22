@@ -51,7 +51,8 @@ client_picks_tick :: proc(gc: ^Game_Client, dt: f32) {
 				team = world.local_team
 				// A wind-up, a tapped spell on its way out, or the frame a cast
 				// fired: the pick goes away and waits, as it does on the server.
-				casting = gc.charging_spell != .None || gc.tap_spell != .None || gc.cast_pulse > 0.9
+				casting = gc.charging_spell != .None || gc.tap_spell != .None || gc.cast_pulse > 0.9 ||
+					input.key_f || input.key_g
 			}
 		} else {
 			r := &world.remote_entities[i]
@@ -60,7 +61,7 @@ client_picks_tick :: proc(gc: ^Game_Client, dt: f32) {
 				eye = r.display_state.pos + vec3{0, 0, character_eye_height(r.display_state)}
 				dir = camera_forward(r.display_state.yaw, r.display_state.pitch)
 				team = r.team
-				casting = r.channel_spell != .None
+				casting = r.channel_spell != .None || r.vacuuming
 				swinging = r.mining
 			}
 		}

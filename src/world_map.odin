@@ -30,7 +30,8 @@ WORLD_LANE_PYLON_FAR_R :: f32(70)   // far-lane pylon
 WORLD_EXTENT          :: f32(125)     // rough outer radius (fog / culling)
 
 NUM_FLOOR_BOXES :: 11
-NUM_SOLID_BOXES :: 15  // 3 plaza pillars + 12 lane crates (4 per lane)
+NUM_COVER_BOXES :: 15  // 3 plaza pillars + 12 lane crates (4 per lane)
+NUM_SOLID_BOXES :: NUM_COVER_BOXES + TEAM_COUNT  // and a crusher at the back of each base
 
 world_floor_boxes: [NUM_FLOOR_BOXES]World_Box
 world_solid_boxes: [NUM_SOLID_BOXES]World_Box
@@ -97,7 +98,17 @@ world_map_init :: proc "contextless" () {
 		world_solid_boxes[s] = {center = d * 65.0 + side * 2.2 + vec3{0, 0, 1.15}, half = {1.0, 0.9, 1.15}, yaw = a}; s += 1
 		world_solid_boxes[s] = {center = d * 85.0 - side * 2.2 + vec3{0, 0, 1.15}, half = {1.0, 0.9, 1.15}, yaw = a}; s += 1
 	}
-	// s == NUM_SOLID_BOXES (3 pillars + 3 * 4 crates)
+	// s == NUM_COVER_BOXES (3 pillars + 3 * 4 crates)
+	// The crushers. To a body or a spell each is a plain block; only rocks,
+	// which the physics engine moves, find the hopper in the top of it.
+	for team in TEAMS {
+		world_solid_boxes[s] = {
+			center = crusher_position(team) + vec3{0, 0, CRUSHER_RIM_Z * 0.5},
+			half   = {CRUSHER_HALF, CRUSHER_HALF, CRUSHER_RIM_Z * 0.5},
+			yaw    = team_angle(team),
+		}; s += 1
+	}
+	// s == NUM_SOLID_BOXES
 	when WALLRUN_COURSE {
 		wallrun_course_init()
 	} else {
@@ -370,7 +381,8 @@ world_ray_hit :: proc(origin, dir: vec3, max_dist: f32, step: f32 = 0.25) -> f32
 	return blocked
 }
 
-// Spawn point inside a team base. Slots fan out laterally then backwards.
+// Spawn point inside a team base. Slots fan out laterally, then in rows towards
+// the lane: the crusher has the back wall.
 team_spawn_yaw :: proc(team: Team_ID) -> f32 {
 	when WALLRUN_ORE_REVERSE_DEMO { return -f32(math.PI)/2 }
 	when WALLRUN_GEOMETRY_DEMO==1 { return f32(math.PI)/6 }
@@ -396,7 +408,7 @@ team_spawn_position :: proc(team: Team_ID, slot: int) -> vec3 {
 	side := vec3{-d.y, d.x, 0}
 	lateral := f32((slot % 5) - 2) * 2.2
 	back := f32((slot / 5) % 3) * 2.2
-	p := d * (WORLD_SPAWN_R + back) + side * lateral
+	p := d * (WORLD_SPAWN_R - back) + side * lateral
 	p.z = WORLD_FLOOR_Z
 	return p
 }
