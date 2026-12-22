@@ -26,6 +26,9 @@ Desktop.ini
 $RECYCLE.BIN/
 .DS_Store
 
+# OpenGame CLI state and archives
+.opengame/
+
 # Editors
 .vscode/
 .idea/

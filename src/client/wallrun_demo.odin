@@ -1,7 +1,6 @@
 package main
 
 import "core:fmt"
-import "core:os"
 import "core:math"
 
 // Explicit build-only smoke harness. It uses the real network handshake,
@@ -107,7 +106,7 @@ wallrun_demo_input :: proc(gc: ^Game_Client) -> Input_State {
 		fmt.printf("[Wallrun demo] ticks=%d wall_ticks=%d entries=%d chains=%d jumps=%d slide_ticks=%d\n", demo_ticks, demo_wall_ticks, demo_entries, demo_chains, demo_wall_jumps,demo_slide_ticks)
 		wallrun_demo_report_peers()
 		client_cleanup()
-		os.exit(demo_wall_ticks > 10 && demo_chains > 0 && demo_wall_jumps > 0 && demo_slide_ticks>0 ? 0 : 1)
+		host_exit(demo_wall_ticks > 10 && demo_chains > 0 && demo_wall_jumps > 0 && demo_slide_ticks>0 ? 0 : 1)
 	}
 	yaw: f32 = -0.12
 	if demo_entries > 0 && !c.on_ground { yaw = demo_last_normal.y > 0 ? 0.6 : -0.6 }
@@ -127,13 +126,13 @@ wallrun_demo_tunnel :: proc(gc: ^Game_Client, c: Character_State) -> Input_State
 	if c.pos.x>48 && !c.slide.crouched { demo_tunnel_cleared=true }
 	if simulate_character_blocked(c.pos,character_height(c)) && gc.client_world.prediction.initialized {
 		fmt.eprintln("[Tunnel demo] physical hull penetrated geometry")
-		client_cleanup(); os.exit(1)
+		client_cleanup(); host_exit(1)
 	}
 	if demo_ticks>=600 {
 		fmt.printf("[Tunnel demo] ticks=%d slide=%d under=%d refused_stand=%d cleared=%v\n",demo_ticks,demo_slide_ticks,demo_tunnel_ticks,demo_tunnel_blocked_stand,demo_tunnel_cleared)
 		wallrun_demo_report_peers()
 		client_cleanup()
-		os.exit(demo_slide_ticks>0 && demo_tunnel_ticks>10 && demo_tunnel_blocked_stand>10 && demo_tunnel_cleared ? 0 : 1)
+		host_exit(demo_slide_ticks>0 && demo_tunnel_ticks>10 && demo_tunnel_blocked_stand>10 && demo_tunnel_cleared ? 0 : 1)
 	}
 	gc.view_yaw=0; gc.view_pitch=0
 	return {move_fwd=1,sprint=true,yaw=0,crouch=demo_ticks>=20 && demo_ticks<=70}
@@ -275,7 +274,7 @@ wallrun_demo_geometry :: proc(gc: ^Game_Client, c: Character_State) -> Input_Sta
 		fmt.printf("[Geometry demo] ticks=%d route=%d wall_ticks=%d entries=%d exit=%v\n",demo_ticks,WALLRUN_GEOMETRY_DEMO,demo_wall_ticks,demo_entries,demo_geometry_exit)
 		wallrun_demo_report_peers()
 		minimum_wall_ticks:=WALLRUN_GEOMETRY_DEMO==6 ? WALLRUN_ORE_REQUIRED_TICKS : 11
-		client_cleanup(); os.exit(demo_wall_ticks>=minimum_wall_ticks && demo_geometry_exit ? 0 : 1)
+		client_cleanup(); host_exit(demo_wall_ticks>=minimum_wall_ticks && demo_geometry_exit ? 0 : 1)
 	}
 	base_yaw:f32=0
 	when WALLRUN_GEOMETRY_DEMO==1 { base_yaw=PI_F32/6 }
