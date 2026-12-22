@@ -243,6 +243,78 @@ test_crusher :: proc(team: Team_ID, from: f32) -> bool {
 	return true
 }
 
+// A team with every minion slot taken. Its crusher has to go on working.
+@(private = "file")
+test_crusher_at_cap :: proc() {
+	fmt.println("[Rocks] a crusher whose team is at its minion cap")
+	feed :: proc(ore: Ore_Kind, z: f32) { ore_chunk_spawn(&sv.chunks, ore, crusher_to_world(.Alpha, {-0.3, 0, z}), 10, {}) }
+	fill :: proc() {
+		for k in 0 ..< MAX_MINIONS_PER_TEAM { minion_spawn(&sv.minions, .Fodder, .Alpha, .Alpha, k, 1, 0) }
+	}
+
+	// Nobody to fight: they all walk to the golden tower and wait there.
+	fresh_server()
+	fill()
+	run(60)
+	n, _ := minion_count_for(&sv.minions, .Alpha)
+	expect(n == MAX_MINIONS_PER_TEAM, "sixteen fodder wait at the golden tower", n)
+	for k in 0 ..< 5 { feed(.Tide, 2.4 + f32(k) * 0.7) }
+	run(35)
+	pushers := 0
+	for &m in sv.minions.minions { if m.active && m.kind == .Pusher { pushers += 1 } }
+	n, _ = minion_count_for(&sv.minions, .Alpha)
+	expect(sv.chunks.count == 0 && sv.match.essence[0] > 49.9, "and the rolls still take everything", sv.chunks.count, sv.match.essence[0])
+	expect(pushers >= 4 && n <= MAX_MINIONS_PER_TEAM, "each body paid for relieves one of them", pushers, n)
+
+	// All of them busy, and more owed than can be spent: that colour waits, and
+	// the rest goes past it.
+	fresh_server()
+	fill()
+	sv.match.wallets[0][ore_index_of(.Tide)] = CRUSHER_OWED_MAX
+	feed(.Tide, 1.8)
+	feed(.Gold, 2.6)
+	for _ in 0 ..< 12 * 60 {
+		for &m in sv.minions.minions { m.idle_t = 0 }
+		server_tick(sv)
+	}
+	left := Ore_Kind.None
+	for &c in sv.chunks.chunks { if c.active { left = c.ore } }
+	expect(sv.chunks.count == 1 && left == .Tide, "gold goes past a colour that has to wait", sv.chunks.count, left)
+}
+
+// Every lane, both ways, with nobody in it to fight. A body that stops on the
+// way holds one of its team's sixteen places until somebody comes and kills it.
+@(private = "file")
+test_lanes :: proc() {
+	fmt.println("[Rocks] minions walk every lane without getting stuck")
+	nobody := new(Entity_World); defer free(nobody)
+	nobody^ = entity_world_init()
+	for team in TEAMS {
+		fresh_server()
+		sent, arrived, stuck := 0, 0, 0
+		where_: f32
+		for t in 0 ..< 12 * 60 * 60 {
+			n, _ := minion_count_for(&sv.minions, team)
+			if t % 120 == 0 && n < MAX_MINIONS_PER_TEAM {
+				k := t / 120
+				own := k % 3 == 0
+				m := minion_spawn(&sv.minions, own ? .Fodder : .Pusher, team, team_from_index((team_index(team) + k % 3) % 3), k % 15, 1, 0)
+				if k % 2 == 0 { m.pos = crusher_chute(team, k) }
+				sent += 1
+			}
+			minions_tick(&sv.minions, nobody, &sv.towers, &sv.chunks, &sv.match, SIMULATION_DT, true)
+			for &m in sv.minions.minions {
+				if !m.active { continue }
+				goal := m.kind == .Fodder ? vec3{} : team_dir(m.lane) * WORLD_LANE_PYLON_FAR_R
+				there := len2_vec3(m.pos - goal) < 36
+				if there { arrived += 1 } else if m.age > 90 { stuck += 1; where_ = len_vec3(m.pos) }
+				if there || m.age > 90 { m.active = false; sv.minions.count -= 1 }
+			}
+		}
+		expect(stuck == 0 && arrived > sent * 9 / 10, team_name(team), "sent", sent, "arrived", arrived, "stuck", stuck, where_)
+	}
+}
+
 @(private = "file")
 shots_missed: int
 
@@ -308,6 +380,8 @@ main :: proc() {
 		}
 	}
 	expect(shots_missed <= 2, "of all those shots at most two bounced out", shots_missed)
+	test_crusher_at_cap()
+	test_lanes()
 	test_playback()
 	if failures > 0 {
 		fmt.printf("[Rocks] %d FAILED\n", failures)

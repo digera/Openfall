@@ -23,7 +23,7 @@ Minions deliberately do not count as entities, so **targeted spells** (Call Ligh
 
 Own ore and enemy ore buy different bodies. Gold is a third spend. Nothing converts between them. The wallet on the HUD is what has been crushed and not yet turned into a body, so a colour rarely shows more than 10.
 
-The brake is the machine, not a timer. The rolls grind `CRUSHER_RATE` (2.5) ore a second, about three seconds for an ordinary rock, whoever is feeding them. A team at its minion cap stops its own rolls once `CRUSHER_OWED_MAX` ore is waiting for a body, and the rocks sit in the hopper until there is room.
+The brake is the machine, not a timer. The rolls grind `CRUSHER_RATE` (2.5) ore a second, about three seconds for an ordinary rock, whoever is feeding them. A team at its minion cap still gets what it pays for: the new body takes the place of whichever one has stood still longest, once that is over `MINION_IDLE_S` (8 s), so a crowd waiting at the golden tower never stops the machine. Only if all sixteen are busy does a colour wait, once `CRUSHER_OWED_MAX` of it is owed, and the rolls go on with the other colours meanwhile.
 
 ## Own ore: more fodder
 

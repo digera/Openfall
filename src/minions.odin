@@ -54,6 +54,11 @@ WAVE_FODDER_BASE :: 3        // what a team that banked nothing still gets
 // One body per this much of a colour, the moment the crusher has ground it.
 WAVE_ORE_COST :: f32(10.0)
 
+// A team at its cap whose crusher has paid for another body gives up one that
+// has stood still this long. With nobody to fight, sixteen fodder waiting round
+// the golden tower would otherwise stop the machine for the rest of the match.
+MINION_IDLE_S :: f32(8.0)
+
 // Gold buys one heavy, and only while the last one is dead. All the gold
 // ground so far goes into that one body: HEAVY_GOLD_COST is the 1.0x HP mark.
 HEAVY_GOLD_COST :: f32(90.0)
@@ -165,6 +170,8 @@ Minion :: struct {
 	wiggle_t:  f32,
 	stuck_t:   f32,
 	stuck_at:  vec3,
+	idle_t:    f32,  // seconds since it last got anywhere
+	idle_at:   vec3,
 	age:      f32,
 }
 
@@ -319,6 +326,8 @@ minion_wave_spawn :: proc(world: ^Minion_World, team: Team_ID) {
 // Turn what a team's crusher has ground into bodies, as many as it covers.
 // They step out of the machine's chute. Returns how many.
 //
+// At the cap a body that is only standing about makes way for the new one.
+//
 // Spend only after the body exists. A failed claim must not eat the ore.
 minion_buy :: proc(world: ^Minion_World, match: ^Match, team: Team_ID) -> (bought: int) {
 	ti := team_index(team)
@@ -337,7 +346,13 @@ minion_buy :: proc(world: ^Minion_World, match: ^Match, team: Team_ID) -> (bough
 		// Ground a sixtieth of a second at a time, ten ore can add up to a hair
 		// under ten.
 		purse := &match.wallets[ti][ore_index_of(kind)]
-		for room > 0 && purse^ >= WAVE_ORE_COST - 0.01 {
+		for purse^ >= WAVE_ORE_COST - 0.01 {
+			if room <= 0 {
+				if !minion_retire_idle(world, team) {
+					break
+				}
+				room += 1
+			}
 			own := ore_of == team
 			m := minion_spawn(world, own ? .Fodder : .Pusher, team, own ? team : team_third(team, ore_of),
 				0, 1, own ? MINION_BUILD_RADIUS : 0)
@@ -355,7 +370,7 @@ minion_buy :: proc(world: ^Minion_World, match: ^Match, team: Team_ID) -> (bough
 	// that has gone through since. Scaling one body reads in a 4.5 m lane;
 	// stacking several would not.
 	gold := match.wallets[ti][ore_index_of(.Gold)]
-	if room > 0 && heavies == 0 && gold >= CRUSHER_HEAVY_GOLD - 0.01 {
+	if heavies == 0 && gold >= CRUSHER_HEAVY_GOLD - 0.01 && (room > 0 || minion_retire_idle(world, team)) {
 		hp := clampf(gold / HEAVY_GOLD_COST, 0.35, 2.5)
 		if m := minion_spawn(world, .Heavy, team, team, 0, hp, 0); m != nil {
 			m.pos = crusher_chute(team, 1)
@@ -364,6 +379,27 @@ minion_buy :: proc(world: ^Minion_World, match: ^Match, team: Team_ID) -> (bough
 		}
 	}
 	return
+}
+
+// Give up the body that has been standing still longest, if any has for long
+// enough. Never the heavy: standing still is its job.
+@(private = "file")
+minion_retire_idle :: proc(world: ^Minion_World, team: Team_ID) -> bool {
+	best := -1
+	for i in 0 ..< MAX_MINIONS {
+		m := &world.minions[i]
+		if !m.active || m.health <= 0 || m.team != team || m.kind == .Heavy || m.idle_t < MINION_IDLE_S {
+			continue
+		}
+		if best < 0 || m.idle_t > world.minions[best].idle_t {
+			best = i
+		}
+	}
+	if best < 0 {
+		return false
+	}
+	minion_remove(world, best)
+	return true
 }
 
 // ---------------------------------------------------------------------------
@@ -738,6 +774,7 @@ minion_move :: proc(m: ^Minion, goal: vec3, dt: f32) {
 	}
 
 	dir: vec3
+	route: vec3 // the flow field's own answer, before anything bends it
 	use_flow := m.mode != .Rush || !minion_same_corridor(m.pos, goal)
 	if use_flow {
 		field := nav_flow_field_for(goal)
@@ -746,6 +783,7 @@ minion_move :: proc(m: ^Minion, goal: vec3, dt: f32) {
 				return
 			}
 			dir = flow
+			route = flow
 		}
 	}
 	if len2_vec3(dir) < 0.01 {
@@ -786,11 +824,17 @@ minion_move :: proc(m: ^Minion, goal: vec3, dt: f32) {
 		m.stuck_at = m.pos
 		m.stuck_t = 0
 	}
-	if m.wiggle != 0 {
-		dir = norm_vec3(dir + side * (0.85 * m.wiggle))
+	if route != {} && (m.wiggle != 0 || nav_flow_tight(m.pos)) {
+		// Stalled, or squeezing past something. The route is known to be clear,
+		// so stick to it exactly: spreading out, or making for the roomiest
+		// opening, is what turns a body back at the mouth of a narrow gap.
+		dir = route
+	} else {
+		if m.wiggle != 0 {
+			dir = norm_vec3(dir + side * (0.85 * m.wiggle))
+		}
+		dir = minion_clear_dir(m.pos, dir)
 	}
-
-	dir = minion_clear_dir(m.pos, dir)
 	if len2_vec3(dir) < 0.01 {
 		return
 	}
@@ -877,6 +921,11 @@ minions_tick :: proc(
 		}
 		m.age += dt
 		m.swipe_cd = max(m.swipe_cd - dt, 0)
+		m.idle_t += dt
+		if len2_vec3(m.pos - m.idle_at) > 1 {
+			m.idle_at = m.pos
+			m.idle_t = 0
+		}
 
 		m.retarget -= dt
 		if m.retarget <= 0 {

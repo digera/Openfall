@@ -834,8 +834,9 @@ float rock_edge(int i, vec3 lp) {
 // ---------------------------------------------------------------------------
 // Crushers
 //
-// A square iron case with a hopper sunk in the top, two toothed rolls under
-// it, and a window in the front so the rolls can be watched. Marched, because
+// A square iron case with a hopper sunk in the top and two toothed rolls under
+// it. The front is open twice over: a grille for the hopper's front plate, at a
+// standing player's eye, and a window onto the ends of the rolls. Marched, because
 // the rolls are not a shape with an answer, but only by rays that enter its
 // box. Dimensions are CRUSHER_* in src/crusher.odin; local x points out of the
 // front.
@@ -845,9 +846,10 @@ const float CR_RIM_Z = 2.00;
 const float CR_THROAT_Z = 1.25;
 const float CR_THROAT = 0.55;
 const float CR_ROLL_Z = 0.95;
-const float CR_ROLL_X = 0.52;
+const float CR_ROLL_Y = 0.52;
 const float CR_CHEEK = 0.6;
 const vec2 CR_RAMP = vec2(1.8, 2.6);
+const vec2 CR_WIN = vec2(0.98, 0.38);
 const int CR_MARCH = 56;
 
 const float CR_CASE = 0.0;
@@ -867,17 +869,18 @@ vec2 crusher_sdf(vec3 p, float turn) {
     float body = sd_box(p - vec3(0.0, 0.0, 0.5 * CR_RIM_Z), vec3(CR_HALF, CR_HALF, 0.5 * CR_RIM_Z) - 0.03) - 0.03;
     float wide = mix(CR_THROAT, CR_HALF - 0.12, clamp((p.z - CR_THROAT_Z) / (CR_RIM_Z - CR_THROAT_Z), 0.0, 1.4));
     float hopper = max((m - wide) * 0.66, CR_THROAT_Z - p.z);
-    float well = sd_box(p - vec3(0.0, 0.0, 0.80), vec3(0.98, 0.80, 0.52));
-    float window = sd_box(p - vec3(1.3, 0.0, 0.82), vec3(0.6, 0.80, 0.36));
-    body = max(body, -min(hopper, min(well, window)));
+    float well = sd_box(p - vec3(0.0, 0.0, 0.80), vec3(0.80, 0.98, 0.52));
+    float window = sd_box(p - vec3(1.3, 0.0, 0.80), vec3(0.6, CR_WIN.x, CR_WIN.y));
+    // Everything in front of the hopper goes but the bars the rocks lie on.
+    float bars = max((m - wide) * 0.66 - 0.05, abs(fract(p.y * 3.0) - 0.5) / 3.0 - 0.022);
+    float grille = max(sd_box(p - vec3(1.0, 0.0, 1.55), vec3(0.75, 1.15, 0.25)), -bars);
+    body = max(body, -min(min(hopper, grille), min(well, window)));
     // Sides standing up past the rim, sloped down to the front.
     float cheek_top = CR_RIM_Z + CR_CHEEK * clamp(0.75 - p.x * 0.35, 0.3, 1.0);
     float cheek = max(sd_box(vec3(p.x, abs(p.y) - (CR_HALF - 0.07), p.z - 2.1), vec3(CR_HALF, 0.07, 0.6)), (p.z - cheek_top) * 0.9);
-    // Corner posts and axle caps.
+    // Corner posts.
     float post = sd_box(vec3(abs(p.x) - CR_HALF + 0.03, abs(p.y) - CR_HALF + 0.03, p.z - 1.04), vec3(0.10, 0.10, 1.04)) - 0.015;
-    vec2 ax = vec2(abs(p.x) - CR_ROLL_X, p.z - CR_ROLL_Z);
-    float cap = max(length(ax) - 0.19, abs(p.y) - CR_HALF - 0.09);
-    vec2 best = vec2(min(min(body, cheek), min(post, cap)), CR_CASE);
+    vec2 best = vec2(min(min(body, cheek), post), CR_CASE);
     // The ramp up into the corner behind.
     vec2 u = normalize(vec2(-CR_RAMP.x, CR_RAMP.y));
     vec2 q = p.xz - vec2(-CR_HALF + 0.05, CR_RIM_Z);
@@ -885,11 +888,11 @@ vec2 crusher_sdf(vec3 p, float turn) {
     float ramp = sd_box(vec3(dot(q, u) - len, p.y, dot(q, vec2(u.y, -u.x)) + 0.07), vec3(len, 2.3, 0.07));
     if (ramp < best.x) best = vec2(ramp, CR_PLATE);
     // Rolls, teeth and all. They turn in at the top, so the two run opposite ways.
-    float side = p.x < 0.0 ? -1.0 : 1.0;
-    vec2 rp = vec2(p.x - side * CR_ROLL_X, p.z - CR_ROLL_Z);
+    float side = p.y < 0.0 ? -1.0 : 1.0;
+    vec2 rp = vec2(p.y - side * CR_ROLL_Y, p.z - CR_ROLL_Z);
     float ang = atan(rp.y, rp.x) - side * turn;
-    float tooth = smoothstep(-0.2, 0.7, cos(ang * 7.0 + p.y * 4.0));
-    float roll = max((length(rp) - (0.31 + 0.10 * tooth)) * 0.62, abs(p.y) - 0.78);
+    float tooth = smoothstep(-0.2, 0.7, cos(ang * 7.0 + p.x * 4.0));
+    float roll = max((length(rp) - (0.31 + 0.10 * tooth)) * 0.62, abs(p.x) - 0.78);
     if (roll < best.x) best = vec2(roll, CR_ROLL);
     return best;
 }
@@ -2250,9 +2253,9 @@ void main() {
             spec_pow = 30.0; spec_amt = 0.25 * lane;
         } else if (cr_part > CR_ROLL - 0.5) {
             // Steel, bright on the teeth and dark between them.
-            float r = length(vec2(abs(p.x) - CR_ROLL_X, p.z - CR_ROLL_Z));
+            float r = length(vec2(abs(p.y) - CR_ROLL_Y, p.z - CR_ROLL_Z));
             float top = smoothstep(0.31, 0.40, r);
-            albedo = mix(vec3(0.10, 0.10, 0.11), vec3(0.62, 0.61, 0.60), top) * (0.7 + 0.5 * wear);
+            albedo = mix(vec3(0.22, 0.22, 0.24), vec3(0.66, 0.65, 0.64), top) * (0.7 + 0.5 * wear);
             spec_pow = 40.0; spec_amt = 0.5 * top;
         } else {
             float inside = 1.0 - step(CR_HALF - 0.11, max(abs(p.x), abs(p.y)));
@@ -2264,7 +2267,7 @@ void main() {
             // The team's light: along the rim, and round the window.
             float rim = 1.0 - smoothstep(0.02, 0.05, abs(p.z - CR_RIM_Z + 0.10));
             rim *= (1.0 - inside);
-            float win = sd_box(vec3(p.y, p.z - 0.82, 0.0), vec3(0.80, 0.36, 1.0));
+            float win = sd_box(vec3(p.y, p.z - 0.80, 0.0), vec3(CR_WIN, 1.0));
             float frame = (1.0 - smoothstep(0.02, 0.05, abs(win - 0.07))) * step(CR_HALF - 0.05, p.x);
             emissive += ttint * (rim * 0.8 + frame * (0.7 + 0.8 * spin));
             // Down in the throat it is lit by what the rolls have hold of.
