@@ -297,11 +297,27 @@ float corona(vec3 ro, vec3 rd, float tmax, vec3 c, float radius) {
     vec3 oc = c - ro;
     float tca = dot(oc, rd);
     float t = clamp(tca, 0.04, tmax);
-    float d = length((ro + rd * t) - c);
-    float g = 1.0 - smoothstep(radius * 0.4, radius * 3.0, d);
+    vec3 off = (ro + rd * t) - c;
+    float d2 = dot(off, off);
+    if (d2 >= radius * radius * 9.0) return 0.0;   // past the falloff below
+    float g = 1.0 - smoothstep(radius * 0.4, radius * 3.0, sqrt(d2));
     g *= g;
     float along = smoothstep(0.0, 0.15, t) * (1.0 - smoothstep(tmax - 0.4, tmax + 0.2, tca));
     return g * along;
+}
+
+// Can this pixel's ray come within `reach` of the segment from a to b? Errs
+// toward yes. An effect built of many glows asks once and skips them all: most
+// of the screen is nowhere near any given beam or bolt.
+bool ray_near(vec3 ro, vec3 rd, vec3 a, vec3 b, float reach) {
+    vec3 ab = b - a;
+    vec3 oc = 0.5 * (a + b) - ro;
+    float along = dot(oc, rd);
+    float r = 0.5 * length(ab) + reach;
+    if (dot(oc, oc) - along * along > r * r) return false;
+    vec3 x = cross(rd, ab);
+    float gap = dot(a - ro, x);
+    return gap * gap <= reach * reach * dot(x, x) + 1e-5;
 }
 
 // Glow from a line segment (projectile trail).
@@ -316,8 +332,10 @@ float segment_glow(vec3 ro, vec3 rd, float tmax, vec3 a, vec3 b, float radius) {
     float s = (den > 1e-5) ? clamp((e - bb * d) / den, 0.0, 1.0) : 0.0;
     vec3 q = a + ab * s;
     float t = clamp(dot(q - ro, rd), 0.04, tmax);
-    float dist = length((ro + rd * t) - q);
-    float g = 1.0 - smoothstep(radius * 0.3, radius * 2.6, dist);
+    vec3 off = (ro + rd * t) - q;
+    float d2 = dot(off, off);
+    if (d2 >= radius * radius * 6.76) return 0.0;   // past the falloff below
+    float g = 1.0 - smoothstep(radius * 0.3, radius * 2.6, sqrt(d2));
     g *= g;
     float along = 1.0 - smoothstep(tmax - 0.4, tmax + 0.2, dot(q - ro, rd));
     return g * along * (0.35 + 0.65 * s);
@@ -330,6 +348,8 @@ vec3 arc_glow(vec3 ro, vec3 rd, float tmax, vec3 a, vec3 b, float radius, float 
     vec3 ab = b - a;
     float len = length(ab);
     if (len < 0.05) return vec3(0.0);
+    // The halo reaches 13 radii; a joint strays amp each way, plus the core.
+    if (!ray_near(ro, rd, a, b, max(radius * 13.0, amp * 1.4143 + radius * 2.6))) return vec3(0.0);
     vec3 dir = ab / len;
     vec3 side = normalize(cross(dir, abs(dir.z) < 0.9 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0)));
     vec3 lift = cross(dir, side);
@@ -382,6 +402,7 @@ vec3 target_mark_glow(vec3 ro, vec3 rd, float tmax, vec3 centre, float relation)
     const float span = 0.62;   // half-width of the frame, about a robe across
     const float arm  = 0.26;   // how far each corner runs before it stops
     float thick = max(0.030, dist * 0.0025);
+    if (!ray_near(ro, rd, centre, centre, span * 1.4143 + thick * 2.6)) return vec3(0.0);
 
     vec3 sum = vec3(0.0);
     for (int i = 0; i < 4; i++) {
@@ -1733,6 +1754,9 @@ void main() {
         float glow = life * life * 1.6 + spike * 2.4;
         vec3 ground = L.xyz;
         vec3 top = ground + vec3(0.0, 0.0, 40.0);
+        aura += vec3(0.55, 0.78, 1.00) * spike * 0.05;   // the sky blinks wherever the player is looking
+        // Joints stray up to 1.5 m and the side branch another 5.
+        if (!ray_near(ro, rd, top, ground, 6.8)) continue;
         // The path re-rolls a few times a second so the bolt crackles rather
         // than standing still while it fades.
         float roll = floor(WORLD_T * 22.0) + float(i) * 17.0;
@@ -1757,10 +1781,8 @@ void main() {
             }
             prev = node;
         }
-        // Wide soft halo down the whole column, and the sky blinks with a
-        // fresh bolt no matter where the player is looking.
+        // Wide soft halo down the whole column.
         aura += tint * segment_glow(ro, rd, glow_tmax, top, ground, 1.1) * glow * 0.35;
-        aura += tint * spike * 0.05;
     }
 
     // --- Beams: a held arc from the caster to whatever it lands on ---
