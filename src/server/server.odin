@@ -59,6 +59,7 @@ Server :: struct {
 
 	towers:        Tower_World,
 	chunks:        Ore_Chunk_World,
+	rocks:         Rock_Physics,
 	mining:        Mining_State,
 	minions:       Minion_World,
 	match:         Match,
@@ -97,6 +98,7 @@ server_init :: proc(server: ^Server, port: u16) -> bool {
 	tower_world_init(&server.towers)
 	nav_flow_init(&server.towers)
 	ore_chunk_world_init(&server.chunks)
+	rock_physics_init(&server.rocks)
 	minion_world_init(&server.minions)
 	server.match = match_init()
 
@@ -161,11 +163,9 @@ server_tick :: proc(server: ^Server) {
 	entity_tick_death_respawn(&server.world, &server.chunks, SIMULATION_DT)
 
 	live := server.match.state != .Ended
-	// Drop before movement so this tick's legs already run at the unloaded
-	// speed, and before harvest so the tossed lumps (still airborne) cannot
-	// be swallowed back on the same tick.
+	// Before movement, so this tick's legs already run at the lighter weight.
 	if live {
-		mining_drop_tick(&server.chunks, &server.world)
+		shoot_tick(&server.rocks, &server.chunks, &server.world, SIMULATION_DT)
 	}
 
 	simulate_world_step(&server.world)
@@ -182,15 +182,17 @@ server_tick :: proc(server: ^Server) {
 	mining_pick_tick(&server.mining, &server.towers, &server.world, SIMULATION_DT, live)
 	when WALLRUN_ORE_BREAK_DEMO { wallrun_demo_break_ore(server) }
 	tower_world_tick(&server.towers, &server.chunks, SIMULATION_DT)
-	ore_chunk_tick(&server.chunks, SIMULATION_DT)
 	if live {
-		mining_harvest_tick(&server.chunks, &server.world)
-		mining_dump_tick(&server.world, &server.match)
+		vacuum_tick(&server.rocks, &server.chunks, &server.world, SIMULATION_DT)
+	}
+	rock_physics_tick(&server.rocks, &server.chunks, &server.towers, &server.world, SIMULATION_DT)
+	if live {
+		crushers_tick(&server.rocks, &server.chunks, &server.minions, &server.match, SIMULATION_DT)
 	}
 
-	// The waves run after mining, so ore banked this tick is in the wallet the
-	// next wave reads, and before the match check, so a donation that finishes
-	// the centre wins the round on the tick it lands.
+	// After the crushers, so a body that stepped out this tick walks this tick,
+	// and before the match check, so a donation that finishes the centre wins
+	// the round on the tick it lands.
 	minions_tick(&server.minions, &server.world, &server.towers, &server.chunks, &server.match, SIMULATION_DT, live)
 	match_centre_tick(&server.match, &server.towers)
 
@@ -206,6 +208,7 @@ server_tick :: proc(server: ^Server) {
 
 	if server.tick_id % 2 == 0 {
 		server_send_snapshots(server)
+		server_send_rocks(server)
 	}
 	if server.tick_id % 6 == 0 {
 		server_send_gamestate(server)
@@ -226,6 +229,7 @@ server_round_reset :: proc(server: ^Server) {
 	tower_world_reset(&server.towers)
 	nav_flow_sync(&server.towers)
 	ore_chunk_world_reset(&server.chunks)
+	rock_physics_reset(&server.rocks)
 	mining_reset(&server.mining)
 	minion_world_reset(&server.minions)
 	projectile_clear_all(&server.projectiles)
@@ -817,6 +821,7 @@ server_send_snapshots :: proc(server: ^Server) {
 				channel_spell = spell_state.channel_spell,
 				channel_frac  = channel_frac,
 				mining        = mining_swinging(&server.mining, id),
+				vacuuming     = vacuum_running(server.world.inputs[id], server.world.spell_states[id].channel_spell, server.world.characters[id].dead),
 				carrying_ore  = char.carrying_ore,
 			}
 		}
@@ -1016,48 +1021,28 @@ server_send_snapshots :: proc(server: ^Server) {
 			}
 		}
 
-		// Nearest ore on the floor.
-		kidx:  [MAX_ORE_CHUNKS]int
-		kdist: [MAX_ORE_CHUNKS]f32
-		kn := 0
-		for i in 0..<MAX_ORE_CHUNKS {
-			if !server.chunks.chunks[i].active {
-				continue
-			}
-			kidx[kn] = i
-			kdist[kn] = len2_vec3(server.chunks.chunks[i].pos - self_pos)
-			kn += 1
-		}
-		ktake := min(kn, MAX_SNAPSHOT_CHUNKS)
-		for k in 0..<ktake {
-			best := k
-			for j in k + 1..<kn {
-				if kdist[j] < kdist[best] {
-					best = j
-				}
-			}
-			if best != k {
-				kidx[k], kidx[best] = kidx[best], kidx[k]
-				kdist[k], kdist[best] = kdist[best], kdist[k]
-			}
-			c := &server.chunks.chunks[kidx[k]]
-			snapshot.chunks[k] = Snapshot_Chunk{
-				id     = c.id,
-				ore    = c.ore,
-				pos    = c.pos,
-				vel    = c.vel,
-				radius = c.radius,
-				rest   = c.rest,
-			}
-		}
-		snapshot.chunk_count = u8(ktake)
-
 		size := serialize_server_snapshot(&snapshot, buffer[:])
 		if size > 0 {
 			network_send(&server.network, buffer[:], size, client.addr)
 		}
 	}
 	tower_clear_dirty(&server.towers, dirty[:dirty_n])
+}
+
+// One packet, the same for everybody (see Server_Rocks_Packet).
+server_send_rocks :: proc(server: ^Server) {
+	if server.client_count == 0 {
+		return
+	}
+	packet := rock_build_packet(&server.rocks, &server.chunks, server.tick_id)
+	buffer: [MAX_PACKET_SIZE]u8
+	size := serialize_server_rocks(&packet, buffer[:])
+	if size <= 0 {
+		return
+	}
+	for i in 0..<server.client_count {
+		network_send(&server.network, buffer[:], size, server.clients[i].addr)
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -1144,6 +1129,7 @@ server_build_gamestate :: proc(server: ^Server) -> Server_GameState_Packet {
 	humans := server_human_counts(server)
 	for i in 0..<TEAM_COUNT {
 		gs.humans[i] = u8(humans[i])
+		gs.crusher_spin[i] = quant_u8(server.rocks.crushers[i].spin, 255)
 		for k in 0..<ORE_COUNT {
 			gs.wallets[i][k] = u16(clampf(server.match.wallets[i][k], 0, 65535))
 		}

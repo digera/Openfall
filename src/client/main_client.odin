@@ -405,6 +405,11 @@ client_poll_network :: proc(gc: ^Game_Client) {
 				when WALLRUN_STALE_OWNER { wallrun_demo_stale_owner(&gc.client_world,&snap) }
 			}
 
+		case .Server_Rocks:
+			if gc.phase == .Playing || gc.phase == .In_Menu {
+				client_rocks_apply(&gc.client_world.rocks, &packet.rocks)
+			}
+
 		case .Server_GameState:
 			gc.client_world.game_state = packet.gamestate
 			gc.client_world.have_game_state = true
@@ -500,9 +505,11 @@ client_handle_input :: proc(gc: ^Game_Client, dt: f32) {
 	if input_consume_jump() || input.key_space {
 		gc.move_input.jump = true
 	}
-	if input_consume_drop() {
+	// Hold G to shoot; as with a jump, a tap between two ticks still counts.
+	if input_consume_drop() || input.key_g {
 		gc.move_input.drop = true
 	}
+	gc.move_input.vacuum = input.key_f
 
 	// The lock is only claimed on the wire when it actually ran, so the server
 	// never charges stamina for a right button held over empty air.

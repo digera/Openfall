@@ -22,7 +22,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  ODIN_RELEASE: dev-2026-07
+  ODIN_RELEASE: dev-2026-12
   GLSLANG_RELEASE: 16.7.0
   SDL3_RELEASE: 3.4.22
 

@@ -10,8 +10,8 @@ import "core:math/rand"
 //
 // Behaviour: pick an enemy ore pylon, walk there through the lane graph with
 // local obstacle steering, mine it, and fight anything hostile with
-// line-of-sight on the way. A loaded bot breaks off and walks its own dump
-// before going back out — otherwise the carry cap just parks ore on the AI.
+// line-of-sight on the way. It vacuums up what it knocks loose, and once it has
+// a load worth carrying it walks home and shoots it into the crusher.
 
 BOTS_PER_TEAM :: 1
 MAX_BOTS      :: TEAM_COUNT * TEAM_SIZE
@@ -36,6 +36,14 @@ Bot :: struct {
 	// player target does.
 	mining:          bool,
 	mine_point:      vec3,
+
+	// Going after loose rock. `rock` is a chunk slot, -1 for none. A bot that
+	// has been at it a while with nothing to show gives up for a bit: the rock
+	// is somewhere it cannot get to.
+	rock:            int,
+	rock_haul:       f32,
+	rock_timer:      f32,
+	rock_ignore:     f32,
 
 	target:          Entity_ID,
 	target_timer:    f32,
@@ -81,6 +89,17 @@ BOT_PICK_STAND_M  :: f32(0.7)
 // look like they know what they are doing. A metre of height costs as much as
 // this many metres of distance when a bot picks which bump to swing at.
 BOT_MINE_LOW_BIAS :: f32(0.6)
+
+// How far a bot goes out of its way for loose rock, how close an enemy has to
+// be before it would rather fight, and how long it tries for one rock.
+BOT_ROCK_RANGE    :: f32(11.0)
+BOT_ROCK_THREAT   :: f32(13.0)
+BOT_ROCK_PATIENCE :: f32(4.0)
+// Rocks lying within reach before a bot puts the pick down for them. Once it
+// has started it clears up the lot.
+BOT_ROCK_PILE     :: 4
+// Where a bot stands to shoot into its crusher, out in front of it.
+BOT_SHOOT_STAND_M :: f32(5.6)
 
 // ---------------------------------------------------------------------------
 // Roster management
@@ -155,6 +174,8 @@ bots_rebalance :: proc(server: ^Server) {
 
 bot_reset_ai :: proc(b: ^Bot) {
 	b.mode = .Travel
+	b.rock = -1
+	b.rock_ignore = 0
 	b.objective = -1
 	b.objective_timer = 0
 	b.target = INVALID_ENTITY
@@ -205,6 +226,7 @@ bots_tick :: proc(server: ^Server, dt: f32) {
 			server.world.inputs[b.id] = Input_State{yaw = char.yaw}
 			b.target = INVALID_ENTITY
 			b.mode = .Travel
+			b.rock = -1
 			// Dying drops the wind-up, and with it the orb in the hand.
 			b.charge_spell = .None
 			b.charge_time = 0
@@ -248,6 +270,7 @@ bot_update :: proc(server: ^Server, b: ^Bot, char: Character_State, dt: f32) {
 	b.target_timer -= dt
 	if b.target_timer <= 0 {
 		b.target = bot_find_target(server, b, eye)
+		b.rock = bot_find_rock(server, b, char, eye, haul)
 		b.target_timer = 0.25
 	}
 	have_target := false
@@ -262,17 +285,65 @@ bot_update :: proc(server: ^Server, b: ^Bot, char: Character_State, dt: f32) {
 		}
 	}
 
+	// Loose rock comes first unless somebody is close enough to be trouble.
+	b.rock_ignore -= dt
+	collecting := b.rock >= 0 && server.chunks.chunks[b.rock].active && b.charge_spell == .None &&
+		!(have_target && len2_vec3(b.target_pos - char.pos) < BOT_ROCK_THREAT * BOT_ROCK_THREAT)
+	rock_pos: vec3
+	if collecting {
+		rock_pos = server.chunks.chunks[b.rock].pos
+		have_target = false
+		if haul > b.rock_haul + 0.5 {
+			b.rock_timer = 0
+		}
+		b.rock_timer += dt
+		if b.rock_timer > BOT_ROCK_PATIENCE {
+			b.rock = -1
+			b.rock_ignore = 6
+			collecting = false
+		}
+	} else {
+		b.rock_timer = 0
+	}
+	b.rock_haul = haul
+
+	// Lined up on the crusher with something to give it.
+	shoot_yaw, shoot_pitch: f32
+	shooting := false
+	if b.mode == .Dump && !collecting {
+		stand := bot_shoot_stand(b)
+		off := vec3{stand.x - char.pos.x, stand.y - char.pos.y, 0}
+		if len2_vec3(off) < 1.6 * 1.6 {
+			shoot_yaw, shoot_pitch, shooting = shoot_aim_at_crusher(eye, b.team)
+		}
+	}
+	if shooting {
+		have_target = false
+	}
+
 	// A bot is mining when it is stood at its tower with nothing else to do.
 	// Decided before movement because it changes where the bot wants to be.
-	b.mining = b.mode == .Mine && tower_standing(&server.towers, obj.pylon_id) &&
+	b.mining = b.mode == .Mine && !collecting && tower_standing(&server.towers, obj.pylon_id) &&
 		tower_mineable_by(obj, b.team)
 
 	// --- Movement direction ----------------------------------------------
 	move_dir := vec3{}
-	if b.mode == .Dump {
-		home := team_dump_position(b.team)
-		wp := nav_next_waypoint(char.pos, home)
-		move_dir = norm_vec3(vec3{wp.x - char.pos.x, wp.y - char.pos.y, 0})
+	if collecting {
+		d := vec3{rock_pos.x - char.pos.x, rock_pos.y - char.pos.y, 0}
+		if len2_vec3(d) > 2.0 * 2.0 {
+			move_dir = norm_vec3(d)
+		}
+	} else if b.mode == .Dump {
+		home := bot_shoot_stand(b)
+		if shooting {
+			d := vec3{home.x - char.pos.x, home.y - char.pos.y, 0}
+			if len2_vec3(d) > 0.5 * 0.5 {
+				move_dir = norm_vec3(d) * 0.5
+			}
+		} else {
+			wp := nav_next_waypoint(char.pos, home)
+			move_dir = norm_vec3(vec3{wp.x - char.pos.x, wp.y - char.pos.y, 0})
+		}
 	} else if b.mode == .Travel {
 		wp := nav_next_waypoint(char.pos, obj_pos)
 		move_dir = norm_vec3(vec3{wp.x - char.pos.x, wp.y - char.pos.y, 0})
@@ -317,7 +388,7 @@ bot_update :: proc(server: ^Server, b: ^Bot, char: Character_State, dt: f32) {
 	b.stuck_timer += dt
 	if b.stuck_timer >= 1.5 {
 		moved := len_vec3(vec3{char.pos.x - b.stuck_pos.x, char.pos.y - b.stuck_pos.y, 0})
-		if (b.mode == .Travel || b.mode == .Dump) && moved < 0.8 && !have_target {
+		if (b.mode == .Travel || b.mode == .Dump) && moved < 0.8 && !have_target && !shooting && !collecting {
 			b.steer = b.steer == 0 ? (rand.float32() < 0.5 ? -1 : 1) : -b.steer
 			b.steer_timer = 1.2
 			b.jump_timer = 0
@@ -388,6 +459,15 @@ bot_update :: proc(server: ^Server, b: ^Bot, char: Character_State, dt: f32) {
 		hd := math.sqrt(d.x * d.x + d.y * d.y)
 		desired_yaw = math.atan2(d.y, d.x) + b.aim_err_yaw
 		desired_pitch = math.atan2(d.z, hd) + b.aim_err_pitch
+	} else if collecting {
+		b.next_spell = .None
+		d := rock_pos - eye
+		desired_yaw = math.atan2(d.y, d.x)
+		desired_pitch = math.atan2(d.z, math.sqrt(d.x * d.x + d.y * d.y))
+	} else if shooting {
+		b.next_spell = .None
+		desired_yaw = shoot_yaw
+		desired_pitch = shoot_pitch
 	} else if b.mining {
 		// Rock does not dodge, so there is no lead and no aim error worth
 		// modelling -- just look at the spot being cut.
@@ -432,7 +512,7 @@ bot_update :: proc(server: ^Server, b: ^Bot, char: Character_State, dt: f32) {
 	jump := false
 	if b.jump_timer <= 0 {
 		b.jump_timer = rand.float32_range(2.5, 6.0)
-		jump = (b.mode == .Travel || b.mode == .Dump) && !have_target && rand.float32() < 0.35
+		jump = (b.mode == .Travel || b.mode == .Dump) && !have_target && !shooting && !collecting && rand.float32() < 0.35
 	}
 	if b.steer != 0 && b.steer_timer > 0.65 && rand.float32() < 0.02 {
 		jump = true
@@ -440,7 +520,7 @@ bot_update :: proc(server: ^Server, b: ^Bot, char: Character_State, dt: f32) {
 
 	// Hold sprint through a bar that is already running. A fresh one waits
 	// for the same reserve the sim demands, or the bot walks in place at 0.
-	sprint := (b.mode == .Travel || b.mode == .Dump) && !have_target &&
+	sprint := (b.mode == .Travel || b.mode == .Dump) && !have_target && !shooting && !collecting &&
 		char.stamina > 0 && (char.sprint_active || char.stamina >= STAMINA_SPRINT_MIN)
 
 	input := Input_State{
@@ -450,6 +530,8 @@ bot_update :: proc(server: ^Server, b: ^Bot, char: Character_State, dt: f32) {
 		sprint   = sprint,
 		yaw      = b.aim_yaw,
 		pitch    = b.aim_pitch,
+		vacuum   = collecting && len2_vec3(rock_pos - eye) < (VACUUM_REACH + 1.5) * (VACUUM_REACH + 1.5),
+		drop     = shooting && abs(yaw_diff) < 0.04 && abs(pitch_diff) < 0.04,
 	}
 	server.world.inputs[b.id] = input
 
@@ -510,7 +592,7 @@ bot_update :: proc(server: ^Server, b: ^Bot, char: Character_State, dt: f32) {
 		b.charge_spell = .Friendly_Heal
 		b.charge_time = 0
 	} else if b.cast_timer <= 0 {
-		if spell := bot_pick_transfer(server, b, char); spell != .None {
+		if spell := bot_pick_transfer(server, b, char); spell != .None && !collecting && !shooting {
 			b.charge_spell = spell
 			b.charge_time = 0
 		} else if have_target && abs(yaw_diff) < 0.12 {
@@ -541,6 +623,43 @@ bot_update :: proc(server: ^Server, b: ^Bot, char: Character_State, dt: f32) {
 		spell_state.channel_spell = b.charge_spell
 		spell_state.channel_time = b.charge_time
 	}
+}
+
+// Where this bot shoots from. Each has its own spot so a full team is not
+// queueing for one flagstone.
+@(private = "file")
+bot_shoot_stand :: proc(b: ^Bot) -> vec3 {
+	return crusher_to_world(b.team, {BOT_SHOOT_STAND_M, f32(b.think_offset % 5 - 2) * 0.8, 0})
+}
+
+// The nearest loose rock this bot has room for and could walk straight to.
+@(private = "file")
+bot_find_rock :: proc(server: ^Server, b: ^Bot, char: Character_State, eye: vec3, haul: f32) -> int {
+	if b.rock_ignore > 0 {
+		return -1
+	}
+	room := CARRY_CAPACITY_MAX - haul
+	best := -1
+	best_d := BOT_ROCK_RANGE * BOT_ROCK_RANGE
+	near := 0
+	for i in 0 ..< MAX_ORE_CHUNKS {
+		c := &server.chunks.chunks[i]
+		if !c.active || c.held || c.in_hopper || c.amount > room || c.pos.z > char.pos.z + 3 {
+			continue
+		}
+		d := len2_vec3(c.pos - char.pos)
+		if d < BOT_ROCK_RANGE * BOT_ROCK_RANGE {
+			near += 1
+		}
+		if d < best_d && world_segment_clear(eye, c.pos, 0.3) {
+			best_d = d
+			best = i
+		}
+	}
+	if near < BOT_ROCK_PILE && b.rock < 0 && b.mode == .Mine {
+		return -1
+	}
+	return best
 }
 
 // The bump a bot swings at: the nearest live one, favouring low ones. A fixed
