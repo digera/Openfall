@@ -37,7 +37,11 @@ layout(std140, set = 0, binding = 4) uniform bake_params {
 // b: how chewed the nearest bump is, 0 whole .. 1 about to go.
 layout(set = 0, binding = 5, rgba16f) uniform writeonly image3D grid;
 
+#ifdef WEB
+layout(std140, set = 0, binding = 7) uniform Bake_Push {
+#else
 layout(push_constant) uniform Bake_Push {
+#endif
     ivec4 slot;   // x tower index, y slot width in voxels
 } pc;
 

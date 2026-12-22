@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Openfall</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #05050a; overflow: hidden; }
+  #openfall { display: block; width: 100vw; height: 100vh; height: 100dvh; outline: none; user-select: none; }
+  #note {
+    position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+    color: #d8dcee; background: #05050a; font: 16px/1.5 system-ui, sans-serif; text-align: center; padding: 2em;
+  }
+  #where {
+    position: fixed; left: 50%; bottom: 3.5em; transform: translateX(-50%); padding: .5em 1em;
+    color: #d8dcee; background: #05050acc; font: 14px/1.4 system-ui, sans-serif; text-align: center;
+    pointer-events: none; opacity: 0; transition: opacity .4s;
+  }
+  #where.on { opacity: 1; }
+</style>
+</head>
+<body>
+<canvas id="openfall" tabindex="0"></canvas>
+<div id="note">Loading Openfall...</div>
+<div id="where" role="status"></div>
+<script src="odin.js"></script>
+<script src="wgpu.js"></script>
+<script src="openfall.js"></script>
+</body>
+</html>

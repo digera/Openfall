@@ -4,7 +4,7 @@ package main
 // render interpolation, input, and hand-off to the renderer.
 //
 // The window, its event loop and the GPU belong to a platform backend
-// (src/client/vk). The backend calls client_init once, client_frame every
+// (src/client/vk on the desktop, src/client/web in a browser). It calls client_init once, client_frame every
 // frame, client_cleanup on exit, and feeds window events to the input_on_*
 // procedures in input.odin. In return it provides:
 //
@@ -18,7 +18,6 @@ package main
 
 import "core:fmt"
 import "core:math"
-import "core:os"
 
 HELLO_INTERVAL   :: f32(0.5)
 JOIN_INTERVAL    :: f32(0.4)
@@ -101,7 +100,7 @@ client_init :: proc() {
 
 	server_host := DEFAULT_SERVER_HOST
 	ip_buf: [256]u8
-	if env_ip := os.get_env_buf(ip_buf[:], "SERVER_IP"); env_ip != "" {
+	if env_ip := host_env(ip_buf[:], "SERVER_IP"); env_ip != "" {
 		server_host = env_ip
 	}
 	if !network_client_init(&game_client.network, server_host, server_port_from_env()) {
@@ -110,7 +109,7 @@ client_init :: proc() {
 	}
 
 	loss_buf: [64]u8
-	if v := os.get_env_buf(loss_buf[:], "NEXUS_SIM_LOSS"); v != "" {
+	if v := host_env(loss_buf[:], "NEXUS_SIM_LOSS"); v != "" {
 		network_client_sim_loss(&game_client.network, 0.05)
 	}
 

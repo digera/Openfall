@@ -33,6 +33,14 @@ Output:
 - `bin\nexus_server.exe` (Windows dedicated server)
 - `bin\nexus_client.exe` and `bin\SDL3.dll`
 
+### Browser
+
+```bash
+./build_web.sh              # WebAssembly + WebGPU, into bin/web
+```
+
+It joins the live server through a WebSocket gateway, or plays a practice match against bots inside the page when there is none. See [docs/WEB.md](docs/WEB.md).
+
 ### Source layout
 
 Every target is one Odin package built from the shared game code in `src/*.odin` plus its own folders, so nothing is excluded by file name:
@@ -42,8 +50,10 @@ Every target is one Odin package built from the shared game code in `src/*.odin`
 | Server | `src/server` |
 | Client | `src/client`, `src/client/vk` |
 | Headless test client | `src/test_client` |
+| Browser client | `src/client`, `src/client/web` |
+| Browser practice server | `src/server` |
 
-`src/client` is the client's game side and talks to the window only through the `platform_*` procedures. It also decides everything that is drawn: `render_scene.odin` places the camera and packs every object into a `Render_Scene`, `robe_cloth.odin` and `camera_fx.odin` animate the robes and the view, and `hud.odin` lays out the HUD on a character grid. `src/client/vk` is the SDL3 + Vulkan backend: it implements the platform procedures, uploads the `Render_Scene` to the ray-tracing shader, and draws the HUD's text (see [Vulkan client](#vulkan-client)). `src/persistence` is unwired scaffolding that no target builds yet.
+`src/client` is the client's game side and talks to the window only through the `platform_*` procedures. It also decides everything that is drawn: `render_scene.odin` places the camera and packs every object into a `Render_Scene`, `robe_cloth.odin` and `camera_fx.odin` animate the robes and the view, and `hud.odin` lays out the HUD on a character grid. `src/client/vk` is the SDL3 + Vulkan backend: it implements the platform procedures, uploads the `Render_Scene` to the ray-tracing shader, and draws the HUD's text (see [Vulkan client](#vulkan-client)). `src/client/web` is its WebGPU counterpart for the browser, and `src/ws_gateway` is a separate program that lets browsers reach the server. `src/persistence` is unwired scaffolding that no target builds yet.
 
 ## Playtest
 

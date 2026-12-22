@@ -1,0 +1,76 @@
+# The browser build. Every pull request and every push to main builds it, so a
+# change that breaks the web target shows up at once. Publishing to GitHub Pages
+# happens from main only, and only when the repository variable DEPLOY_PAGES is
+# "true" and Pages is set to deploy from GitHub Actions.
+name: Web build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The WebGPU glue is Odin's, so this is the release the web build is developed
+  # against rather than release.yml's.
+  ODIN_RELEASE: dev-2026-12
+  GLSLANG_RELEASE: 16.7.0
+  NAGA_RELEASE: 29.0.3
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install the WebAssembly linker
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends lld
+
+      - name: Cache naga
+        id: naga
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/naga
+          key: naga-${{ env.NAGA_RELEASE }}-${{ runner.os }}
+
+      - name: Install naga
+        if: steps.naga.outputs.cache-hit != 'true'
+        run: cargo install naga-cli --version "$NAGA_RELEASE" --locked
+
+      - name: Build for the browser
+        shell: bash
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC1091
+          source .github/scripts/ci-toolchain.sh
+          ROOT=$(ci_root)
+          export ROOT
+          install_odin
+          install_glslang
+          NAGA="$HOME/.cargo/bin/naga" ./build_web.sh
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: bin/web
+
+  deploy:
+    if: github.ref == 'refs/heads/main' && vars.DEPLOY_PAGES == 'true'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4
