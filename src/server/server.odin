@@ -2,8 +2,6 @@ package main
 
 import "core:fmt"
 import "core:time"
-import "core:net"
-import "core:os"
 import "core:strconv"
 
 // Headless dedicated server for Nexus Arena.
@@ -19,7 +17,7 @@ INPUT_BUFFER_TARGET :: 3    // inputs we like to have queued (jitter buffer)
 CLIENT_TIMEOUT_SEC :: 6.0
 
 Client_Slot :: struct {
-	addr:         net.Endpoint,
+	addr:         Net_Address,
 	entity_id:    Entity_ID,
 	team:         Team_ID,
 	last_packet:  time.Tick,
@@ -46,6 +44,8 @@ Server :: struct {
 	tick_idx:      int,
 	total_ticks:   u64,
 	start_time:    time.Tick,
+	next_tick:     time.Tick,   // when the next tick is due (server_run_due)
+	last_stats:    time.Tick,
 
 	clients:       [MAX_CLIENTS]Client_Slot,
 	client_count:  int,
@@ -103,7 +103,7 @@ server_init :: proc(server: ^Server, port: u16) -> bool {
 	server.bots_per_team = BOTS_PER_TEAM
 	{
 		buf: [64]u8
-		if v := os.get_env_buf(buf[:], "BOTS_PER_TEAM"); v != "" {
+		if v := host_env(buf[:], "BOTS_PER_TEAM"); v != "" {
 			if count, pok := strconv.parse_int(v); pok && count >= 0 && count <= TEAM_SIZE {
 				server.bots_per_team = count
 				fmt.printf("Bot count override: %d bots per team\n", count)
@@ -117,7 +117,7 @@ server_init :: proc(server: ^Server, port: u16) -> bool {
 	// Test knobs: NEXUS_TEST_ESSENCE=50 (win threshold), NEXUS_TEST_FAST=10 (essence multiplier)
 	{
 		buf: [64]u8
-		if v := os.get_env_buf(buf[:], "NEXUS_TEST_ESSENCE"); v != "" {
+		if v := host_env(buf[:], "NEXUS_TEST_ESSENCE"); v != "" {
 			if threshold, pok := strconv.parse_f32(v); pok && threshold > 0 {
 				match_configure_test_mode(threshold, test_essence_multiplier)
 			}
@@ -125,7 +125,7 @@ server_init :: proc(server: ^Server, port: u16) -> bool {
 	}
 	{
 		buf: [64]u8
-		if v := os.get_env_buf(buf[:], "NEXUS_TEST_FAST"); v != "" {
+		if v := host_env(buf[:], "NEXUS_TEST_FAST"); v != "" {
 			if mult, pok := strconv.parse_f32(v); pok && mult > 0 {
 				match_configure_test_mode(test_essence_threshold, mult)
 			}
@@ -376,10 +376,10 @@ server_kill_claim_live :: proc(server: ^Server, id: Entity_ID) -> bool {
 	return server.world.last_attack_age[id] <= KILL_CREDIT_SEC
 }
 
-server_find_client :: proc(server: ^Server, addr: net.Endpoint) -> int {
+server_find_client :: proc(server: ^Server, addr: Net_Address) -> int {
 	for i in 0..<server.client_count {
 		c := &server.clients[i]
-		if c.addr.address == addr.address && c.addr.port == addr.port {
+		if c.addr == addr {
 			return i
 		}
 	}
@@ -651,7 +651,7 @@ server_apply_team_switch :: proc(server: ^Server, client: ^Client_Slot, team: Te
 	return true
 }
 
-server_register_client :: proc(server: ^Server, addr: net.Endpoint, team: Team_ID, requested_name: Player_Name) -> int {
+server_register_client :: proc(server: ^Server, addr: Net_Address, team: Team_ID, requested_name: Player_Name) -> int {
 	if server.client_count >= MAX_CLIENTS {
 		return -1
 	}
@@ -695,7 +695,7 @@ server_register_client :: proc(server: ^Server, addr: net.Endpoint, team: Team_I
 	return idx
 }
 
-server_send_lobby :: proc(server: ^Server, to: net.Endpoint, reject: Lobby_Reject) {
+server_send_lobby :: proc(server: ^Server, to: Net_Address, reject: Lobby_Reject) {
 	humans := server_human_counts(server)
 	bots := bots_count_per_team(server)
 	packet := Server_Lobby_Packet{team_size = TEAM_SIZE, reject = reject}
@@ -1472,30 +1472,38 @@ server_max_tick_time :: proc(server: ^Server) -> f32 {
 	return m
 }
 
+server_run_start :: proc(server: ^Server) {
+	server.next_tick = time.tick_now()
+	server.last_stats = time.tick_now()
+}
+
+// Run at most one tick if it is due, and the stats line when it is.
+server_run_due :: proc(server: ^Server) {
+	tick_interval := time.Duration(1_000_000_000 / SIMULATION_TICK_RATE)
+	if time.tick_since(server.next_tick) >= 0 {
+		server_tick(server)
+		server.next_tick._nsec += i64(tick_interval)
+		if time.tick_since(server.next_tick) >= tick_interval * 4 {
+			fmt.eprintln("WARNING: tick overrun, resyncing clock")
+			server.next_tick = time.tick_now()
+		}
+	}
+
+	if time.tick_since(server.last_stats) >= time.Second * 10 {
+		server_print_stats(server)
+		server.last_stats = time.tick_now()
+	}
+}
+
 server_run :: proc(server: ^Server) {
 	fmt.println("\n=== Server tick loop (60Hz) — Ctrl+C to stop ===\n")
 
-	tick_interval := time.Duration(1_000_000_000 / SIMULATION_TICK_RATE)
-	next_tick := time.tick_now()
-	last_stats := time.tick_now()
-
+	server_run_start(server)
 	for server.running {
-		if time.tick_since(next_tick) >= 0 {
-			server_tick(server)
-			next_tick._nsec += i64(tick_interval)
-			if time.tick_since(next_tick) >= tick_interval * 4 {
-				fmt.eprintln("WARNING: tick overrun, resyncing clock")
-				next_tick = time.tick_now()
-			}
-		}
-
-		if time.tick_since(last_stats) >= time.Second * 10 {
-			server_print_stats(server)
-			last_stats = time.tick_now()
-		}
+		server_run_due(server)
 
 		// Sleep only if we have comfortable slack until the next tick
-		remaining := time.Duration(-time.tick_since(next_tick))
+		remaining := time.Duration(-time.tick_since(server.next_tick))
 		if remaining > time.Millisecond * 2 {
 			time.sleep(time.Millisecond)
 		}
@@ -1533,13 +1541,4 @@ server_shutdown :: proc(server: ^Server) {
 	server.running = false
 	network_shutdown(&server.network)
 	fmt.println("Server stopped.")
-}
-
-main_server :: proc() {
-	server := new(Server)
-	if !server_init(server, server_port_from_env()) {
-		fmt.eprintln("Failed to initialize server")
-		return
-	}
-	server_run(server)
 }

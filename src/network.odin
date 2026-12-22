@@ -1,10 +1,8 @@
 package main
 
-import "core:net"
 import "core:fmt"
 import "core:math"
 import "core:mem"
-import "core:os"
 import "core:strconv"
 
 // Nexus Arena UDP protocol.
@@ -587,7 +585,7 @@ input_quantize :: proc(input: Input_State) -> Input_State {
 // beside a live one without either noticing.
 server_port_from_env :: proc() -> u16 {
 	buf: [16]u8
-	if v := os.get_env_buf(buf[:], "NEXUS_PORT"); v != "" {
+	if v := host_env(buf[:], "NEXUS_PORT"); v != "" {
 		if port, ok := strconv.parse_int(v); ok && port > 0 && port < 65536 {
 			return u16(port)
 		}
@@ -596,55 +594,8 @@ server_port_from_env :: proc() -> u16 {
 }
 
 // ---------------------------------------------------------------------------
-// Endpoint
-
-Network_Endpoint :: struct {
-	socket: net.UDP_Socket,
-	bound:  bool,
-	port:   u16,
-}
-
-network_init :: proc(endpoint: ^Network_Endpoint, port: u16) -> bool {
-	socket, err := net.make_bound_udp_socket(net.IP4_Any, int(port))
-	if err != nil {
-		fmt.eprintln("Failed to bind UDP socket:", err)
-		return false
-	}
-	endpoint.socket = socket
-	endpoint.bound = true
-	endpoint.port = port
-	net.set_blocking(socket, false)
-	if port != 0 {
-		fmt.printf("Network endpoint bound to UDP port %d\n", port)
-	}
-	return true
-}
-
-network_shutdown :: proc(endpoint: ^Network_Endpoint) {
-	if endpoint.bound {
-		net.close(endpoint.socket)
-		endpoint.bound = false
-	}
-}
-
-network_send :: proc(endpoint: ^Network_Endpoint, buffer: []u8, size: int, to: net.Endpoint) -> bool {
-	if !endpoint.bound || size <= 0 {
-		return false
-	}
-	_, err := net.send_udp(endpoint.socket, buffer[:size], to)
-	return err == nil
-}
-
-network_receive :: proc(endpoint: ^Network_Endpoint, buffer: []u8) -> (bytes_read: int, from: net.Endpoint, ok: bool) {
-	if !endpoint.bound {
-		return 0, {}, false
-	}
-	n, ep, err := net.recv_udp(endpoint.socket, buffer)
-	if err != nil || n <= 0 {
-		return 0, {}, false
-	}
-	return n, ep, true
-}
+// Packets. The endpoint that carries them is the host's: UDP in
+// host_native.odin, the page's transport in host_web.odin.
 
 // Peek at header
 packet_header :: proc(buffer: []u8) -> (ptype: Packet_Type, ok: bool) {

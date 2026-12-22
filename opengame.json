@@ -1,0 +1,16 @@
+{
+  "$schema": "https://opengame.io/schema/opengame.json",
+  "title": "Openfall",
+  "tagline": "auto",
+  "description": "auto",
+  "genre": "auto",
+  "kind": "game",
+  "build": {
+    "output": "bin/web"
+  },
+  "controls": "auto",
+  "players": "auto",
+  "requires": {
+    "renderer": "webgpu"
+  }
+}
