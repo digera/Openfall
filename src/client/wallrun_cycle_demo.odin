@@ -2,7 +2,6 @@ package main
 
 import "core:math"
 import "core:fmt"
-import "core:os"
 
 WALLRUN_CYCLE_BUFFER :: #config(WALLRUN_CYCLE_BUFFER,false)
 #assert(!WALLRUN_CYCLE_BUFFER || (WALLRUN_SLIDE_CYCLE_COURSE && WALLRUN_AUTOPLAY))
@@ -18,7 +17,7 @@ wallrun_demo_slide_cycle :: proc(gc:^Game_Client,c:Character_State) -> Input_Sta
 	if demo_ticks>=1200 {
 		fmt.printf("[Cycle demo] ticks=1200 buffered=%v entries=%d wall_jumps=%d landings=%d slides=%d slide_jumps=%d landing_hops=%d wall_ticks=%d slide_ticks=%d finished=%v\n",WALLRUN_CYCLE_BUFFER,demo_cycle_entries,demo_cycle_wall_jumps,demo_cycle_landings,demo_cycle_slides,demo_cycle_slide_jumps,demo_cycle_buffered,demo_cycle_wall_ticks,demo_cycle_slide_ticks,demo_cycle_finished)
 		assert(demo_cycle_finished && demo_cycle_entries==4 && demo_cycle_wall_jumps==4 && demo_cycle_landings==4 && demo_cycle_slides==4 && demo_cycle_slide_jumps==3 && demo_cycle_buffered==(WALLRUN_CYCLE_BUFFER ? 4 : 0),"live route must finish exactly four wall-slide loops without extra hops or entries")
-		wallrun_demo_report_peers(); client_cleanup(); os.exit(0)
+		wallrun_demo_report_peers(); client_cleanup(); host_exit(0)
 	}
 	if demo_cycle_finished { return {crouch=true,yaw=0} }
 	b:=&world_solid_boxes[0]; n:=box_unrot(b,{0,1,0}); tangent:=box_unrot(b,{1,0,0})

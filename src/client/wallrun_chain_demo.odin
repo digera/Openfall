@@ -2,7 +2,6 @@ package main
 
 import "core:math"
 import "core:fmt"
-import "core:os"
 
 WALLRUN_ORE_CHAIN_BUFFER :: #config(WALLRUN_ORE_CHAIN_BUFFER,false)
 #assert(!WALLRUN_ORE_CHAIN_BUFFER || (WALLRUN_ORE_CHAIN_DEMO && WALLRUN_AUTOPLAY))
@@ -74,7 +73,7 @@ wallrun_demo_ore_chain :: proc(gc: ^Game_Client,c: Character_State) -> Input_Sta
 		assert(demo_entries==len(WALLRUN_ORE_CHAIN_BASES) && demo_wall_jumps==demo_entries && demo_ore_chain_air_ticks>0 && demo_ore_chain_locked_transfers==demo_entries-1 && demo_geometry_exit,"live chain must cross every gap and complete every jump")
 		fmt.printf("[Ore chain] entries=%d jumps=%d air_ticks=%d transfers_during_lock=%d\n",demo_entries,demo_wall_jumps,demo_ore_chain_air_ticks,demo_ore_chain_locked_transfers)
 		fmt.printf("[Geometry demo] ticks=600 route=6 wall_ticks=%d entries=%d exit=%v\n",demo_wall_ticks,demo_entries,demo_geometry_exit)
-		wallrun_demo_report_peers(); client_cleanup(); os.exit(0)
+		wallrun_demo_report_peers(); client_cleanup(); host_exit(0)
 	}
 	yaw:=(c.wallrun.active || demo_wall_jumps>0) ? math.atan2(c.vel.y,c.vel.x) : math.PI/2+0.1
 	input:=Input_State{move_fwd=demo_geometry_exit ? 0 : 1,sprint=true,yaw=yaw,jump=c.wallrun.active && c.wallrun.ticks>=3}

@@ -46,7 +46,14 @@ layout(binding=1) uniform fs_params {
 // x. Baked by shaders/vk/tower_bake.comp when a tower changes.
 // r: metres to the surface, negative inside. g: 1 bump, 0 last-stand core.
 // b: how chewed the rock is, 0..1.
+#ifdef WEB
+// WebGPU keeps a texture and its sampler apart.
+layout(binding=3) uniform texture3D tower_grid_tex;
+layout(binding=8) uniform sampler tower_grid_sampler;
+#define tower_grid sampler3D(tower_grid_tex, tower_grid_sampler)
+#else
 layout(binding=3) uniform sampler3D tower_grid;
+#endif
 
 in vec3 ray_origin;
 in vec3 ray_dir;
