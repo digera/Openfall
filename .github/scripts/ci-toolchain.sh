@@ -58,7 +58,10 @@ install_odin() {
 	export ODIN_BIN
 	export ODIN_ROOT
 	ODIN_ROOT=$(dirname "$ODIN_BIN")
-	if [ "$os" = linux ] && [ ! -f "$ODIN_ROOT/vendor/miniaudio/lib/miniaudio.a" ]; then
+	# The browser build has its own stand-in for miniaudio (web/miniaudio), so
+	# pages.yml sets ODIN_SKIP_MINIAUDIO.
+	if [ "$os" = linux ] && [ -z "${ODIN_SKIP_MINIAUDIO:-}" ] &&
+		[ ! -f "$ODIN_ROOT/vendor/miniaudio/lib/miniaudio.a" ]; then
 		echo ">> Building miniaudio"
 		make -C "$ODIN_ROOT/vendor/miniaudio/src"
 	fi
