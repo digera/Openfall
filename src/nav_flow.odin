@@ -311,6 +311,7 @@ nav_flow_dir :: proc(field: int, p: vec3) -> (dir: vec3, ok: bool) {
 	cost := n.cost[field][:]
 	best := FLOW_INF
 	bx, by := 0, 0
+	tight := false
 	// 8-neighbour step on a 4-connected cost so the stream can cut a corner
 	// in the open without the integrator itself cutting through a wall gap.
 	for oy in -1 ..= 1 {
@@ -325,6 +326,12 @@ nav_flow_dir :: proc(field: int, p: vec3) -> (dir: vec3, ok: bool) {
 			}
 			ni := nav_flow_idx(nx, ny)
 			if n.walk[ni] == 0 {
+				tight = true
+				continue
+			}
+			// In the open only: a body does not fit past the corner of a crate.
+			if ox != 0 && oy != 0 &&
+			   (n.walk[nav_flow_idx(nx, iy)] == 0 || n.walk[nav_flow_idx(ix, ny)] == 0) {
 				continue
 			}
 			c := cost[ni]
@@ -344,11 +351,36 @@ nav_flow_dir :: proc(field: int, p: vec3) -> (dir: vec3, ok: bool) {
 		return {}, true
 	}
 	d := vec3{f32(bx), f32(by), 0}
+	if tight {
+		// Next to a wall, make for the middle of the next cell, which is known
+		// to be clear. Eight fixed directions are too coarse here: a body a few
+		// centimetres to one side of the slot beside a crate was sent into the
+		// crate instead of round it, and stood there for the rest of the match.
+		c := nav_flow_cell_center(ix + bx, iy + by)
+		d = {c.x - p.x, c.y - p.y, 0}
+	}
 	l := math.sqrt(d.x * d.x + d.y * d.y)
 	if l < 0.01 {
 		return {}, true
 	}
 	return {d.x / l, d.y / l, 0}, true
+}
+
+// Is there a wall, a crate or a tower within a cell of `p`?
+nav_flow_tight :: proc(p: vec3) -> bool {
+	n := g_nav
+	if n == nil || !n.ready {
+		return false
+	}
+	ix, iy := nav_flow_cell_of(p)
+	for oy in -1 ..= 1 {
+		for ox in -1 ..= 1 {
+			if !nav_flow_in(ix + ox, iy + oy) || n.walk[nav_flow_idx(ix + ox, iy + oy)] == 0 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 nav_flow_cost_at :: proc(field: int, p: vec3) -> u16 {

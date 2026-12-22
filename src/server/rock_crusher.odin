@@ -8,7 +8,8 @@ import "core:math"
 // the lowest one is taken off the physics and drawn down between them at the
 // speed it is being paid for, so what you watch going through is exactly what
 // the wallet is getting. It cannot jam: if rocks bridge over the throat, the
-// lowest of them is still the lowest.
+// lowest of them is still the lowest, and a colour the team has no room to spend
+// is passed over for the lowest one it can.
 
 Crusher :: struct {
 	slot:    int,          // rock between the rolls, or -1
@@ -81,7 +82,7 @@ crushers_tick :: proc(
 
 		low := -1
 		if m.slot < 0 {
-			low = crusher_lowest(chunks, team)
+			low = crusher_lowest(chunks, match, team)
 		}
 		kind := Ore_Kind.None
 		if m.slot >= 0 {
@@ -89,7 +90,8 @@ crushers_tick :: proc(
 		} else if low >= 0 {
 			kind = chunks.chunks[low].ore
 		}
-		run := kind != .None && !crusher_stalled(match, ti, kind)
+		// A rock already between the rolls goes all the way through.
+		run := kind != .None
 		if run {
 			m.spin = min(m.spin + CRUSHER_SPIN_UP * dt, 1)
 		} else {
@@ -130,8 +132,8 @@ crushers_tick :: proc(
 		in_place := saturate(done * 5)
 		top := CRUSHER_ROLL_Z + c.radius * 0.95
 		l := vec3{
-			lerpf(m.from.x, 0, in_place),
-			lerpf(m.from.y, clampf(m.from.y, -0.25, 0.25), in_place),
+			lerpf(m.from.x, clampf(m.from.x, -0.25, 0.25), in_place),
+			lerpf(m.from.y, 0, in_place),
 			lerpf(m.from.z, top, in_place) - done * (c.radius * 1.9),
 		}
 		shake := 0.014 * m.spin
@@ -139,7 +141,7 @@ crushers_tick :: proc(
 		l.x += math.sin(t * 61) * shake
 		l.z += math.sin(t * 47 + 1) * shake
 		c.pos = crusher_to_world(team, l)
-		axis := box_unrot(&world_solid_boxes[NUM_COVER_BOXES + ti], {0, 1, 0})
+		axis := box_unrot(&world_solid_boxes[NUM_COVER_BOXES + ti], {1, 0, 0})
 		c.rot = rock_quat_norm(rock_quat_mul(rock_quat_axis(axis, math.sin(t * 9) * 0.6 * dt * 8), c.rot))
 
 		if m.left <= 0.001 {
@@ -157,12 +159,13 @@ crusher_stalled :: proc(match: ^Match, ti: int, kind: Ore_Kind) -> bool {
 }
 
 @(private = "file")
-crusher_lowest :: proc(chunks: ^Ore_Chunk_World, team: Team_ID) -> int {
+crusher_lowest :: proc(chunks: ^Ore_Chunk_World, match: ^Match, team: Team_ID) -> int {
 	best := -1
 	best_z := max(f32)
 	for i in 0 ..< MAX_ORE_CHUNKS {
 		c := &chunks.chunks[i]
-		if c.active && c.in_hopper && !c.held && c.pos.z < best_z && crusher_in_hopper(team, c.pos) {
+		if c.active && c.in_hopper && !c.held && c.pos.z < best_z && crusher_in_hopper(team, c.pos) &&
+		   !crusher_stalled(match, team_index(team), c.ore) {
 			best_z = c.pos.z
 			best = i
 		}
