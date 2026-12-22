@@ -23,6 +23,7 @@ env:
   ODIN_RELEASE: dev-2026-12
   GLSLANG_RELEASE: 16.7.0
   NAGA_RELEASE: 29.0.3
+  ODIN_SKIP_MINIAUDIO: 1
 
 jobs:
   build:
