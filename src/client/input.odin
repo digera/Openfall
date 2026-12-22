@@ -22,7 +22,9 @@ Input :: struct {
 	key_tab:        bool,      // held, for the scoreboard
 	key_c:          bool,      // held: wind Friendly Heal without leaving the number row
 	jump:           bool,      // latched press
-	drop_press:     bool,      // latched G, toss the haul
+	drop_press:     bool,      // latched G: a tap shoots one rock however short it was
+	key_g:          bool,      // held: keep shooting rocks out of the pack
+	key_f:          bool,      // held: run the vacuum
 	slot_press:     [HOTBAR_SLOTS]bool,   // latched number-key presses
 	tap_press:      Spell_ID,            // latched E, Z or X; .None if none
 	window_focused: bool,
@@ -53,6 +55,8 @@ input_clear_held :: proc() {
 	input.key_ctrl = false
 	input.key_tab = false
 	input.key_c = false
+	input.key_g = false
+	input.key_f = false
 	input.look_dx = 0
 	input.look_dy = 0
 	input.click_left = false
@@ -70,7 +74,7 @@ input_clear_held :: proc() {
 Key :: enum u8 {
 	W, A, S, D,
 	Shift, Ctrl, Tab, Enter, Backspace, Space, Escape,
-	E, G, Z, X, C,
+	E, F, G, Z, X, C,
 	Num_1, Num_2, Num_3, Num_4, Num_5, Num_6, Num_7, Num_8, Num_9,
 }
 
@@ -117,6 +121,8 @@ input_on_key :: proc(key: Key, down, repeat: bool) {
 		case .Ctrl: input.key_ctrl = false
 		case .Tab: input.key_tab = false
 		case .C: input.key_c = false
+		case .G: input.key_g = false
+		case .F: input.key_f = false
 		case .Space: input.key_space = false
 		}
 		return
@@ -138,7 +144,10 @@ input_on_key :: proc(key: Key, down, repeat: bool) {
 		input.key_space = true
 		input.jump = true
 	case .G:
+		input.key_g = true
 		input.drop_press = true
+	case .F:
+		input.key_f = true
 	case .E:
 		if input.tap_press == .None {
 			input.tap_press = .Gust

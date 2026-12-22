@@ -34,6 +34,10 @@ Cue :: enum u8 {
 	Land,
 	Jump,
 	Gust_Launch,
+	Vacuum_Loop,
+	Rock_Gulp,
+	Rock_Shot,
+	Rock_Crunch,
 }
 
 @(private)
@@ -67,5 +71,9 @@ play_script :: proc(engine: ^ma.engine, cue: Cue) {
 	case .Land:              play_land(engine)
 	case .Jump:              play_jump(engine)
 	case .Gust_Launch:       play_gust_launch(engine)
+	case .Vacuum_Loop:       play_vacuum_loop(engine)
+	case .Rock_Gulp:         play_rock_gulp(engine)
+	case .Rock_Shot:         play_rock_shot(engine)
+	case .Rock_Crunch:       play_rock_crunch(engine)
 	}
 }

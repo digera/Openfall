@@ -129,6 +129,7 @@ sdl_key :: proc(code: sdl.Scancode) -> (key: Key, ok: bool) {
 	case .SPACE: return .Space, true
 	case .ESCAPE: return .Escape, true
 	case .E: return .E, true
+	case .F: return .F, true
 	case .G: return .G, true
 	case .Z: return .Z, true
 	case .X: return .X, true

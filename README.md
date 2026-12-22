@@ -119,6 +119,8 @@ $env:BOTS_PER_TEAM = "3"
 | Release LMB | Commit the cast — it finishes charging to full power, then fires. Holding through the full wind-up still waits for the release. |
 | Hold RMB | Aim lock: draw the view onto the hostile sticky target (drains stamina faster than sprinting) |
 | Look at rock in reach | Mine: with no spell in hand, your pickaxe swings at the tower by itself |
+| Hold F | Vacuum: pull loose rocks ahead of you into your pack |
+| Hold G | Shoot rocks out of your pack; into the crusher in your base they become minions |
 | Esc | Open menu (while playing) or unlock mouse (in lobby) |
 
 ### In-Game Menu
@@ -287,6 +289,7 @@ Test harnesses are in `tests/`. Run them from the repo root:
 
 ```powershell
 .\tests\run_wire_test.ps1          # Full protocol test (server + 2 clients)
+.\tests\run_rocks.ps1              # Rocks, vacuum and crusher (or run_rocks.sh)
 ```
 
 ## Deploy (primord.io)
@@ -296,7 +299,7 @@ Builds both binaries locally, uploads one archive, then on the VPS installs the 
 - **Linux server** via WSL → `/opt/nexus-arena/nexus_server` + systemd
 - **Windows client** via `build.ps1 -Target client -Release` → `/downloads/nexus_client.exe` (under the site document root when present). The client needs `SDL3.dll` in the same folder, so the download has to carry it too.
 
-Needs WSL with `gcc` or `clang` for the server build.
+Needs WSL with `gcc` or `clang` for the server build. The server uses Box3D, so linking it there also takes Odin's `vendor/box3d/lib/linux-amd64/libbox3d.a`, `-lm` and `-lpthread`.
 
 ```powershell
 .\deploy.ps1 -User root -IdentityFile $env:USERPROFILE\.ssh\id_ed25519

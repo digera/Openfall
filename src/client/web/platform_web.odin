@@ -169,6 +169,7 @@ web_key :: proc(code: string) -> (key: Key, ok: bool) {
 	case "Space": return .Space, true
 	case "Escape": return .Escape, true
 	case "KeyE": return .E, true
+	case "KeyF": return .F, true
 	case "KeyG": return .G, true
 	case "KeyZ": return .Z, true
 	case "KeyX": return .X, true

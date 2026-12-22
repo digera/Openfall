@@ -56,7 +56,8 @@ Input_State :: struct {
 	sprint:       bool,
 	crouch:       bool,  // hold Ctrl: crouch, or slide when moving fast on ground
 	aim_lock:     bool,
-	drop:         bool,  // edge: toss carried ore onto the floor this tick
+	drop:         bool,  // hold G: fire rocks out of the pack
+	vacuum:       bool,  // hold F: pull rocks into it
 	yaw:          f32,  // absolute, wrapped to [-pi, pi]
 	pitch:        f32,  // absolute, clamped
 	// Charge-cast intent: `charge_spell` is the spell being wound up this tick

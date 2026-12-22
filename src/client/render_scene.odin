@@ -50,7 +50,8 @@ Tower_Bake :: struct {
 // One array of vec4 records per kind of thing, unused slots zero. The packing
 // of each record is documented beside the matching field of fs_params in
 // shaders/scene.glsl, which reads them in this layout: the block is all vec4s,
-// so it is the same bytes under std140 and can be uploaded as it is.
+// (the rock tiles are uvec4s) so it is the same bytes under std140 and can be
+// uploaded as it is.
 Scene_Records :: struct {
 	cam_data:        vec4,
 	fx:              vec4,
@@ -58,15 +59,13 @@ Scene_Records :: struct {
 	hand_pos:        vec4,
 	hand_cast:       vec4,
 	floor_boxes:     [2 * NUM_FLOOR_BOXES]vec4,
-	solid_boxes:     [2 * NUM_SOLID_BOXES]vec4,
+	solid_boxes:     [2 * NUM_COVER_BOXES]vec4,
 	pylons:          [MAX_PYLONS]vec4,
 	pylon_shape:     [MAX_PYLONS]vec4,
 	pylon_bound:     [MAX_PYLONS]vec4,
 	pylon_grid_min:  [MAX_PYLONS]vec4,
 	pylon_grid_size: [MAX_PYLONS]vec4,
 	pylon_wounds:    [MAX_PYLONS * TOWER_WOUND_MAX]vec4,
-	chunks:          [MAX_SNAPSHOT_CHUNKS]vec4,
-	chunk_fx:        [MAX_SNAPSHOT_CHUNKS]vec4,
 	minions:         [MAX_SNAPSHOT_MINIONS]vec4,
 	minion_fx:       [MAX_SNAPSHOT_MINIONS]vec4,
 	projectiles:     [MAX_SNAPSHOT_PROJECTILES]vec4,
@@ -87,13 +86,31 @@ Scene_Records :: struct {
 	pick_a:          [RENDER_MAX_PICKS]vec4,
 	pick_b:          [RENDER_MAX_PICKS]vec4,
 	pick_c:          [RENDER_MAX_PICKS]vec4,
+	view_right:      vec4,
+	view_up:         vec4,
+	crushers:        [TEAM_COUNT]vec4,
+	crusher_fx:      [TEAM_COUNT]vec4,
+	vacs:            [RENDER_MAX_VACS]vec4,
+	vac_dir:         [RENDER_MAX_VACS]vec4,
+	rocks:           [RENDER_MAX_ROCKS]vec4,
+	rock_rot:        [RENDER_MAX_ROCKS]vec4,
+	rock_fx:         [RENDER_MAX_ROCKS]vec4,
+	rock_slabs:      [ROCK_SHAPES * ROCK_AXES]vec4,
+	rock_tiles:      [ROCK_TILES_X * ROCK_TILES_Y][4]u32,
 }
+
+// Uniform blocks this size are fine everywhere the game runs, but only up to
+// the 64 KiB WebGPU promises.
+#assert(size_of(Scene_Records) <= 65536)
 
 // State the scene builder carries from frame to frame.
 Scene_Builder :: struct {
 	world_t: f32,
 	robes:   [MAX_ENTITIES]Robe_State,
 	stance_blends: [MAX_ENTITIES]f32,
+	vac_blend:     [MAX_ENTITIES]f32,
+	crusher_spin:  [TEAM_COUNT]f32,
+	crusher_turn:  [TEAM_COUNT]f32,
 
 	// Where each wisp's cast orb ended up this frame. A beam pours out of the
 	// orb rather than out of the middle of the robe, and the beam pass runs
@@ -269,7 +286,7 @@ render_scene_build_frame :: proc(scene: ^Render_Scene, sb: ^Scene_Builder, gc: ^
 		scene.floor_boxes[2 * i] = a
 		scene.floor_boxes[2 * i + 1] = c
 	}
-	for i in 0..<NUM_SOLID_BOXES {
+	for i in 0..<NUM_COVER_BOXES {
 		a, c := pack_box(&world_solid_boxes[i])
 		scene.solid_boxes[2 * i] = a
 		scene.solid_boxes[2 * i + 1] = c
@@ -319,27 +336,6 @@ render_scene_build_frame :: proc(scene: ^Render_Scene, sb: ^Scene_Builder, gc: ^
 				scene.pylon_wounds[idx] = {}
 			}
 		}
-	}
-	for i in 0..<MAX_SNAPSHOT_CHUNKS {
-		c := &world.chunks[i]
-		if !c.present {
-			scene.chunks[i] = {}
-			scene.chunk_fx[i] = {}
-			continue
-		}
-		radius := c.radius
-		if c.pickup_pop > 0 {
-			radius *= 0.55 + 0.45 * c.pickup_pop
-		}
-		scene.chunks[i] = {c.pos.x, c.pos.y, c.pos.z, radius}
-		// chunk_fx.w is one event: pickup lives in [1, 2), landing in [0, 1).
-		vfx: f32
-		if c.pickup_pop > 0 {
-			vfx = 1.0 + min(c.pickup_pop, 0.999)
-		} else {
-			vfx = min(c.land_flash, 0.999)
-		}
-		scene.chunk_fx[i] = {f32(u8(c.ore)), c.seed / 8, c.rest ? 1 : 0, vfx}
 	}
 	// Minions go up as the ore they are made of rather than as a team colour:
 	// their team is legible because their team's rock is, and it is the same
@@ -571,6 +567,8 @@ render_scene_build_frame :: proc(scene: ^Render_Scene, sb: ^Scene_Builder, gc: ^
 			}
 		}
 	}
+
+	render_rocks_build(scene, sb, gc, playing, dt)
 }
 
 // Frame rate and CPU frame time for the HUD's stats line, and a perf line on

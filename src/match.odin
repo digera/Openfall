@@ -22,10 +22,10 @@ Match :: struct {
 	winner:         Team_ID,
 
 	// Four currencies per team: one ore per rival team plus the gold from the
-	// centre. Which ore you are holding is what decides what your next minion
-	// wave can do, so they are tracked separately rather than summed.
+	// centre. This is what the crusher has ground and not yet turned into a
+	// body, so a colour rarely holds more than the price of one.
 	wallets:        [TEAM_COUNT][ORE_COUNT]f32,
-	// Scoreboard. The sum of everything a team has banked, spent or not.
+	// Scoreboard. The sum of everything a team has crushed, spent or not.
 	// It never ends the round; the centre does.
 	essence:        [TEAM_COUNT]f32,
 
@@ -102,7 +102,7 @@ match_tick :: proc(match: ^Match, dt: f32) -> (restarted: bool) {
 	return false
 }
 
-// Bank ore a player walked over. Instant, no carry. The only way essence moves.
+// Ore through a crusher's rolls. The only way essence moves.
 //
 // Gold is worth more than ore because there is one source of it and everyone has
 // to fight in the open for it.

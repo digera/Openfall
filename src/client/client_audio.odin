@@ -49,6 +49,14 @@ Client_Audio :: struct {
 	remote_loops:    [MAX_ENTITIES]Remote_Loop,
 	thunder_hit_timer: f32,
 
+	// Rocks: a grain timer per body for its vacuum and per team for its
+	// crusher, and what each pack held last, to hear one leave it.
+	vacuum_timer:    [MAX_ENTITIES]f32,
+	crusher_timer:   [TEAM_COUNT]f32,
+	prev_haul:       [MAX_ENTITIES]f32,
+	prev_haul_pulse: f32,
+	prev_shot_pulse: f32,
+
 	prev_hit_marker: f32,
 	prev_on_ground:  bool,
 	prev_vel_z:      f32,
@@ -311,6 +319,7 @@ client_audio_update :: proc(gc: ^Game_Client, dt: f32) {
 	client_audio_update_remote_loops(gc, dt)
 	client_audio_remote_launches(gc)
 	client_audio_world_events(gc, dt)
+	client_audio_rocks(gc, dt)
 	client_audio_local_events(gc)
 	client_audio_capture_projectiles(world)
 }
@@ -451,6 +460,76 @@ client_audio_update_remote_loops :: proc(gc: ^Game_Client, dt: f32) {
 		// and carries further than a wind-up does.
 		pos := remote.display_state.pos + vec3{0, 0, AUDIO_HAND_M}
 		client_audio_play_at(cue, kind == .Thunder_Beam ? .Far : .Near, pos)
+	}
+}
+
+@(private = "file")
+VACUUM_GRAIN_SEC :: f32(0.13)
+@(private = "file")
+CRUNCH_GRAIN_SEC :: f32(0.15)
+
+// Vacuums, packs filling and emptying, and the crushers.
+@(private = "file")
+client_audio_rocks :: proc(gc: ^Game_Client, dt: f32) {
+	world := &gc.client_world
+	a := &client_audio
+	for i in 1 ..< MAX_ENTITIES {
+		local := Entity_ID(i) == world.local_entity_id
+		on := false
+		pos: vec3
+		if local {
+			on = vacuum_running(gc.move_input, gc.charging_spell, world.prediction.predicted_char.dead)
+		} else {
+			remote := &world.remote_entities[i]
+			if !remote.active || remote.count == 0 || remote.display_state.dead {
+				a.prev_haul[i] = 0
+				a.vacuum_timer[i] = 0
+				continue
+			}
+			on = remote.vacuuming
+			pos = remote.display_state.pos + vec3{0, 0, AUDIO_HAND_M}
+			haul := carry_total(remote.carrying_ore)
+			if haul < a.prev_haul[i] - 1 {
+				client_audio_play_at(.Rock_Shot, .Mid, pos)
+			}
+			a.prev_haul[i] = haul
+		}
+		if !on {
+			a.vacuum_timer[i] = 0
+			continue
+		}
+		a.vacuum_timer[i] -= dt
+		if a.vacuum_timer[i] <= 0 {
+			a.vacuum_timer[i] = VACUUM_GRAIN_SEC
+			if local {
+				client_audio_play(.Vacuum_Loop)
+			} else {
+				client_audio_play_at(.Vacuum_Loop, .Near, pos)
+			}
+		}
+	}
+
+	if world.haul_pulse > a.prev_haul_pulse {
+		client_audio_play(.Rock_Gulp)
+	}
+	if world.shot_pulse > a.prev_shot_pulse {
+		client_audio_play(.Rock_Shot)
+	}
+	a.prev_haul_pulse = world.haul_pulse
+	a.prev_shot_pulse = world.shot_pulse
+
+	for team in TEAMS {
+		ti := team_index(team)
+		// Turning is not enough: the rolls run on a little after the last bite.
+		if !world.have_game_state || world.game_state.crusher_spin[ti] < 100 {
+			a.crusher_timer[ti] = 0
+			continue
+		}
+		a.crusher_timer[ti] -= dt
+		if a.crusher_timer[ti] <= 0 {
+			a.crusher_timer[ti] = CRUNCH_GRAIN_SEC
+			client_audio_play_at(.Rock_Crunch, .Far, crusher_position(team) + vec3{0, 0, CRUSHER_ROLL_Z})
+		}
 	}
 }
 
