@@ -63,7 +63,7 @@ install_odin() {
 	if [ "$os" = linux ] && [ -z "${ODIN_SKIP_MINIAUDIO:-}" ] &&
 		[ ! -f "$ODIN_ROOT/vendor/miniaudio/lib/miniaudio.a" ]; then
 		echo ">> Building miniaudio"
-		make -C "$ODIN_ROOT/vendor/miniaudio/src"
+		(cd "$ODIN_ROOT/vendor/miniaudio/src" && bash ./build_miniaudio.sh)
 	fi
 	"$ODIN_BIN" version
 }
