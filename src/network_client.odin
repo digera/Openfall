@@ -29,6 +29,7 @@ Client_Packet :: struct {
 	gamestate:  Server_GameState_Packet,
 	lobby:      Server_Lobby_Packet,
 	roster:     Server_Roster_Packet,
+	rocks:      Server_Rocks_Packet,
 }
 
 network_client_init :: proc(client: ^Network_Client, server_host: string, server_port: u16) -> bool {
@@ -148,6 +149,11 @@ network_client_poll :: proc(client: ^Network_Client) -> (packet: Client_Packet, 
 		rs, rs_ok := deserialize_server_roster(buffer[:n])
 		if !rs_ok { return {}, false }
 		packet.roster = rs
+		return packet, true
+	case .Server_Rocks:
+		rk, rk_ok := deserialize_server_rocks(buffer[:n])
+		if !rk_ok { return {}, false }
+		packet.rocks = rk
 		return packet, true
 	}
 	return {}, false

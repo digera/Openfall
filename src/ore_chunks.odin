@@ -1,45 +1,46 @@
 package main
 
 import "core:math"
+import "base:runtime"
 
-// Ore chunks: the lumps that come off a pylon and can be carried home.
+// Rocks: what comes off a tower, and the only form ore ever moves in.
 //
-// These are deliberately *not* voxel bodies. The towers are a core plus node
-// spheres; what falls off them is cargo. A chunk is a grainy ellipsoid that
-// samples its parent pylon's own noise field, so it still reads as a piece of
-// that rock.
+// A rock is a rigid body. The server steps it in Box3D
+// (src/server/rock_physics.odin), so it tumbles down the tower it came off,
+// piles up, and gets thrown about by anything that goes off next to it. This
+// file is the plain data both sides share: what a rock is, what shape it has,
+// and how one is made. Nothing here knows about the physics engine, because
+// the client compiles this file too and never simulates a rock.
 //
-// Chunks are server-authoritative and replicated as small snapshot records.
+// Nobody picks a rock up by walking over it. It goes into a pack through the
+// vacuum (vacuum.odin) and comes out of it again at muzzle speed, and it is
+// worth nothing until it has been through a crusher (crusher.odin).
 
-// 64 is the sim pool. Snapshots and the shader only show the nearest eight
-// (MAX_SNAPSHOT_CHUNKS / NCHUNK), so a hail of pebbles wastes both: most of
-// the floor is invisible, and the eight you can see are tiny. Same-kind lumps
-// that have settled next to each other collapse into one pile.
-MAX_ORE_CHUNKS :: 64
+// Slots, not a list: a rock keeps its slot for life and the slot number is its
+// name on the wire. The presence mask in Server_Rocks_Packet is this many bits
+// and the packet is sized to carry every slot at once, so raising it means
+// checking ROCKS_WORST_BYTES.
+MAX_ORE_CHUNKS :: 96
 
-// Physics. Heavier than a projectile and quick to settle: a floor covered in
-// still-bouncing rubble is unreadable.
-CHUNK_GRAVITY     :: f32(20.0)
-CHUNK_BOUNCE      :: f32(0.32)
-CHUNK_FRICTION    :: f32(4.5)
-CHUNK_SETTLE_SPEED :: f32(0.55)
-CHUNK_LIFETIME    :: f32(75.0)   // unclaimed ore sinks back into the ground
-CHUNK_FADE        :: f32(4.0)    // warning before it goes
+CHUNK_GRAVITY  :: f32(20.0)
+CHUNK_LIFETIME :: f32(90.0)   // unclaimed ore sinks back into the ground
+CHUNK_FADE     :: f32(3.0)    // it shrinks away over this long rather than vanishing
 
-// A chunk is worth this much of its ore, scaled by size.
+// What one ordinary lane rock is worth, and the most a pack will put into a
+// single rock on the way out.
 CHUNK_ORE_BASE :: f32(8.0)
+CHUNK_ORE_SHOT :: f32(10.0)
 
-CHUNK_PICKUP_R :: f32(1.1)
-// Resting same-kind lumps closer than this become one pile. About a pickup
-// radius: a mining site collapses into a handful of readable rocks instead of
-// a shower the snapshot window cannot show.
-CHUNK_MERGE_R  :: f32(1.15)
-
+// Radius of the sphere the rock just fits inside.
 CHUNK_RADIUS_MIN :: f32(0.20)
-CHUNK_RADIUS_MAX :: f32(0.70)
-CHUNK_RADIUS_REF :: f32(0.28)
+CHUNK_RADIUS_MAX :: f32(0.48)
+CHUNK_RADIUS_REF :: f32(0.32)
 
 Ore_Chunk_ID :: u16
+
+// x, y, z, w
+Rock_Quat :: distinct [4]f32
+ROCK_QUAT_IDENTITY :: Rock_Quat{0, 0, 0, 1}
 
 Ore_Chunk :: struct {
 	active: bool,
@@ -47,26 +48,50 @@ Ore_Chunk :: struct {
 	ore:    Ore_Kind,
 	pos:    vec3,
 	vel:    vec3,
+	rot:    Rock_Quat,
+	spin:   vec3,
 	radius: f32,
-	seed:   f32,
-	amount: f32,   // ore credited on pickup
+	shape:  u8,    // which of ROCK_SHAPES it was cut to
+	amount: f32,   // ore it is worth
 	age:    f32,
-	rest:   bool,  // settled on the ground and ready to be taken
 
-	// Which tower it came off, so the shader can shade it with that tower's
-	// vein colour rather than inventing a new material.
-	source: Pylon_ID,
+	// Inside a crusher's hopper: spoken for, so no vacuum can have it back and
+	// it does not time out while it waits its turn.
+	in_hopper: bool,
+	// Between the rolls. The crusher moves it from here, not the physics.
+	held:      bool,
+	// Ticks since the physics last moved it. The packet stops repeating a rock
+	// once everyone has had several chances to hear where it stopped.
+	still:     u16,
 }
 
 Ore_Chunk_World :: struct {
 	chunks:  [MAX_ORE_CHUNKS]Ore_Chunk,
 	count:   int,
 	next_id: Ore_Chunk_ID,
+
+	// Blasts since the last physics step. Spells go off in code that has never
+	// heard of a rock, so they leave a note here and the physics reads it.
+	blasts:      [MAX_ROCK_BLASTS]Rock_Blast,
+	blast_count: int,
 }
+
+MAX_ROCK_BLASTS :: 24
+
+Rock_Blast :: struct {
+	at:     vec3,
+	radius: f32,
+	speed:  f32,   // m/s given to a rock at the centre
+}
+
+// The one rock world, so a blast anywhere can reach it. Same arrangement as
+// g_towers and g_minions.
+g_rocks: ^Ore_Chunk_World
 
 ore_chunk_world_init :: proc(world: ^Ore_Chunk_World) {
 	world^ = {}
 	world.next_id = 1
+	g_rocks = world
 }
 
 ore_chunk_world_reset :: proc(world: ^Ore_Chunk_World) {
@@ -74,53 +99,41 @@ ore_chunk_world_reset :: proc(world: ^Ore_Chunk_World) {
 		world.chunks[i].active = false
 	}
 	world.count = 0
+	world.blast_count = 0
 }
 
+rock_blast :: proc(at: vec3, radius, speed: f32) {
+	if g_rocks == nil || g_rocks.blast_count >= MAX_ROCK_BLASTS || radius <= 0 {
+		return
+	}
+	g_rocks.blasts[g_rocks.blast_count] = {at, radius, speed}
+	g_rocks.blast_count += 1
+}
+
+// A free slot, or the oldest rock that nobody is using. Refusing to pay out
+// reads as the tower not breaking, so a full floor recycles instead; a rock in
+// a hopper has already been delivered and is never the one to go.
 @(private = "file")
 ore_chunk_claim :: proc(world: ^Ore_Chunk_World) -> ^Ore_Chunk {
-	for i in 0 ..< MAX_ORE_CHUNKS {
-		if !world.chunks[i].active {
-			c := &world.chunks[i]
-			c^ = Ore_Chunk{}
-			c.active = true
-			c.id = world.next_id
-			world.next_id += 1
-			if world.next_id == 0 {
-				world.next_id = 1
-			}
-			world.count += 1
-			return c
-		}
-	}
-	// Floor is full. Prefer the oldest resting chunk; if everything is still
-	// bouncing, take the oldest lump of any kind. Refusing to pay out reads
-	// as the tower not breaking, and a full shower must not delete a haul.
-	oldest_rest := -1
-	best_rest := f32(-1)
-	oldest_any := -1
-	best_any := f32(-1)
+	slot := -1
+	oldest := f32(-1)
 	for i in 0 ..< MAX_ORE_CHUNKS {
 		c := &world.chunks[i]
 		if !c.active {
-			continue
+			slot = i
+			world.count += 1
+			break
 		}
-		if c.age > best_any {
-			best_any = c.age
-			oldest_any = i
-		}
-		if c.rest && c.age > best_rest {
-			best_rest = c.age
-			oldest_rest = i
+		if !c.in_hopper && !c.held && c.age > oldest {
+			oldest = c.age
+			slot = i
 		}
 	}
-	oldest := oldest_rest >= 0 ? oldest_rest : oldest_any
-	if oldest < 0 {
+	if slot < 0 {
 		return nil
 	}
-	c := &world.chunks[oldest]
-	c^ = Ore_Chunk{}
-	c.active = true
-	c.id = world.next_id
+	c := &world.chunks[slot]
+	c^ = Ore_Chunk{active = true, id = world.next_id, rot = ROCK_QUAT_IDENTITY}
 	world.next_id += 1
 	if world.next_id == 0 {
 		world.next_id = 1
@@ -128,161 +141,52 @@ ore_chunk_claim :: proc(world: ^Ore_Chunk_World) -> ^Ore_Chunk {
 	return c
 }
 
-// Volume-matched radius so a merged pile reads as more rock, not a brighter
-// pebble. Cube-root of (amount / base) keeps a 100-unit haul about a torso
-// wide instead of a millstone.
+// Cube root of the ore in it, so twice the ore is twice the rock. Whole
+// centimetres: that is what the wire carries, and the server collides with
+// exactly the rock everyone sees.
 ore_chunk_radius_for :: proc(amount: f32) -> f32 {
-	u := max(amount / CHUNK_ORE_BASE, 0.2)
-	return clampf(CHUNK_RADIUS_REF * math.pow(u, 1.0 / 3.0), CHUNK_RADIUS_MIN, CHUNK_RADIUS_MAX)
+	u := max(amount / CHUNK_ORE_BASE, 0.05)
+	r := clampf(CHUNK_RADIUS_REF * math.pow(u, 1.0 / 3.0), CHUNK_RADIUS_MIN, CHUNK_RADIUS_MAX)
+	return math.round(r * 100) / 100
 }
 
-@(private = "file")
-ore_chunk_fill_loose :: proc(c: ^Ore_Chunk, kind: Ore_Kind, at: vec3, amount: f32, vel: vec3) {
+// Make a rock and say how it is moving.
+ore_chunk_spawn :: proc(world: ^Ore_Chunk_World, kind: Ore_Kind, at: vec3, amount: f32, vel: vec3) -> ^Ore_Chunk {
+	if world == nil || ore_index_of(kind) < 0 || amount <= 0 {
+		return nil
+	}
+	c := ore_chunk_claim(world)
+	if c == nil {
+		return nil
+	}
 	c.ore = kind
-	ti := team_index(ore_team(kind))
-	c.source = Pylon_ID(ti >= 0 ? ti + 1 : 0)
 	c.pos = at
 	c.vel = vel
 	c.amount = amount
 	c.radius = ore_chunk_radius_for(amount)
 	h := hash_u32(u32(c.id) * 2246822519 + 911)
-	c.seed = f32((h >> 16) & 0xFFFF) / f32(0x10000) * 8
+	c.shape = u8(h % ROCK_SHAPES)
+	// Any attitude, and a tumble. A shower of rocks that all fell the same way
+	// up would be the same picture stamped eight times.
+	unit :: proc(h: u32, shift: u32) -> f32 {
+		return f32((h >> shift) & 0xFF) / 127.5 - 1
+	}
+	c.rot = rock_quat_norm({unit(h, 0), unit(h, 8), unit(h, 16), unit(h, 24)})
+	k := hash_u32(h + 77)
+	c.spin = vec3{unit(k, 0), unit(k, 8), unit(k, 16)} * 7
+	return c
 }
 
-// A lump of ore spawned in world space: what comes off a tower or what a
-// lane minion leaves where it fell. It borrows its team's near-lane tower
-// as a source so a wave's ore is shaded as the same rock their towers are
-// made of.
-ore_chunk_spawn_loose :: proc(world: ^Ore_Chunk_World, kind: Ore_Kind, at: vec3, amount: f32) -> ^Ore_Chunk {
-	c := ore_chunk_claim(world)
-	if c == nil {
+// A rock knocked loose at a point: up and away, in a direction of its own or
+// along `out` when the caller knows which way is off the rock face.
+ore_chunk_spawn_loose :: proc(world: ^Ore_Chunk_World, kind: Ore_Kind, at: vec3, amount: f32, out := vec3{}) -> ^Ore_Chunk {
+	if world == nil {
 		return nil
 	}
-	h := hash_u32(u32(c.id) * 2246822519 + 911)
+	h := hash_u32(u32(world.next_id) * 1597334677 + 31)
 	a := f32(h & 0xFFFF) / f32(0x10000) * (2 * PI_F32)
-	ore_chunk_fill_loose(c, kind, at, amount, {math.cos(a) * 1.2, math.sin(a) * 1.2, 2.4})
-	return c
-}
-
-// Same as loose, but the caller names the toss. Used to throw a haul forward
-// so it does not land in the picker's own pickup radius.
-ore_chunk_spawn_tossed :: proc(world: ^Ore_Chunk_World, kind: Ore_Kind, at: vec3, amount: f32, vel: vec3) -> ^Ore_Chunk {
-	c := ore_chunk_claim(world)
-	if c == nil {
-		return nil
-	}
-	ore_chunk_fill_loose(c, kind, at, amount, vel)
-	return c
-}
-
-// Step every chunk. Collides against the map and the pylons so ore that falls
-// off a tower lands beside it instead of through it.
-ore_chunk_tick :: proc(world: ^Ore_Chunk_World, dt: f32) {
-	if world.count <= 0 {
-		return
-	}
-	for i in 0 ..< MAX_ORE_CHUNKS {
-		c := &world.chunks[i]
-		if !c.active {
-			continue
-		}
-		c.age += dt
-		if c.age >= CHUNK_LIFETIME {
-			c.active = false
-			world.count -= 1
-			continue
-		}
-		if c.rest {
-			continue
-		}
-
-		c.vel.z -= CHUNK_GRAVITY * dt
-		want := c.pos + c.vel * dt
-
-		// Floor first: the common case and the one that has to feel solid.
-		if want.z <= WORLD_FLOOR_Z + c.radius {
-			want.z = WORLD_FLOOR_Z + c.radius
-			if c.vel.z < 0 {
-				c.vel.z = -c.vel.z * CHUNK_BOUNCE
-			}
-			// Ground drag, then sleep once it stops sliding.
-			damp := max(0, 1 - CHUNK_FRICTION * dt)
-			c.vel.x *= damp
-			c.vel.y *= damp
-			if len_vec3({c.vel.x, c.vel.y, max(c.vel.z, 0)}) < CHUNK_SETTLE_SPEED {
-				c.vel = {}
-				c.rest = true
-			}
-		}
-
-		// Walls, cover and standing ore all come back through world_point_free,
-		// and world_surface_normal reads the pylon SDF gradient, so a lump
-		// sliding down a mined face follows the shape it was cut from.
-		pad := c.radius * 0.8
-		if !world_point_free(want, pad) {
-			n := world_surface_normal(c.pos, want, pad)
-			c.vel = (c.vel - n * (2 * dot_vec3(c.vel, n))) * CHUNK_BOUNCE
-			want = c.pos + n * (pad * 0.5)
-		}
-		c.pos = want
-	}
-	ore_chunk_consolidate(world)
-}
-
-// Collapse settled same-kind lumps that share a patch of floor. One pass is
-// enough: a survivor that just absorbed a neighbour is still visited by later
-// indices, so a clump becomes one pile the tick it stops bouncing.
-@(private = "file")
-ore_chunk_consolidate :: proc(world: ^Ore_Chunk_World) {
-	if world.count < 2 {
-		return
-	}
-	r2 := CHUNK_MERGE_R * CHUNK_MERGE_R
-	for i in 0 ..< MAX_ORE_CHUNKS {
-		a := &world.chunks[i]
-		if !a.active || !a.rest {
-			continue
-		}
-		for j in i + 1 ..< MAX_ORE_CHUNKS {
-			b := &world.chunks[j]
-			if !b.active || !b.rest || a.ore != b.ore {
-				continue
-			}
-			if len2_vec3(a.pos - b.pos) > r2 {
-				continue
-			}
-			total := a.amount + b.amount
-			if total > 0.001 {
-				a.pos = (a.pos * a.amount + b.pos * b.amount) * (1.0 / total)
-				a.age = (a.age * a.amount + b.age * b.amount) / total
-			}
-			a.amount = total
-			a.radius = ore_chunk_radius_for(total)
-			a.pos.z = max(a.pos.z, WORLD_FLOOR_Z + a.radius)
-			ore_chunk_consume(world, j)
-		}
-	}
-}
-
-// Nearest claimable chunk within reach of a point.
-ore_chunk_find_pickup :: proc(world: ^Ore_Chunk_World, at: vec3) -> (id: int, ok: bool) {
-	best := CHUNK_PICKUP_R * CHUNK_PICKUP_R
-	found := -1
-	for i in 0 ..< MAX_ORE_CHUNKS {
-		c := &world.chunks[i]
-		if !c.active || !c.rest {
-			continue
-		}
-		d2 := len2_vec3(c.pos - at)
-		if d2 < best {
-			best = d2
-			found = i
-		}
-	}
-	if found < 0 {
-		return 0, false
-	}
-	return found, true
+	vel := vec3{math.cos(a) * 1.3, math.sin(a) * 1.3, 2.4 + f32(h >> 24) / 255} + out * 2.6
+	return ore_chunk_spawn(world, kind, at, amount, vel)
 }
 
 ore_chunk_consume :: proc(world: ^Ore_Chunk_World, index: int) {
@@ -293,4 +197,142 @@ ore_chunk_consume :: proc(world: ^Ore_Chunk_World, index: int) {
 		world.chunks[index].active = false
 		world.count -= 1
 	}
+}
+
+// ---------------------------------------------------------------------------
+// Shape
+//
+// Every rock is a dodecahedron with its faces pushed in by different amounts:
+// twelve flat facets, no two the same size. It is described as six slabs, one
+// axis each with a distance out along it both ways, because that is the
+// cheapest thing for a shader to trace a ray against. The physics hull is the
+// same twelve planes, so what a rock looks like and what it rests on agree.
+
+ROCK_SHAPES :: 4
+ROCK_AXES   :: 6
+
+// Face normals of a dodecahedron, one of each opposite pair. Twin of ROCK_AXIS
+// in shaders/scene.glsl.
+ROCK_AXIS := [ROCK_AXES]vec3 {
+	{0, 0.5257311, 0.8506508},
+	{0, -0.5257311, 0.8506508},
+	{0.5257311, 0.8506508, 0},
+	{-0.5257311, 0.8506508, 0},
+	{0.8506508, 0, 0.5257311},
+	{0.8506508, 0, -0.5257311},
+}
+
+// How far each face sits from the middle, {along the axis, against it}. Only
+// the proportions matter: rock_shapes_init scales each shape so its farthest
+// corner is exactly one unit out.
+@(private = "file")
+ROCK_CUTS := [ROCK_SHAPES][ROCK_AXES][2]f32 {
+	{{0.78, 0.92}, {1.00, 0.70}, {0.86, 0.98}, {0.72, 0.90}, {0.96, 0.80}, {0.84, 1.00}},
+	{{0.64, 0.80}, {0.74, 0.66}, {1.02, 0.94}, {0.96, 1.04}, {0.88, 0.76}, {0.80, 0.92}},
+	{{1.04, 0.84}, {0.90, 1.00}, {0.70, 0.76}, {0.82, 0.68}, {0.92, 0.78}, {0.74, 0.88}},
+	{{0.90, 0.68}, {0.76, 0.94}, {0.94, 0.72}, {1.00, 0.86}, {0.66, 0.90}, {0.98, 0.74}},
+}
+
+ROCK_MAX_VERTS :: 32
+
+rock_slabs:      [ROCK_SHAPES][ROCK_AXES][2]f32
+rock_verts:      [ROCK_SHAPES][ROCK_MAX_VERTS]vec3
+rock_vert_count: [ROCK_SHAPES]int
+
+@(init)
+rock_shapes_init :: proc "contextless" () {
+	context = runtime.default_context()
+	for s in 0 ..< ROCK_SHAPES {
+		n: [ROCK_AXES * 2]vec3
+		d: [ROCK_AXES * 2]f32
+		for a in 0 ..< ROCK_AXES {
+			n[a * 2], d[a * 2] = ROCK_AXIS[a], ROCK_CUTS[s][a][0]
+			n[a * 2 + 1], d[a * 2 + 1] = -ROCK_AXIS[a], ROCK_CUTS[s][a][1]
+		}
+		// A corner is where three faces meet inside all the others.
+		far := f32(0)
+		count := 0
+		for i in 0 ..< len(n) {
+			for j in i + 1 ..< len(n) {
+				for k in j + 1 ..< len(n) {
+					jk := cross_vec3(n[j], n[k])
+					det := dot_vec3(n[i], jk)
+					if abs(det) < 1e-3 {
+						continue
+					}
+					p := (jk * d[i] + cross_vec3(n[k], n[i]) * d[j] + cross_vec3(n[i], n[j]) * d[k]) / det
+					inside := true
+					for m in 0 ..< len(n) {
+						if dot_vec3(n[m], p) > d[m] + 1e-4 {
+							inside = false
+							break
+						}
+					}
+					for m in 0 ..< count {
+						if len2_vec3(rock_verts[s][m] - p) < 1e-6 {
+							inside = false
+							break
+						}
+					}
+					if !inside {
+						continue
+					}
+					assert(count < ROCK_MAX_VERTS, "rock shape has too many corners")
+					rock_verts[s][count] = p
+					count += 1
+					far = max(far, len_vec3(p))
+				}
+			}
+		}
+		assert(count >= 12 && far > 0.5, "rock shape did not close")
+		for m in 0 ..< count {
+			rock_verts[s][m] /= far
+		}
+		for a in 0 ..< ROCK_AXES {
+			rock_slabs[s][a] = {ROCK_CUTS[s][a][0] / far, ROCK_CUTS[s][a][1] / far}
+		}
+		rock_vert_count[s] = count
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Rotations, just enough of them
+
+rock_quat_norm :: proc(q: Rock_Quat) -> Rock_Quat {
+	l := math.sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w)
+	if l < 1e-6 {
+		return ROCK_QUAT_IDENTITY
+	}
+	return q / l
+}
+
+rock_quat_axis :: proc(axis: vec3, angle: f32) -> Rock_Quat {
+	s := math.sin(angle * 0.5)
+	return {axis.x * s, axis.y * s, axis.z * s, math.cos(angle * 0.5)}
+}
+
+rock_quat_mul :: proc(a, b: Rock_Quat) -> Rock_Quat {
+	return {
+		a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+		a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+		a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+		a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+	}
+}
+
+// Straight-line blend, the short way round. Two samples of a tumbling rock are
+// a thirtieth of a second apart, where this and a proper slerp cannot be told
+// apart.
+rock_quat_lerp :: proc(a, b: Rock_Quat, t: f32) -> Rock_Quat {
+	to := b
+	if a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w < 0 {
+		to = -b
+	}
+	return rock_quat_norm(a + (to - a) * t)
+}
+
+rock_quat_rotate :: proc(q: Rock_Quat, v: vec3) -> vec3 {
+	u := vec3{q.x, q.y, q.z}
+	t := cross_vec3(u, v) * 2
+	return v + t * q.w + cross_vec3(u, t)
 }

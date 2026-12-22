@@ -114,7 +114,7 @@ Bots walk in to the face (`BOT_PICK_STAND_M` off the tower's outer radius)
 and look at the nearest live bump, favouring low ones; with nobody to fight
 they cast nothing and the pick does the work.
 
-**Ore payout is 1:1 with node death.** One node killed yields one ore chunk
+**Ore payout is 1:1 with node death.** One node killed yields one rock
 carrying that node's full ore (8 team / 18 gold). Chips shrink the bump and
 scar its face for immediate feedback, but do not pay ore. Gold toughness
 still divides incoming amount.
@@ -146,32 +146,47 @@ each frame of the settle, so the weld stretches and closes as it drops.
 
 ## Ore retrieval
 
-Mining a tower spawns ore chunks on the ground. **Chunks are no longer banked
-instantly on pickup.** Players must carry ore back to their team's dump zone to
-credit it to the team wallet.
+A broken bump comes off as a real rock. It tumbles, rolls and piles up, and it
+is worth nothing until it has been through your crusher.
 
-- **Pickup:** Walking over a settled chunk picks it up into personal carry.
-  Carry is **multi-kind** with a **shared 100-unit cap** (`CARRY_CAPACITY_MAX`).
-  Partial pickup: if a chunk exceeds remaining space, only the portion that fits
-  is picked up; the remainder stays on the ground.
-- **Movement slow:** Carrying ore slows walk and sprint linearly from 100% empty
-  to `CARRY_SPEED_MIN` (60%) at `CARRY_CAPACITY_MAX`. The shared simulation
-  step applies it so players, bots, and client prediction all feel the same load.
-- **Dump zone:** An 8 m radius apron at each team base (centered at
-  `WORLD_SPAWN_R + DUMP_ZONE_BACK` = 116 m from the center). Standing in your
-  team's dump while carrying banks all carried ore to the team wallet. Enemy
-  dumps do nothing. Loaded bots walk home once they pass `CARRY_DUMP_THRESHOLD`.
-- **Dump zone markers:** Team-colored floor rings mark each dump. Your own
-  apron is the bright one: a stronger disc tint and a pulsing rim so it reads
-  as "bank here". Rivals keep a quieter ring. A haul-line `BANKING` hint
-  replaces `[G drop]` while you are standing in your dump with ore (G is
-  ignored there anyway; the server banks on contact). Rings in
-  `shaders/scene.glsl` must stay on `DUMP_ZONE_BACK` (2.0) and
-  `DUMP_ZONE_RADIUS` (8.0) in `src/mining.odin`.
-- **Drop on death:** Carried ore spawns as loose chunks at death position,
-  reclaimable by anyone. No silent bank on death.
-- **Minions:** Standard lane fodder still drop ore on death (`MINION_ORE_DROP`)
-  as before, which must also be retrieved.
+- **Rocks** (`src/ore_chunks.odin`, `src/server/rock_physics.odin`): up to 96
+  loose at once, simulated in Box3D on the server only. Blasts throw them
+  about, players shove them with their feet, and one left alone for 90 s fades.
+  Rocks never merge and are never picked up by walking over them.
+- **Vacuum** (`src/vacuum.odin`): hold `F` to pull in rocks from a cone
+  `VACUUM_REACH` (5.5 m) ahead. A rock goes in whole or not at all, so one too
+  big for the room left stays out. The pick is put away while it runs, and
+  winding a spell stops it.
+- **Pack:** multi-kind with a shared 100-unit cap (`CARRY_CAPACITY_MAX`), about
+  twelve ordinary rocks. It is drawn as the cluster of rocks held in front of
+  whoever is carrying it, so everyone can see who is loaded and with what.
+  Carrying slows walk and sprint linearly from 100% empty to `CARRY_SPEED_MIN`
+  (60%) full, in the shared simulation step.
+- **Shooting:** hold `G` to fire rocks down the crosshair, one every
+  `SHOOT_INTERVAL` (0.1 s), the ore you have most of first. They can be shot
+  anywhere: to a teammate, over a wall, or into the crusher.
+- **Crusher** (`src/crusher.odin`, `src/server/rock_crusher.odin`): one in the
+  back corner of each base. A rock that lands in the hopper or on the ramp
+  behind it is delivered and can no longer be vacuumed. Two rolls take the
+  rocks one at a time and minions come out of the front as they do
+  ([MINIONS.md](MINIONS.md#four-wallets)). Rocks shot into a rival's crusher
+  feed the rival. `CR_*` in `shaders/scene.glsl` must match `CRUSHER_*`.
+- **Dying** spills the pack where you fell, for anyone to take.
+- **Minions:** lane fodder still drop a rock of their ore (`MINION_ORE_DROP`).
+
+**On the wire.** Rocks travel in their own packet (`Server_Rocks`), 30 a second
+beside the snapshot: a bit per slot for which exist, then position, rotation
+and size for each, at most 1363 bytes. Clients do no rock physics. They keep a
+short history per rock and play it back at the same delay as other players, so
+a lost packet is a slightly straighter tumble.
+
+**On screen.** Each rock is a twelve-sided solid the shader traces exactly. The
+CPU works out which rocks can show in each of 32x18 screen tiles
+(`src/client/render_rocks.odin`), so a pixel only tests the few in its tile.
+
+Bots clear up once a few rocks are lying about, walk home past
+`CARRY_DUMP_THRESHOLD`, and shoot from in front of the machine.
+`tests/run_rocks.sh` covers all of it without a network or a window.
 
 The carry state is replicated in snapshots as four u8 tenths (4 bytes per
 entity) so remotes and spectators see who is hauling what. Respawn clears carry.
@@ -179,8 +194,8 @@ entity) so remotes and spectators see who is hauling what. Respawn clears carry.
 ## Minion rebuild
 
 One hop restores `TOWER_DONATE_BASE` (2) nodes. Three free fodder over three
-waves put back 6, which is half of a 12-node lane tower. Own ore buys one
-extra fodder per wave (10 ore), another body that can hop, not a bigger hop.
+waves put back 6, which is half of a 12-node lane tower. Every 10 of its
+own ore a team crushes is another body that can hop, not a bigger hop.
 
 ## The centre
 

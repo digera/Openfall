@@ -1,8 +1,8 @@
 # Minions and ore
 
-Every 30 seconds each team gets a wave of **lane fodder**. They walk their lane toward the golden centre, suicide-rush the first enemy player or minion that comes in range, and explode on death. If a friendly tower is missing nodes, they hop onto the **nearest** one and donate a rebuild. A flattened lane tower takes about three waves to stand again. Once the golden tower is down the centre is one team's tower at a time: a wave that reaches a rival's knocks bumps off it, and builds its own once the stump is bare. The first team whose centre tower stands whole wins.
+Every 30 seconds each team gets a free wave of three **lane fodder**, and its crusher makes more whenever it is fed. They walk their lane toward the golden centre, suicide-rush the first enemy player or minion that comes in range, and explode on death. If a friendly tower is missing nodes, they hop onto the **nearest** one and donate a rebuild. A flattened lane tower takes about three waves to stand again. Once the golden tower is down the centre is one team's tower at a time: a wave that reaches a rival's knocks bumps off it, and builds its own once the stump is bare. The first team whose centre tower stands whole wins.
 
-**Ore must be carried home.** Walking over a chunk picks it up into personal carry (multi-kind, shared 100-unit cap). Entering your team's dump zone (8 m apron at the back of base) banks it to the wallet. Death drops carried ore as loose chunks, reclaimable by anyone. No instant credit, no silent bank on death: retrieval is the errand, and corpse scrambles are now ore scrambles.
+**Ore must be carried home and crushed.** Mined rock lies where it tumbles. Hold `F` to vacuum it into your pack (all kinds, one shared 100-unit cap), take it to the crusher in the back corner of your base, and hold `G` to shoot it into the hopper. The rolls take one rock at a time, and every 10 ore of a colour that goes through sends a minion out of the front on the spot. Dying spills your pack as loose rock that anyone can take. See [TOWERS.md](TOWERS.md#ore-retrieval) for the rocks, the vacuum and the machine.
 
 Pinned in [src/minions.odin](src/minions.odin). Minions are a sidecar pool, not `Character_State`s.
 
@@ -14,32 +14,34 @@ Minions deliberately do not count as entities, so **targeted spells** (Call Ligh
 
 ## Four wallets
 
-| Ore | Whose rock | What a wave spends it on |
+| Ore | Whose rock | What the crusher makes of it |
 |---|---|---|
-| Ember | Ember pylons | one extra body per wave, while the stack holds 10 |
-| Tide | Tide pylons | one extra body per wave, while the stack holds 10 |
-| Verdant | Verdant pylons | one extra body per wave, while the stack holds 10 |
-| Gold | centre pylon | one lane-holding heavy, whole stack |
+| Ember | Ember pylons | one body for every 10 |
+| Tide | Tide pylons | one body for every 10 |
+| Verdant | Verdant pylons | one body for every 10 |
+| Gold | centre pylon | one lane-holding heavy, from 45 up |
 
-Own ore and enemy ore buy different bodies. Gold is a third spend. Nothing converts between them. Coloured ore is not dumped: each wave takes `WAVE_ORE_COST` (10) of a colour and adds one body, and the rest waits. 100 ore is ten waves of one extra, then nothing.
+Own ore and enemy ore buy different bodies. Gold is a third spend. Nothing converts between them. The wallet on the HUD is what has been crushed and not yet turned into a body, so a colour rarely shows more than 10.
 
-## Own ore: one extra fodder
+The brake is the machine, not a timer. The rolls grind `CRUSHER_RATE` (2.5) ore a second, about three seconds for an ordinary rock, whoever is feeding them. A team at its minion cap stops its own rolls once `CRUSHER_OWED_MAX` ore is waiting for a body, and the rocks sit in the hopper until there is room.
 
-Bank **your** ore and the next wave includes one more lane fodder, on your own lane. That is the whole point of retrieving your own rock. You are buying one extra body, not a thicker one. The free three (`WAVE_FODDER_BASE`) still walk if the wallet is empty. Below 10, that colour adds nothing this wave.
+## Own ore: more fodder
 
-## Enemy ore: one pusher, triangle aim
+Every 10 of **your** ore is one more lane fodder, on your own lane. You are buying another body, not a thicker one. The free three (`WAVE_FODDER_BASE`) walk every wave whatever you crush.
 
-Each wave, 10 of a rival's ore summons **one** lane-offensive minion that walks the remaining rival's lane — not the team you just robbed. One per colour. A strip cannot flood a corridor; it feeds one pusher a wave until the stack drops under 10.
+## Enemy ore: pushers, triangle aim
+
+Every 10 of a rival's ore summons **one** lane-offensive minion that walks the remaining rival's lane, not the team you just robbed. How many can come at once is down to how fast the rolls turn.
 
 From Verdant (green): spend Ember (red) → the extra body attacks Tide (blue). Tide ore sends one at Ember. Same rotation for the other seat. Steal from one neighbour, hit the other.
 
 ## Gold: a heavy that holds your lane
 
-All gold in the wallet is dumped into **one** heavy, and only while the last one is dead. Its HP scales with the dump (`HEAVY_GOLD_COST` is the 1.0x mark). It is a bodyguard for the fodder and for the pylons, not a pusher: it sits on the near tower of its own lane and swipes whatever walks into it. It does not explode.
+Crushed gold is saved up for **one** heavy at a time: it is built as soon as there is `CRUSHER_HEAVY_GOLD` (45) and the last one is dead, and takes everything saved so far. Its HP scales with that (`HEAVY_GOLD_COST` is the 1.0x mark). It is a bodyguard for the fodder and for the pylons, not a pusher: it sits on the near tower of its own lane and swipes whatever walks into it. It does not explode.
 
 ## What drops
 
-Only **standard lane fodder** drop ore, and only their team's ore. That is the renewable trickle: kill their wave, walk over their rock.
+Only **standard lane fodder** drop ore, and only their team's ore. That is the renewable trickle: kill their wave, vacuum up their rock.
 
 **Summoned minions drop nothing.** Extra pushers bought with enemy ore, and the gold heavy, are spent force. Killing them is the reward.
 

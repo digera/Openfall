@@ -193,7 +193,7 @@ main :: proc() {
 	p.entity_count=MAX_SNAPSHOT_ENTITIES; p.minion_count=MAX_SNAPSHOT_MINIONS
 	p.projectile_count=MAX_SNAPSHOT_PROJECTILES; p.strike_count=MAX_SNAPSHOT_STRIKES
 	p.beam_count=MAX_SNAPSHOT_BEAMS; p.combat_event_count=MAX_SNAPSHOT_COMBAT_EVENTS
-	p.tower_count=MAX_SNAPSHOT_TOWERS; p.chunk_count=MAX_SNAPSHOT_CHUNKS; p.pad_count=MAX_SNAPSHOT_PADS
+	p.tower_count=MAX_SNAPSHOT_TOWERS; p.pad_count=MAX_SNAPSHOT_PADS
 	size=serialize_server_snapshot(&p,buf[:])
 	decoded,ok=deserialize_server_snapshot(buf[:size])
 	expect(size==SNAPSHOT_WORST_BYTES && size<=MAX_PACKET_SIZE && ok,"full-capacity snapshot fits and decodes")
