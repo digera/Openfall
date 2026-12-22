@@ -53,6 +53,7 @@
   // ---- Network: datagrams to a live server or to one in a worker ----------
 
   let inbox = [];
+  let wanted = false;    // the game has asked for a server and not used it yet
   let live = null;       // the WebSocket, while the live server is in use
   let worker = null;     // the practice server, once started
   let answered = false;  // the live server has sent something on this socket
@@ -110,10 +111,11 @@
     env_get: (np, nl, bp, bl) => putString(params.get(wmi.loadString(np, nl)) || "", bp, bl),
     net_open: () => {
       if (params.has("offline")) practice("");
-      else connect();
+      else wanted = true;
       return true;
     },
     net_close: () => {
+      wanted = false;
       if (live) { const ws = live; live = null; ws.close(); }
       if (worker) { worker.terminate(); worker = null; }
     },
@@ -122,6 +124,14 @@
       if (worker) {
         worker.postMessage(bytes, [bytes.buffer]);
         return true;
+      }
+      // Connect on the first packet, not on load. A site may load the game in a
+      // hidden frame until someone presses play (OpenGame does), and a browser
+      // does not run a hidden frame's animation, so the hello would come long
+      // after LIVE_WAIT_MS had given up on an answer to it.
+      if (wanted) {
+        wanted = false;
+        connect();
       }
       // Inputs repeat the two before them, so on a stalled connection it is
       // better to skip one than to queue it behind old ones.
