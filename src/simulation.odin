@@ -137,6 +137,7 @@ simulate_character_step :: proc(char: ^Character_State, input: Input_State, dt: 
 		return
 	}
 
+	character_ease_out_of_rock(char)
 	if char.on_ground { char.hop.air_jumps_used=0 }
 	slide_tick(char,input)
 	wallrun_tick(char, input, pressed, dt)
@@ -349,6 +350,42 @@ simulate_character_blocked :: proc(pos: vec3, height: f32 = CHARACTER_HEIGHT_M) 
 		}
 	}
 	return false
+}
+
+// Rock can end up round a body that did nothing wrong: a tower rebuilds or
+// settles onto it, or a blast lifts its feet under a bump. The sweeps only
+// ever stop a move, so from in there every move is stopped and the body is
+// stuck for good. Walk it straight out from the tower's axis instead, a little
+// a tick so it reads as a shove and not a teleport.
+CHARACTER_EASE_OUT_M :: f32(0.08)
+
+@(private)
+character_ease_out_of_rock :: proc(char: ^Character_State) {
+	if g_towers == nil {
+		return
+	}
+	for i in 0 ..< g_towers.count {
+		t := &g_towers.towers[i]
+		out := vec3{char.pos.x - t.base.x, char.pos.y - t.base.y, 0}
+		reach := tower_outer_radius(t) + 2 * CHARACTER_RADIUS_M
+		if t.live_count == 0 || len2_vec3(out) > reach * reach {
+			continue
+		}
+		height := character_height(char^)
+		if !simulate_character_blocked(char.pos, height) {
+			return
+		}
+		out = len2_vec3(out) > 1e-6 ? norm_vec3(out) : vec3{1, 0, 0}
+		// Usually it is a graze, so stop as soon as the body is clear.
+		STEPS :: 8
+		for _ in 0 ..< STEPS {
+			char.pos += out * (CHARACTER_EASE_OUT_M / STEPS)
+			if !simulate_character_blocked(char.pos, height) {
+				return
+			}
+		}
+		return
+	}
 }
 
 character_collision_sample :: proc(o: vec3, height: f32) -> vec3 {
