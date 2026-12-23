@@ -78,12 +78,14 @@ BOT_SIGHT_RANGE   :: f32(34.0)
 BOT_TURN_RATE     :: f32(5.5)   // rad/s toward aim
 BOT_AIM_NOISE     :: f32(0.055) // rad
 BOT_PROBE_DIST    :: f32(1.7)
+BOT_LOOK_AHEAD_M  :: f32(10.0)  // how much of the way ahead has to be open to walk straight at it
 
 // How close a bot gets before it switches from travelling to working a
 // tower. Working means walking up to the rock: the pick only reaches
 // PICK_REACH_M, so a mining bot circles just off the face (BOT_PICK_STAND_M).
 BOT_MINE_STANDOFF :: f32(9.0)
 BOT_PICK_STAND_M  :: f32(0.7)
+BOT_ORBIT_STEP    :: f32(0.6)   // rad
 // Bots aim low on purpose. Chewing the base undercuts the tower and drops the
 // whole top of it, which is both the efficient way to mine and the reason they
 // look like they know what they are doing. A metre of height costs as much as
@@ -341,19 +343,23 @@ bot_update :: proc(server: ^Server, b: ^Bot, char: Character_State, dt: f32) {
 				move_dir = norm_vec3(d) * 0.5
 			}
 		} else {
-			wp := nav_next_waypoint(char.pos, home)
-			move_dir = norm_vec3(vec3{wp.x - char.pos.x, wp.y - char.pos.y, 0})
+			move_dir = bot_path_dir(char.pos, home, MAX_PYLONS + team_index(b.team))
 		}
 	} else if b.mode == .Travel {
-		wp := nav_next_waypoint(char.pos, obj_pos)
-		move_dir = norm_vec3(vec3{wp.x - char.pos.x, wp.y - char.pos.y, 0})
+		move_dir = bot_path_dir(char.pos, obj_pos, int(obj.pylon_id))
 	} else {
 		// Circle the tower just off the face, inside pick reach, so bots
 		// working the same rock spread around it instead of stacking on one
 		// face. Slowly: the pick only bites while the rock stays in front.
-		b.orbit_phase += dt * 0.25
-		ring := vec3{math.cos(b.orbit_phase), math.sin(b.orbit_phase), 0} * (tower_outer_radius(obj) + BOT_PICK_STAND_M)
-		goal := obj_pos + ring
+		//
+		// The walk there goes round: the next step is never more than
+		// BOT_ORBIT_STEP further along, because the straight line to the far
+		// side is through the rock, and a bot that takes it ends up wedged
+		// under the bumps.
+		b.orbit_phase = wrap_angle(b.orbit_phase + dt * 0.25)
+		here := math.atan2(-to_obj.y, -to_obj.x)
+		at := here + clampf(wrap_angle(b.orbit_phase - here), -BOT_ORBIT_STEP, BOT_ORBIT_STEP)
+		goal := obj_pos + vec3{math.cos(at), math.sin(at), 0} * (tower_outer_radius(obj) + BOT_PICK_STAND_M)
 		d := vec3{goal.x - char.pos.x, goal.y - char.pos.y, 0}
 		if len2_vec3(d) > 0.6 * 0.6 {
 			move_dir = norm_vec3(d) * 0.6
@@ -384,11 +390,15 @@ bot_update :: proc(server: ^Server, b: ^Bot, char: Character_State, dt: f32) {
 		}
 	}
 
+	// Is the bot simply walking its path? A dump run is even with an enemy in
+	// sight; anybody else stops to fight.
+	on_path := !shooting && !collecting && (b.mode == .Dump || (b.mode == .Travel && !have_target))
+
 	// Stuck detection: barely moving while trying to travel
 	b.stuck_timer += dt
 	if b.stuck_timer >= 1.5 {
 		moved := len_vec3(vec3{char.pos.x - b.stuck_pos.x, char.pos.y - b.stuck_pos.y, 0})
-		if (b.mode == .Travel || b.mode == .Dump) && moved < 0.8 && !have_target && !shooting && !collecting {
+		if on_path && moved < 0.8 {
 			b.steer = b.steer == 0 ? (rand.float32() < 0.5 ? -1 : 1) : -b.steer
 			b.steer_timer = 1.2
 			b.jump_timer = 0
@@ -399,8 +409,15 @@ bot_update :: proc(server: ^Server, b: ^Bot, char: Character_State, dt: f32) {
 
 	// Local obstacle steering: when the path ahead is blocked, commit to a
 	// side for a while (re-randomizing every probe makes bots oscillate).
+	// A bot on its path is already being walked round everything there is, so
+	// it is only turned aside when the stuck check above says so.
 	b.steer_timer -= dt
-	if len2_vec3(move_dir) > 0.01 {
+	if on_path {
+		if b.steer_timer <= 0 {
+			b.steer = 0
+		}
+		move_dir = rotate_xy(move_dir, 0.9 * b.steer)
+	} else if len2_vec3(move_dir) > 0.01 {
 		md := norm_vec3(move_dir)
 		probe := char.pos + md * BOT_PROBE_DIST + vec3{0, 0, 0.6}
 		if !world_point_free(probe, 0.35) {
@@ -623,6 +640,25 @@ bot_update :: proc(server: ^Server, b: ^Bot, char: Character_State, dt: f32) {
 		spell_state.channel_spell = b.charge_spell
 		spell_state.channel_time = b.charge_time
 	}
+}
+
+// Which way to walk from `from` to get to `to`. Straight there while the way is
+// open, and along flow field `field` (nav_flow.odin) when a crate or a tower is
+// in it. The lane graph alone will not do: the towers stand on its centreline.
+@(private = "file")
+bot_path_dir :: proc(from, to: vec3, field: int) -> vec3 {
+	wp := nav_next_waypoint(from, to)
+	d := vec3{wp.x - from.x, wp.y - from.y, 0}
+	dist := len_vec3(d)
+	if dist < 0.01 {
+		return {}
+	}
+	if !nav_flow_line_clear(from, from + d * (min(dist, BOT_LOOK_AHEAD_M) / dist)) {
+		if at, ok := nav_flow_ahead(field, from); ok {
+			return norm_vec3(vec3{at.x - from.x, at.y - from.y, 0})
+		}
+	}
+	return d / dist
 }
 
 // Where this bot shoots from. Each has its own spot so a full team is not
