@@ -4,8 +4,9 @@ package main
 // render interpolation, input, and hand-off to the renderer.
 //
 // The window, its event loop and the GPU belong to a platform backend
-// (src/client/vk on the desktop, src/client/web in a browser). It calls client_init once, client_frame every
-// frame, client_cleanup on exit, and feeds window events to the input_on_*
+// (src/client/vk on the desktop, src/client/web in a browser). It calls
+// client_init once, client_frame every frame, whether or not there is anything
+// to draw into, client_cleanup on exit, and feeds window events to the input_on_*
 // procedures in input.odin. In return it provides:
 //
 //   platform_run(title, width, height)  open the window and run until closed
@@ -14,7 +15,11 @@ package main
 //   platform_lock_mouse(lock)           capture or release the pointer
 //
 // along with the renderer: Client_Renderer, client_renderer_init,
-// client_renderer_draw and client_renderer_shutdown.
+// client_renderer_draw and client_renderer_shutdown. client_frame draws last. A
+// backend whose frames wait for the display does that before it reads input, not
+// in the draw (platform_sdl.odin); the browser calls when it wants a frame. The
+// temporary allocator is emptied after every client_frame, so nothing in it may
+// be kept from one frame to the next.
 
 import "core:fmt"
 import "core:math"
@@ -167,7 +172,6 @@ client_frame :: proc() {
 			network_client_send_hello(&gc.network)
 			gc.hello_timer = LOBBY_REFRESH
 		}
-		gc.reject_timer = max(gc.reject_timer - dt, 0)
 		// Digits typed into the name also latch slot presses, so a frame that
 		// started with the field open picks no team, even if Enter closed it.
 		was_editing := gc.name_editing
@@ -175,23 +179,23 @@ client_frame :: proc() {
 		if !was_editing && !gc.name_editing {
 			for slot in 1..=TEAM_COUNT {
 				if input_consume_slot(slot) {
-					team := team_from_index(slot - 1)
-					if client_team_allowed(gc, team) {
-						gc.chosen_team = team
-						network_client_send_join(&gc.network, team, gc.player_name)
-						gc.join_timer = JOIN_INTERVAL
-						gc.phase = .Joining
-					} else {
-						gc.reject_reason = .Team_Most_Populated
-						gc.reject_timer = 2.0
-					}
+					client_pick_team(gc, team_from_index(slot - 1))
 				}
+			}
+		}
+		if input_consume_click() {
+			#partial switch button := ui_button_at(input.mouse_x, input.mouse_y); button {
+			case .Name:
+				gc.name_editing = true
+			case .Team_1, .Team_2, .Team_3:
+				// Picking a team is also being done with the name.
+				gc.name_editing = false
+				client_pick_team(gc, team_from_index(int(button) - int(Ui_Button.Team_1)))
 			}
 		}
 		for slot in 1..=HOTBAR_SLOTS {
 			_ = input_consume_slot(slot)
 		}
-		_ = input_consume_click()
 
 	case .Joining:
 		client_release_mouse()
@@ -245,6 +249,7 @@ client_frame :: proc() {
 		gc.cooldowns[spell] = max(gc.cooldowns[spell] - dt, 0)
 	}
 	gc.cast_pulse = max(gc.cast_pulse - dt * 3.5, 0)
+	gc.reject_timer = max(gc.reject_timer - dt, 0)
 
 	client_renderer_draw(&gc.renderer, gc)
 }
@@ -264,6 +269,23 @@ client_cleanup :: proc() {
 }
 
 // ---------------------------------------------------------------------------
+
+// Ask to join from the lobby, or say why not.
+@(private = "file")
+client_pick_team :: proc(gc: ^Game_Client, team: Team_ID) {
+	if gc.phase != .Team_Select {
+		return
+	}
+	if client_team_allowed(gc, team) {
+		gc.chosen_team = team
+		network_client_send_join(&gc.network, team, gc.player_name)
+		gc.join_timer = JOIN_INTERVAL
+		gc.phase = .Joining
+	} else {
+		gc.reject_reason = .Team_Most_Populated
+		gc.reject_timer = 2.0
+	}
+}
 
 @(private = "file")
 client_release_mouse :: proc() {
@@ -337,6 +359,11 @@ client_poll_network :: proc(gc: ^Game_Client) {
 
 		#partial switch packet.kind {
 		case .Server_Lobby:
+			// Our token was too old, and this is the new one: ask again now
+			// rather than when the join timer comes round.
+			if gc.phase == .Joining && packet.lobby.token != gc.lobby.token {
+				gc.join_timer = 0
+			}
 			gc.lobby = packet.lobby
 			gc.have_lobby = true
 			if packet.lobby.reject != .None {
@@ -413,11 +440,20 @@ client_poll_network :: proc(gc: ^Game_Client) {
 		case .Server_GameState:
 			gc.client_world.game_state = packet.gamestate
 			gc.client_world.have_game_state = true
+			// The lobby packet is from before we joined, and the menu offers
+			// teams by these.
+			gc.lobby.humans = packet.gamestate.humans
 			client_world_apply_gamestate_towers(&gc.client_world, &packet.gamestate)
 
 		case .Server_Roster:
 			roster := packet.roster
 			client_world_apply_roster(&gc.client_world, &roster)
+			gc.lobby.bots = {}
+			for slot in gc.client_world.roster {
+				if team := team_index(slot.team); slot.present && slot.is_bot && team >= 0 {
+					gc.lobby.bots[team] += 1
+				}
+			}
 		}
 	}
 }
@@ -575,6 +611,7 @@ client_step_simulation :: proc(gc: ^Game_Client, dt: f32, idle := false) {
 			input.target_id = gc.client_world.target_id
 			input.cast_spell, input.charge_spell = client_decide_cast(gc)
 		}
+		client_world_stamp_view(&gc.client_world, &input)
 
 		qinput := input_quantize(input)
 		when WALLRUN_AUTOPLAY {
@@ -841,8 +878,9 @@ client_drop_charge :: proc(gc: ^Game_Client) {
 // Handle menu input and actions
 client_handle_menu_input :: proc(gc: ^Game_Client) {
 	// Menu has 4 options: Join Alpha (1), Join Beta (2), Join Gamma (3), Spectate (4)
+	clicked := input_consume_click() ? ui_button_at(input.mouse_x, input.mouse_y) : .None
 	for slot in 1..=4 {
-		if input_consume_slot(slot) {
+		if input_consume_slot(slot) || int(clicked) == int(Ui_Button.Team_1) + slot - 1 {
 			idx := slot - 1
 			if idx < TEAM_COUNT {
 				// Join a team
@@ -864,7 +902,12 @@ client_handle_menu_input :: proc(gc: ^Game_Client) {
 	for slot in 5..=HOTBAR_SLOTS {
 		_ = input_consume_slot(slot)
 	}
-	_ = input_consume_click()
+	if clicked == .Resume {
+		gc.phase = .Playing
+		input_clear_held()
+		// The click is a gesture the browser accepts, so take the mouse too.
+		platform_lock_mouse(true)
+	}
 }
 
 AIM_LOCK_PULL_RATE :: f32(3.5)   // radians per second the view is drawn in

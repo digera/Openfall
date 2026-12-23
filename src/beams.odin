@@ -5,10 +5,11 @@ package main
 // of its caster. The wind-up bookkeeping in server_advance_channel decides
 // whether a beam is lit, this decides what it does while it is.
 
-// One tick of every lit beam. Runs after the world has moved so the trace
-// sees bodies where they are, not where they were. With `allowed` false (the
+// One tick of every lit beam, `tick` being the one the world has just moved
+// to. A player's beam meets bodies where that player saw them; a bot's meets
+// them where they are, which is what it aimed at. With `allowed` false (the
 // match is over) every beam is put out instead.
-beams_tick :: proc(world: ^Entity_World, dt: f32, allowed: bool) {
+beams_tick :: proc(world: ^Entity_World, tick: u32, dt: f32, allowed: bool) {
 	for i in 1..<MAX_ENTITIES {
 		id := Entity_ID(i)
 		state := &world.spell_states[i]
@@ -39,7 +40,8 @@ beams_tick :: proc(world: ^Entity_World, dt: f32, allowed: bool) {
 		char.mana -= drain
 		world.characters[i] = char
 
-		beam_trace(world, id, def, origin, dir, def.beam_dps * dt, &state.beam)
+		view := lag_comp_view(world.inputs[i], tick)
+		beam_trace(world, id, def, origin, dir, def.beam_dps * dt, view, &state.beam)
 	}
 }
 
@@ -69,10 +71,43 @@ beam_quench :: proc(world: ^Entity_World, id: Entity_ID) {
 	state.beam = {}
 }
 
+// The middle of a body, where the caster saw it and where it is now.
+@(private = "file")
+Beam_Body :: struct {
+	seen, now: vec3,
+}
+
+@(private = "file")
+beam_player :: proc(world: ^Entity_World, id: Entity_ID, view: f64) -> Beam_Body {
+	half := vec3{0, 0, CHARACTER_HEIGHT_M * 0.5}
+	pos := world.characters[id].pos
+	seen, _ := lag_comp_at(&world.histories[id], view, pos, 0)
+	return {seen + half, pos + half}
+}
+
+@(private = "file")
+beam_minion :: proc(m: ^Minion, view: f64) -> Beam_Body {
+	half := vec3{0, 0, MINION_HEIGHT_M * 0.5}
+	seen, _ := lag_comp_at(&m.history, view, m.pos, 0)
+	return {seen + half, m.pos + half}
+}
+
+// May an arc jump between these two? Nobody aims an arc, so it is not owed the
+// benefit of the doubt the beam is: the bodies must have been in the open to
+// each other when the caster saw them, and still be close and in the open now.
+// Without the second half it would follow someone round a corner.
+@(private = "file")
+beam_arc_open :: proc(from, to: Beam_Body, reach: f32) -> bool {
+	return len2_vec3(to.now - from.now) <= reach * reach &&
+	       world_segment_clear(from.seen, to.seen) &&
+	       world_segment_clear(from.now, to.now)
+}
+
 // Trace one beam: the world clips it, the first hostile body (player or minion)
 // along it takes `damage`, and the arcs jump from body to body behind it.
-// Writes where it ended and who it touched into `out` for the snapshot.
-beam_trace :: proc(world: ^Entity_World, caster_id: Entity_ID, def: ^Spell_Def, origin, dir: vec3, damage: f32, out: ^Beam_State) {
+// Bodies are met where they were at tick `view`. Writes where it ended and who
+// it touched into `out` for the snapshot.
+beam_trace :: proc(world: ^Entity_World, caster_id: Entity_ID, def: ^Spell_Def, origin, dir: vec3, damage: f32, view: f64, out: ^Beam_State) {
 	caster_team := world.teams[caster_id]
 	reach := world_ray_hit(origin, dir, def.range)
 
@@ -87,7 +122,8 @@ beam_trace :: proc(world: ^Entity_World, caster_id: Entity_ID, def: ^Spell_Def, 
 			continue
 		}
 		// Capping at the best distance so far keeps only the nearest body.
-		dist, ok := ray_cylinder_hit(origin, dir, world.characters[i].pos, CHARACTER_RADIUS_M, character_height(world.characters[i]), hit_dist)
+		pos, height := lag_comp_at(&world.histories[i], view, world.characters[i].pos, character_height(world.characters[i]))
+		dist, ok := ray_cylinder_hit(origin, dir, pos, CHARACTER_RADIUS_M, height, hit_dist)
 		if ok {
 			hit = id
 			hit_dist = dist
@@ -96,9 +132,11 @@ beam_trace :: proc(world: ^Entity_World, caster_id: Entity_ID, def: ^Spell_Def, 
 
 	// A minion in front of the player is a real body: it takes the primary
 	// hit and the arcs can jump from it. Friendly minions are ignored by
-	// minion_raycast, same team rule as players.
+	// minion_raycast, same team rule as players. The client eases minions
+	// towards the newest snapshot instead of drawing them on the players'
+	// clock, but that leaves them about as far behind, so one tick serves both.
 	hit_minion_slot := -1
-	mt, mslot, mhit := minion_raycast(g_minions, caster_team, origin, dir, hit_dist)
+	mt, mslot, mhit := minion_raycast(g_minions, caster_team, origin, dir, hit_dist, view)
 	if mhit {
 		hit = INVALID_ENTITY
 		hit_minion_slot = mslot
@@ -115,9 +153,19 @@ beam_trace :: proc(world: ^Entity_World, caster_id: Entity_ID, def: ^Spell_Def, 
 		return
 	}
 
+	from := hit != INVALID_ENTITY ? beam_player(world, hit, view) : beam_minion(&g_minions.minions[hit_minion_slot], view)
+
+	// Everyone else is sent where the beam ends, and they see the body near
+	// where it is now, so the end moves with it. Not round a corner: there the
+	// beam stops where its caster saw it land.
+	if end := out.end + from.now - from.seen; world_segment_clear(origin, end) {
+		out.end = end
+	}
+
 	// Arcs: from the last body struck to the nearest hostile one (player or
-	// minion) not yet struck, within jump range and in the open. Each jump
-	// is worth a fraction of the beam so a crowd is hurt, not deleted.
+	// minion) not yet struck, as the caster saw them, within jump range and in
+	// the open. Each jump is worth a fraction of the beam so a crowd is hurt,
+	// not deleted.
 	struck: u64 = 0
 	if hit != INVALID_ENTITY {
 		struck = u64(1) << u64(hit)
@@ -127,18 +175,11 @@ beam_trace :: proc(world: ^Entity_World, caster_id: Entity_ID, def: ^Spell_Def, 
 		struck_minion_mask = u64(1) << u64(hit_minion_slot)
 	}
 
-	from: vec3
-	if hit != INVALID_ENTITY {
-		from = world.characters[hit].pos + vec3{0, 0, CHARACTER_HEIGHT_M * 0.5}
-	} else {
-		from = minion_center(&g_minions.minions[hit_minion_slot])
-	}
-
 	for out.chain_count < def.beam_chain_count {
 		next := INVALID_ENTITY
 		next_minion_slot := -1
 		next_d2 := def.beam_chain_range * def.beam_chain_range
-		next_center: vec3
+		next_body: Beam_Body
 
 		for i in 1..<MAX_ENTITIES {
 			id := Entity_ID(i)
@@ -148,18 +189,18 @@ beam_trace :: proc(world: ^Entity_World, caster_id: Entity_ID, def: ^Spell_Def, 
 			if !teams_are_enemies(caster_team, world.teams[i]) {
 				continue
 			}
-			center := world.characters[i].pos + vec3{0, 0, CHARACTER_HEIGHT_M * 0.5}
-			d2 := len2_vec3(center - from)
+			body := beam_player(world, id, view)
+			d2 := len2_vec3(body.seen - from.seen)
 			if d2 >= next_d2 {
 				continue
 			}
-			if !world_segment_clear(from, center) {
+			if !beam_arc_open(from, body, def.beam_chain_range) {
 				continue
 			}
 			next = id
 			next_minion_slot = -1
 			next_d2 = d2
-			next_center = center
+			next_body = body
 		}
 
 		if g_minions != nil {
@@ -174,18 +215,18 @@ beam_trace :: proc(world: ^Entity_World, caster_id: Entity_ID, def: ^Spell_Def, 
 				if !teams_are_enemies(caster_team, m.team) {
 					continue
 				}
-				center := minion_center(m)
-				d2 := len2_vec3(center - from)
+				body := beam_minion(m, view)
+				d2 := len2_vec3(body.seen - from.seen)
 				if d2 >= next_d2 {
 					continue
 				}
-				if !world_segment_clear(from, center) {
+				if !beam_arc_open(from, body, def.beam_chain_range) {
 					continue
 				}
 				next = INVALID_ENTITY
 				next_minion_slot = i
 				next_d2 = d2
-				next_center = center
+				next_body = body
 			}
 		}
 
@@ -206,7 +247,7 @@ beam_trace :: proc(world: ^Entity_World, caster_id: Entity_ID, def: ^Spell_Def, 
 			out.chain_count += 1
 			struck_minion_mask |= u64(1) << u64(next_minion_slot)
 		}
-		from = next_center
+		from = next_body
 	}
 }
 

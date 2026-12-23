@@ -3,7 +3,8 @@ package main
 // Vulkan renderer. For now it draws the scene with the reference ray tracer
 // (shaders/scene.glsl), so this
 // backend is playable and timed on the GPU from the start; the analytic
-// renderer replaces that pass. The HUD is instanced 8x8 glyphs on top.
+// renderer replaces that pass. The interface goes on top as instanced quads
+// (src/client/ui_draw.odin), blended.
 //
 // The ore towers are the one thing the scene shader does not work out per
 // pixel. Each is baked into a slot of a 3D distance texture by a compute pass
@@ -44,7 +45,10 @@ TOWER_BAKE_GROUP  :: 4   // local_size in tower_bake.comp
 @(private = "file")
 Frame_Buffers :: struct {
 	scene:       Vk_Buffer,   // Scene_Records, binding 1
-	glyphs:      Vk_Buffer,   // [HUD_MAX_GLYPHS]Hud_Glyph, binding 0
+	quads:       Vk_Buffer,   // [UI_MAX_QUADS]Ui_Quad, binding 0
+	atlas:       Vk_Buffer,   // the glyph atlas, binding 2
+	atlas_y0:    int,         // atlas rows this copy has yet to take
+	atlas_y1:    int,
 	bake:        Vk_Buffer,   // [MAX_PYLONS]Tower_Bake, binding 4
 	descriptors: vk.DescriptorSet,
 }
@@ -57,7 +61,6 @@ Client_Renderer :: struct {
 	descriptor_pool: vk.DescriptorPool,
 	scene_pipeline:  vk.Pipeline,
 	hud_pipeline:    vk.Pipeline,
-	font:            Vk_Buffer,   // HUD_FONT_8X8, binding 2
 	buffers:         [VK_FRAMES]Frame_Buffers,
 	scene:           Render_Scene,
 
@@ -96,44 +99,47 @@ client_renderer_shutdown :: proc(r: ^Client_Renderer) {
 		vk.DestroyPipelineLayout(d.device, r.pipeline_layout, nil)
 		vk.DestroyDescriptorPool(d.device, r.descriptor_pool, nil)
 		vk.DestroyDescriptorSetLayout(d.device, r.set_layout, nil)
-		vk_buffer_destroy(d, &r.font)
 		vk_volume_destroy(d, &r.tower_grid)
 		for &b in r.buffers {
 			vk_buffer_destroy(d, &b.scene)
-			vk_buffer_destroy(d, &b.glyphs)
+			vk_buffer_destroy(d, &b.quads)
+			vk_buffer_destroy(d, &b.atlas)
 			vk_buffer_destroy(d, &b.bake)
 		}
 	}
 	vk_shutdown(d)
 }
 
+// Wait until there is an image to draw the next frame into. platform_run calls
+// this before it reads input, so a frame shows the freshest input there is. On
+// false client_renderer_draw draws nothing; on true it has to be called.
+client_renderer_wait :: proc(r: ^Client_Renderer) -> bool {
+	return r.ready && vk_wait_frame(&r.dev)
+}
+
 client_renderer_draw :: proc(r: ^Client_Renderer, gc: ^Game_Client) {
-	if !r.ready {
+	if !r.dev.acquired {
 		return
 	}
-	w, h := platform_pixel_size()
-	if w <= 0 || h <= 0 {
-		return
-	}
+	// The size of the image, not of the window: a resize since the wait is
+	// caught by the next one.
+	w, h := r.dev.extent.width, r.dev.extent.height
 	t0 := time.tick_now()
 	scene := &r.scene
 	render_scene_build(scene, &gc.scene, gc, f32(w) / f32(h))
 
-	cols, rows := hud_begin(f32(w), f32(h))
-	client_hud_draw(gc, cols, rows)
+	ui_begin(f32(w), f32(h))
+	client_hud_draw(gc)
 
-	cmd, ok := vk_begin_frame(&r.dev)
-	if !ok {
-		return
-	}
+	cmd := vk_begin_frame(&r.dev)
 	// The slot's fence has been waited, so its buffers are free to rewrite.
 	fb := &r.buffers[r.dev.frame_index]
 	mem.copy(fb.scene.mapped, &scene.records, size_of(Scene_Records))
 	mem.copy(fb.bake.mapped, &scene.tower_bake, size_of(scene.tower_bake))
 	renderer_bake_towers(r, cmd, fb)
 	vk_begin_pass(&r.dev, {0.02, 0.02, 0.04, 1})
-	glyph_count := hud_state.count
-	mem.copy(fb.glyphs.mapped, &hud_state.glyphs, glyph_count * size_of(Hud_Glyph))
+	mem.copy(fb.quads.mapped, &ui.quads, ui.count * size_of(Ui_Quad))
+	renderer_update_atlas(r, fb)
 
 	v := &scene.view
 	push := Push{
@@ -141,22 +147,41 @@ client_renderer_draw :: proc(r: ^Client_Renderer, gc: ^Game_Client) {
 		right_hh = {v.right.x, v.right.y, v.right.z, v.half_h},
 		up       = {v.up.x, v.up.y, v.up.z, 0},
 		forward  = {v.forward.x, v.forward.y, v.forward.z, 0},
-		hud      = {f32(r.dev.extent.width), f32(r.dev.extent.height), HUD_CELL_PX, 0},
+		hud      = {f32(w), f32(h), 0, 0},
 	}
 	vk.CmdPushConstants(cmd, r.pipeline_layout, {.VERTEX}, 0, size_of(Push), &push)
 	vk.CmdBindDescriptorSets(cmd, .GRAPHICS, r.pipeline_layout, 0, 1, &fb.descriptors, 0, nil)
 
 	vk.CmdBindPipeline(cmd, .GRAPHICS, r.scene_pipeline)
 	vk.CmdDraw(cmd, 3, 1, 0, 0)
-	if glyph_count > 0 {
+	if ui.count > 0 {
 		vk.CmdBindPipeline(cmd, .GRAPHICS, r.hud_pipeline)
-		vk.CmdDraw(cmd, 4, u32(glyph_count), 0, 0)
+		vk.CmdDraw(cmd, 4, u32(ui.count), 0, 0)
 	}
-	vk_end_frame(&r.dev)
+	vk_submit_frame(&r.dev)
+	// Work only: presenting can wait for the display.
+	frame_ms := f32(time.duration_milliseconds(time.tick_since(t0)))
+	vk_present_frame(&r.dev)
 
 	gc.frame_stats.gpu_ms = r.dev.gpu_ms
-	frame_ms := f32(time.duration_milliseconds(time.tick_since(t0)))
 	frame_stats_update(&gc.frame_stats, scene, gc, frame_ms, int(w), int(h))
+}
+
+// Bring this frame's copy of the glyph atlas up to date. Each frame in flight
+// has its own, because the one before may still be reading the last.
+@(private = "file")
+renderer_update_atlas :: proc(r: ^Client_Renderer, fb: ^Frame_Buffers) {
+	if y0, y1 := ui_atlas_dirty_rows(); y1 > y0 {
+		for &b in r.buffers {
+			b.atlas_y0 = b.atlas_y1 > b.atlas_y0 ? min(b.atlas_y0, y0) : y0
+			b.atlas_y1 = max(b.atlas_y1, y1)
+		}
+	}
+	if fb.atlas_y1 > fb.atlas_y0 {
+		from := fb.atlas_y0 * UI_ATLAS_W
+		mem.copy(rawptr(uintptr(fb.atlas.mapped) + uintptr(from)), &ui_atlas_pixels()[from], (fb.atlas_y1 - fb.atlas_y0) * UI_ATLAS_W)
+		fb.atlas_y0, fb.atlas_y1 = 0, 0
+	}
 }
 
 // Re-bake the slot of every tower whose bumps are not the ones its slot was
@@ -199,7 +224,7 @@ renderer_create :: proc(r: ^Client_Renderer) -> bool {
 	bindings := [?]vk.DescriptorSetLayoutBinding{
 		{binding = 0, descriptorType = .STORAGE_BUFFER, descriptorCount = 1, stageFlags = {.VERTEX}},
 		{binding = 1, descriptorType = .UNIFORM_BUFFER, descriptorCount = 1, stageFlags = {.FRAGMENT}},
-		{binding = 2, descriptorType = .UNIFORM_BUFFER, descriptorCount = 1, stageFlags = {.FRAGMENT}},
+		{binding = 2, descriptorType = .STORAGE_BUFFER, descriptorCount = 1, stageFlags = {.FRAGMENT}},
 		{binding = 3, descriptorType = .COMBINED_IMAGE_SAMPLER, descriptorCount = 1, stageFlags = {.FRAGMENT}},
 		{binding = 4, descriptorType = .UNIFORM_BUFFER, descriptorCount = 1, stageFlags = {.COMPUTE}},
 		{binding = 5, descriptorType = .STORAGE_IMAGE, descriptorCount = 1, stageFlags = {.COMPUTE}},
@@ -233,8 +258,8 @@ renderer_create :: proc(r: ^Client_Renderer) -> bool {
 	}
 
 	pool_sizes := [?]vk.DescriptorPoolSize{
-		{type = .STORAGE_BUFFER, descriptorCount = VK_FRAMES},
-		{type = .UNIFORM_BUFFER, descriptorCount = 3 * VK_FRAMES},
+		{type = .STORAGE_BUFFER, descriptorCount = 2 * VK_FRAMES},
+		{type = .UNIFORM_BUFFER, descriptorCount = 2 * VK_FRAMES},
 		{type = .COMBINED_IMAGE_SAMPLER, descriptorCount = VK_FRAMES},
 		{type = .STORAGE_IMAGE, descriptorCount = VK_FRAMES},
 	}
@@ -248,11 +273,6 @@ renderer_create :: proc(r: ^Client_Renderer) -> bool {
 	}
 
 	ok: bool
-	if r.font, ok = vk_buffer_create(d, size_of(HUD_FONT_8X8), {.UNIFORM_BUFFER}); !ok {
-		return false
-	}
-	mem.copy(r.font.mapped, &HUD_FONT_8X8, size_of(HUD_FONT_8X8))
-
 	// Every tower's slot side by side along x.
 	if r.tower_grid, ok = vk_volume_create(d, MAX_PYLONS * TOWER_GRID_XY, TOWER_GRID_XY, TOWER_GRID_Z, TOWER_GRID_FORMAT); !ok {
 		return false
@@ -262,7 +282,10 @@ renderer_create :: proc(r: ^Client_Renderer) -> bool {
 		if b.scene, ok = vk_buffer_create(d, size_of(Scene_Records), {.UNIFORM_BUFFER}); !ok {
 			return false
 		}
-		if b.glyphs, ok = vk_buffer_create(d, HUD_MAX_GLYPHS * size_of(Hud_Glyph), {.STORAGE_BUFFER}); !ok {
+		if b.quads, ok = vk_buffer_create(d, UI_MAX_QUADS * size_of(Ui_Quad), {.STORAGE_BUFFER}); !ok {
+			return false
+		}
+		if b.atlas, ok = vk_buffer_create(d, UI_ATLAS_BYTES, {.STORAGE_BUFFER}); !ok {
 			return false
 		}
 		if b.bake, ok = vk_buffer_create(d, size_of([MAX_PYLONS]Tower_Bake), {.UNIFORM_BUFFER}); !ok {
@@ -277,9 +300,9 @@ renderer_create :: proc(r: ^Client_Renderer) -> bool {
 			return false
 		}
 		infos := [4]vk.DescriptorBufferInfo{
-			{buffer = b.glyphs.buffer, range = vk.DeviceSize(b.glyphs.size)},
+			{buffer = b.quads.buffer, range = vk.DeviceSize(b.quads.size)},
 			{buffer = b.scene.buffer, range = vk.DeviceSize(b.scene.size)},
-			{buffer = r.font.buffer, range = vk.DeviceSize(r.font.size)},
+			{buffer = b.atlas.buffer, range = vk.DeviceSize(b.atlas.size)},
 			{buffer = b.bake.buffer, range = vk.DeviceSize(b.bake.size)},
 		}
 		grid := vk.DescriptorImageInfo{
@@ -290,7 +313,7 @@ renderer_create :: proc(r: ^Client_Renderer) -> bool {
 		writes := [6]vk.WriteDescriptorSet{
 			{dstBinding = 0, descriptorType = .STORAGE_BUFFER, pBufferInfo = &infos[0]},
 			{dstBinding = 1, descriptorType = .UNIFORM_BUFFER, pBufferInfo = &infos[1]},
-			{dstBinding = 2, descriptorType = .UNIFORM_BUFFER, pBufferInfo = &infos[2]},
+			{dstBinding = 2, descriptorType = .STORAGE_BUFFER, pBufferInfo = &infos[2]},
 			{dstBinding = 3, descriptorType = .COMBINED_IMAGE_SAMPLER, pImageInfo = &grid},
 			{dstBinding = 4, descriptorType = .UNIFORM_BUFFER, pBufferInfo = &infos[3]},
 			{dstBinding = 5, descriptorType = .STORAGE_IMAGE, pImageInfo = &grid},
@@ -303,8 +326,8 @@ renderer_create :: proc(r: ^Client_Renderer) -> bool {
 		vk.UpdateDescriptorSets(d.device, len(writes), &writes[0], 0, nil)
 	}
 
-	r.scene_pipeline = pipeline_create(r, SCENE_REF_VERT, SCENE_REF_FRAG, .TRIANGLE_LIST)
-	r.hud_pipeline = pipeline_create(r, HUD_VERT, HUD_FRAG, .TRIANGLE_STRIP)
+	r.scene_pipeline = pipeline_create(r, SCENE_REF_VERT, SCENE_REF_FRAG, .TRIANGLE_LIST, blended = false)
+	r.hud_pipeline = pipeline_create(r, HUD_VERT, HUD_FRAG, .TRIANGLE_STRIP, blended = true)
 	r.bake_pipeline = bake_pipeline_create(r)
 	return r.scene_pipeline != 0 && r.hud_pipeline != 0 && r.bake_pipeline != 0
 }
@@ -325,10 +348,11 @@ bake_pipeline_create :: proc(r: ^Client_Renderer) -> (p: vk.Pipeline) {
 	return
 }
 
-// A pipeline with no vertex input, no depth and no blending, drawing into the
-// frame's render pass with the viewport set per frame.
+// A pipeline with no vertex input and no depth, drawing into the frame's render
+// pass with the viewport set per frame. A blended one writes colour already
+// multiplied by its alpha.
 @(private = "file")
-pipeline_create :: proc(r: ^Client_Renderer, vert, frag: []u32, topology: vk.PrimitiveTopology) -> (p: vk.Pipeline) {
+pipeline_create :: proc(r: ^Client_Renderer, vert, frag: []u32, topology: vk.PrimitiveTopology, blended: bool) -> (p: vk.Pipeline) {
 	d := &r.dev
 	vs := vk_shader_module(d, vert)
 	fs := vk_shader_module(d, frag)
@@ -340,7 +364,16 @@ pipeline_create :: proc(r: ^Client_Renderer, vert, frag: []u32, topology: vk.Pri
 		{sType = .PIPELINE_SHADER_STAGE_CREATE_INFO, stage = {.FRAGMENT}, module = fs, pName = "main"},
 	}
 	dynamic_states := [2]vk.DynamicState{.VIEWPORT, .SCISSOR}
-	blend := vk.PipelineColorBlendAttachmentState{colorWriteMask = {.R, .G, .B, .A}}
+	blend := vk.PipelineColorBlendAttachmentState{
+		blendEnable         = b32(blended),
+		srcColorBlendFactor = .ONE,
+		dstColorBlendFactor = .ONE_MINUS_SRC_ALPHA,
+		colorBlendOp        = .ADD,
+		srcAlphaBlendFactor = .ONE,
+		dstAlphaBlendFactor = .ONE_MINUS_SRC_ALPHA,
+		alphaBlendOp        = .ADD,
+		colorWriteMask      = {.R, .G, .B, .A},
+	}
 	if vk.CreateGraphicsPipelines(d.device, 0, 1, &vk.GraphicsPipelineCreateInfo{
 		sType               = .GRAPHICS_PIPELINE_CREATE_INFO,
 		stageCount          = len(stages),

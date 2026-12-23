@@ -171,6 +171,7 @@ main :: proc() {
 				if client.fight {
 					input = test_client_fight_input(client)
 				}
+				client_world_stamp_view(&client.client_world, &input)
 				q := input_quantize(input)
 				client.client_world.client_tick += 1
 				client_prediction_step(&client.client_world.prediction, client.client_world.client_tick, q)

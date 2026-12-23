@@ -1,0 +1,99 @@
+# Type checks and the headless test suites. Every pull request and every push to
+# main runs them. A suite is a tests/run_*.sh script that needs no internet, GPU
+# or display; adding one there is enough to have it run here.
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The same releases release.yml builds with.
+  ODIN_RELEASE: dev-2026-12
+  GLSLANG_RELEASE: 16.7.0
+
+jobs:
+  check:
+    name: check.sh
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Type-check the server and both clients
+        shell: bash
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC1091
+          source .github/scripts/ci-toolchain.sh
+          ROOT=$(ci_root)
+          export ROOT
+          # Builds miniaudio too: the client's bindings will not even type-check
+          # without the library there.
+          install_odin
+          install_glslang
+          ./check.sh
+
+  list:
+    name: Find the suites
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      suites: ${{ steps.find.outputs.suites }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: List tests/run_*.sh
+        id: find
+        shell: bash
+        run: |
+          set -euo pipefail
+          # These have to be there. Without this, a rename or a glob that
+          # matched nothing would read as every test having passed.
+          for name in bots net rocks tiles ui wallrun; do
+            if [ ! -f "tests/run_$name.sh" ]; then
+              echo "tests/run_$name.sh is missing" >&2
+              exit 1
+            fi
+          done
+          suites=$(printf '"%s",' tests/run_*.sh)
+          suites="[${suites%,}]"
+          echo "$suites"
+          echo "suites=$suites" >> "$GITHUB_OUTPUT"
+
+  suite:
+    name: ${{ matrix.suite }}
+    needs: list
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      # One failing suite should not hide what the others have to say.
+      fail-fast: false
+      matrix:
+        suite: ${{ fromJSON(needs.list.outputs.suites) }}
+    env:
+      SUITE: ${{ matrix.suite }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build and run
+        shell: bash
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC1091
+          source .github/scripts/ci-toolchain.sh
+          ROOT=$(ci_root)
+          export ROOT
+          # With miniaudio, as above: a suite may compile the client's code even
+          # though none of them plays a sound.
+          install_odin
+          bash "$SUITE"

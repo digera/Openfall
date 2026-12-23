@@ -72,10 +72,11 @@ test_sliding :: proc() {
 	simulate_character_step(&c,i,SIMULATION_DT)
 	expect(abs(wallrun_speed(c.vel)-before)<0.001,"slide release grants a momentum-preserving jump window")
 	expect(!projectile_hits_character({0,0,1.4},0.1,{},SLIDE.height) && projectile_hits_character({0,0,1.4},0.1,{},CHARACTER_HEIGHT_M),"projectile hit volume follows crouched height")
-	lag:=lag_comp_init()
-	lag_comp_record(&lag,1,{},10,CHARACTER_HEIGHT_M)
-	lag_comp_record(&lag,1,{},11,SLIDE.height)
-	expect(lag_comp_get_height(&lag,1,10,0)==CHARACTER_HEIGHT_M && lag_comp_get_height(&lag,1,11,0)==SLIDE.height,"lag compensation keeps historical stance")
+	past:=Body_History{}
+	lag_comp_record(&past,10,{},CHARACTER_HEIGHT_M)
+	lag_comp_record(&past,11,{},SLIDE.height)
+	_,stood:=lag_comp_at(&past,10,{},0); _,ducked:=lag_comp_at(&past,10.5,{},0)
+	expect(stood==CHARACTER_HEIGHT_M && ducked==SLIDE.height,"lag compensation keeps historical stance")
 	// Replay slide entry, release and slide-jump from a delayed snapshot.
 	c=runner(); c.pos={0,0,0}; c.on_ground=true; c.vel={12,0,0}
 	pred:=Client_Prediction{}; client_prediction_reconcile(&pred,0,c)
@@ -110,11 +111,14 @@ test_sliding :: proc() {
 	entities:=entity_world_init()
 	shooter:=entity_spawn(&entities,{},.Alpha)
 	target:=entity_spawn(&entities,{10,0,0},.Beta)
-	lag=lag_comp_init(); lag_comp_record(&lag,target,{10,0,0},10,CHARACTER_HEIGHT_M); lag_comp_record(&lag,target,{10,0,0},11,SLIDE.height)
-	hit_standing,_,_:=hitscan_check(&lag,&entities,shooter,{0,0,1.4},{1,0,0},20,10)
-	hit_crouched,_,_:=hitscan_check(&lag,&entities,shooter,{0,0,1.4},{1,0,0},20,11)
-	hit_low,_,_:=hitscan_check(&lag,&entities,shooter,{0,0,0.5},{1,0,0},20,11)
-	expect(hit_standing && !hit_crouched && hit_low,"historical hitscan sees standing head then crouched body")
+	entities.histories[target]=past
+	for &s in entities.histories[target].samples { s.pos={10,0,0} }
+	entities.characters[target].slide.crouched=true
+	bolt:=&SPELL_DEFS[.Thunderbolt]; standing,crouched,low:Beam_State
+	beam_trace(&entities,shooter,bolt,{0,0,1.4},{1,0,0},1,10,&standing)
+	beam_trace(&entities,shooter,bolt,{0,0,1.4},{1,0,0},1,11,&crouched)
+	beam_trace(&entities,shooter,bolt,{0,0,0.5},{1,0,0},1,11,&low)
+	expect(standing.hit==target && crouched.hit==INVALID_ENTITY && low.hit==target,"rewound beam sees standing head then crouched body")
 	// Releasing slide must not switch to an axis collision that drops a whole
 	// component of velocity when touching a rotated wall.
 	wall_angles:=[4]f32{-0.7,-0.3,0.3,0.7}

@@ -92,7 +92,8 @@ build_client() {
 }
 
 # pack KIND BINARY NAME [LIBRARY...]: archive the binary as NAME with the
-# license and any shared libraries it loads from its own folder.
+# license and any shared libraries it loads from its own folder. The client
+# also carries the licenses of the typefaces and text engine built into it.
 pack() {
 	local kind=$1
 	local bin=$2
@@ -107,6 +108,12 @@ pack() {
 	stage=$(mktemp -d)
 	cp "$bin" "$stage/$name"
 	cp "$ROOT/LICENSE" "$stage/LICENSE"
+	if [ "$kind" = client ]; then
+		mkdir "$stage/licenses"
+		cp "$ROOT"/assets/fonts/OFL-*.txt "$stage/licenses/"
+		cp "$ROOT/third_party/runa/LICENSE" "$stage/licenses/Runa.txt"
+		files+=(licenses)
+	fi
 	for lib in "$@"; do
 		if [ ! -f "$lib" ]; then
 			echo "missing library: $lib" >&2

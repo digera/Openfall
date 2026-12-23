@@ -1,5 +1,7 @@
 package main
 
+import "core:crypto"
+import "core:crypto/siphash"
 import "core:fmt"
 import "core:time"
 import "core:strconv"
@@ -15,6 +17,20 @@ TEAM_SIZE     :: 6          // humans per team; bots are counted separately
 INPUT_QUEUE   :: 32
 INPUT_BUFFER_TARGET :: 3    // inputs we like to have queued (jitter buffer)
 CLIENT_TIMEOUT_SEC :: 6.0
+
+// One person must not be able to fill the server. Four is a household. Loopback
+// is exempt: every browser player arrives from there, and the gateway counts
+// those itself (src/ws_gateway).
+MAX_SEATS_PER_ADDRESS :: 4
+MAX_SPECTATORS        :: 4   // each one is a seat nobody can play in
+
+// Datagrams read in one tick. A full server sends about sixteen, so this is
+// only ever reached by a flood, which must not stop the tick from finishing.
+MAX_PACKETS_PER_TICK :: 1000
+
+// A join token is good until the end of the period after the one it was made
+// in: 30 to 60 seconds, against the second a lobby waits between refreshes.
+JOIN_TOKEN_PERIOD :: 30 * time.Second
 
 Client_Slot :: struct {
 	addr:         Net_Address,
@@ -47,6 +63,8 @@ Server :: struct {
 	next_tick:     time.Tick,   // when the next tick is due (server_run_due)
 	last_stats:    time.Tick,
 
+	token_secret:  [siphash.KEY_SIZE]u8,  // new every start; see server_join_token
+
 	clients:       [MAX_CLIENTS]Client_Slot,
 	client_count:  int,
 
@@ -55,7 +73,6 @@ Server :: struct {
 
 	projectiles:   Projectile_World,
 	gust_pads:     Gust_Pad_World,
-	lag_comp:      Lag_Comp_State,
 
 	towers:        Tower_World,
 	chunks:        Ore_Chunk_World,
@@ -92,7 +109,7 @@ server_init :: proc(server: ^Server, port: u16) -> bool {
 	server.world = entity_world_init()
 	server.start_time = time.tick_now()
 	server.projectiles = projectile_world_init()
-	server.lag_comp = lag_comp_init()
+	crypto.rand_bytes(server.token_secret[:])
 	// Towers must exist before anything asks the world whether a point is free:
 	// they are part of the collision set now.
 	tower_world_init(&server.towers)
@@ -172,7 +189,7 @@ server_tick :: proc(server: ^Server) {
 	combat_apply_landings(&server.world)
 	gust_pads_tick(&server.gust_pads, &server.world, SIMULATION_DT)
 	projectile_tick(&server.projectiles, &server.world, SIMULATION_DT)
-	beams_tick(&server.world, SIMULATION_DT, live)
+	beams_tick(&server.world, server.tick_id, SIMULATION_DT, live)
 	server_age_strikes(server, SIMULATION_DT)
 	combat_log_tick(&server.world.combat_log, SIMULATION_DT)
 
@@ -202,7 +219,12 @@ server_tick :: proc(server: ^Server) {
 
 	for i in 1..<MAX_ENTITIES {
 		if server.world.characters[i].active {
-			lag_comp_record(&server.lag_comp, Entity_ID(i), server.world.characters[i].pos, server.tick_id,character_height(server.world.characters[i]))
+			lag_comp_record(&server.world.histories[i], server.tick_id, server.world.characters[i].pos, character_height(server.world.characters[i]))
+		}
+	}
+	for &m in server.minions.minions {
+		if m.active {
+			lag_comp_record(&m.history, server.tick_id, m.pos, MINION_HEIGHT_M)
 		}
 	}
 
@@ -251,10 +273,13 @@ server_round_reset :: proc(server: ^Server) {
 server_process_packets :: proc(server: ^Server) {
 	buffer: [MAX_PACKET_SIZE]u8
 
-	for _ in 0..<200 {
-		n, from, ok := network_receive(&server.network, buffer[:])
-		if !ok {
+	for _ in 0..<MAX_PACKETS_PER_TICK {
+		n, from, got := network_receive(&server.network, buffer[:])
+		if got == .Drained {
 			break
+		}
+		if got == .Skip {
+			continue
 		}
 		ptype, hdr_ok := packet_header(buffer[:n])
 		if !hdr_ok {
@@ -265,8 +290,13 @@ server_process_packets :: proc(server: ^Server) {
 
 		#partial switch ptype {
 		case .Client_Hello:
+			if !deserialize_client_hello(buffer[:n]) {
+				continue
+			}
+			// No proof of life: a player who is still there sends inputs. One
+			// tiny question every few seconds must not be enough to hold a seat,
+			// and the stream of snapshots that comes with it, open.
 			if slot >= 0 {
-				server.clients[slot].last_packet = time.tick_now()
 				server_send_welcome(server, slot)
 			} else {
 				server_send_lobby(server, from, .None)
@@ -281,7 +311,7 @@ server_process_packets :: proc(server: ^Server) {
 				// Already in: handle team switch
 				client := &server.clients[slot]
 				if client.team != join.team {
-					reject := server_validate_join(server, join.team, true)
+					reject := server_validate_join(server, from, join.team, true)
 					if reject != .None {
 						server_send_lobby(server, from, reject)
 						continue
@@ -301,7 +331,13 @@ server_process_packets :: proc(server: ^Server) {
 				server_send_welcome(server, slot)
 				continue
 			}
-			reject := server_validate_join(server, join.team)
+			// Not yet shown to be at this address, or the token has run out.
+			// Either way the lobby carries a good one and they ask again.
+			if !server_join_token_ok(server, from, join.token) {
+				server_send_lobby(server, from, .None)
+				continue
+			}
+			reject := server_validate_join(server, from, join.team)
 			if reject != .None {
 				server_send_lobby(server, from, reject)
 				continue
@@ -378,6 +414,23 @@ server_kill_claim_live :: proc(server: ^Server, id: Entity_ID) -> bool {
 		return false
 	}
 	return server.world.last_attack_age[id] <= KILL_CREDIT_SEC
+}
+
+// What a Join from `addr` has to carry: a keyed hash, so the server keeps no
+// record of who has asked, and only somebody who can read what is sent to
+// `addr` can know it. `periods_ago` is 0 for the one to hand out now.
+server_join_token :: proc(server: ^Server, addr: Net_Address, periods_ago: u64 = 0) -> u32 {
+	msg: [32]u8
+	n := net_address_bytes(addr, msg[:])
+	period := u64(time.tick_since(server.start_time) / JOIN_TOKEN_PERIOD) - periods_ago
+	for i in 0..<8 {
+		msg[n + i] = u8(period >> (uint(i) * 8))
+	}
+	return u32(siphash.sum_2_4(msg[:n + 8], server.token_secret[:]))
+}
+
+server_join_token_ok :: proc(server: ^Server, addr: Net_Address, token: u32) -> bool {
+	return token == server_join_token(server, addr) || token == server_join_token(server, addr, 1)
 }
 
 server_find_client :: proc(server: ^Server, addr: Net_Address) -> int {
@@ -582,12 +635,39 @@ server_human_counts :: proc(server: ^Server) -> [TEAM_COUNT]int {
 	return counts
 }
 
-server_validate_join :: proc(server: ^Server, team: Team_ID, already_connected := false) -> Lobby_Reject {
-	if !already_connected && server.client_count >= MAX_CLIENTS {
-		return .Server_Full
+server_spectator_count :: proc(server: ^Server) -> (count: int) {
+	for i in 0..<server.client_count {
+		if server.clients[i].team == .Spectator {
+			count += 1
+		}
+	}
+	return
+}
+
+server_address_full :: proc(server: ^Server, addr: Net_Address) -> bool {
+	if net_address_loopback(addr) {
+		return false
+	}
+	count := 0
+	for i in 0..<server.client_count {
+		if net_address_same_host(server.clients[i].addr, addr) {
+			count += 1
+		}
+	}
+	return count >= MAX_SEATS_PER_ADDRESS
+}
+
+server_validate_join :: proc(server: ^Server, from: Net_Address, team: Team_ID, already_connected := false) -> Lobby_Reject {
+	if !already_connected {
+		if server.client_count >= MAX_CLIENTS {
+			return .Server_Full
+		}
+		if server_address_full(server, from) {
+			return .Address_Full
+		}
 	}
 	if team == .Spectator {
-		return .None
+		return server_spectator_count(server) >= MAX_SPECTATORS ? .Spectators_Full : .None
 	}
 	idx := team_index(team)
 	if idx < 0 {
@@ -702,12 +782,12 @@ server_register_client :: proc(server: ^Server, addr: Net_Address, team: Team_ID
 server_send_lobby :: proc(server: ^Server, to: Net_Address, reject: Lobby_Reject) {
 	humans := server_human_counts(server)
 	bots := bots_count_per_team(server)
-	packet := Server_Lobby_Packet{team_size = TEAM_SIZE, reject = reject}
+	packet := Server_Lobby_Packet{team_size = TEAM_SIZE, reject = reject, token = server_join_token(server, to)}
 	for i in 0..<TEAM_COUNT {
 		packet.humans[i] = u8(humans[i])
 		packet.bots[i] = u8(bots[i])
 	}
-	buffer: [32]u8
+	buffer: [SERVER_LOBBY_BYTES]u8
 	size := serialize_server_lobby(&packet, buffer[:])
 	network_send(&server.network, buffer[:], size, to)
 }
@@ -1280,6 +1360,7 @@ server_handle_spell_cast :: proc(server: ^Server, caster_id: Entity_ID, spell_id
 			}
 		}
 		char.pos = best
+		server.world.histories[caster_id] = {}
 		char.wallrun = {} // a teleport cannot borrow jump grace from its origin
 		char.slide.active = false
 		char.vel.x = blink_dir.x * 3.0

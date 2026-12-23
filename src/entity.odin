@@ -68,6 +68,11 @@ Input_State :: struct {
 	// The crosshair's sticky soft target. Targeted spells land on it, after the
 	// server has re-validated it; nothing about it is trusted.
 	target_id:    Entity_ID,
+	// The tick everyone else was drawn at when this was aimed, so a beam can be
+	// traced against what its caster was looking at. Without `has_view`, as from
+	// a bot, that is the present. See lag_compensation.odin.
+	view_tick:    View_Tick,
+	has_view:     bool,
 }
 
 // A player label as it lives in memory and on the wire. Deliberately not a
@@ -110,6 +115,12 @@ Entity_World :: struct {
 	// damage call because it is indexed by entity and dies with the world.
 	combat_log:   Combat_Log,
 
+	// Where everyone has just been, for tracing a beam in the caster's past.
+	// Here for the same reason, and because everything that moves a body
+	// without it walking there (a spawn, a respawn, a Blink) has the world to
+	// hand and must clear it.
+	histories:    [MAX_ENTITIES]Body_History,
+
 	next_id:      Entity_ID,
 	count:        int,
 }
@@ -147,6 +158,7 @@ entity_spawn :: proc(world: ^Entity_World, pos: vec3, team := Team_ID.None, yaw:
 			world.last_attacker[i] = INVALID_ENTITY
 			world.last_attack_spell[i] = .None
 			combat_log_clear_entity(&world.combat_log, id)
+			world.histories[i] = {}
 			world.count += 1
 			return id
 		}

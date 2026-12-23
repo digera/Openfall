@@ -133,6 +133,7 @@ Client_World :: struct {
 
 	client_tick:     u32,
 	local_time:      f64,
+	drawn_tick:      f64,   // the server tick remote bodies were last drawn at, 0 before the first
 
 	// Server clock estimate (in ticks) for remote interpolation
 	server_tick_offset: f64,
@@ -143,7 +144,14 @@ Client_World :: struct {
 	projectile_count: int,
 
 	impacts:          [MAX_CLIENT_IMPACTS]Client_Impact,
+
+	// What the crosshair shows for a shot that landed and one that killed, 1
+	// fading to 0. Only the server's combat events and its word on the local
+	// beam set them. The counters go up with each new one, for the sound.
 	hit_marker:       f32,
+	kill_marker:      f32,
+	hits_landed:      u32,
+	kills_landed:     u32,
 
 	strikes:          [MAX_CLIENT_STRIKES]Client_Strike,
 	seen_strikes:     [SEEN_STRIKES]u8,
@@ -195,6 +203,8 @@ Client_World :: struct {
 
 	// Recent combat addressed to the local player.
 	combat_log:       [MAX_COMBAT_LOG_LINES]Client_Combat_Line,
+	combat_heard:     [MAX_SNAPSHOT_COMBAT_EVENTS]Snapshot_Combat_Event,   // as the last snapshot listed them
+	combat_heard_count: int,
 }
 
 Client_Roster_Slot :: struct {
@@ -575,10 +585,14 @@ client_world_reset_session :: proc(world: ^Client_World) {
 	world.have_server_tick = false
 	world.latest_server_tick = 0
 	world.server_tick_offset = 0
+	world.drawn_tick = 0
 	world.have_game_state = false
 	world.target_id = INVALID_ENTITY
 	world.roster = {}
 	world.combat_log = {}
+	world.combat_heard_count = 0
+	world.hit_marker = 0
+	world.kill_marker = 0
 	client_rocks_reset(&world.rocks)
 	world.haul_pulse = 0
 	world.shot_pulse = 0
@@ -617,6 +631,14 @@ client_world_render_tick :: proc(world: ^Client_World) -> f64 {
 		return 0
 	}
 	return world.local_time * f64(SIMULATION_TICK_RATE) + world.server_tick_offset - INTERP_DELAY_TICKS
+}
+
+// Put what is on the screen on an input, for the server to trace a beam
+// against. The frame the player aimed at is the last one drawn, not the one
+// about to be.
+client_world_stamp_view :: proc(world: ^Client_World, input: ^Input_State) {
+	input.has_view = world.drawn_tick > 0
+	input.view_tick = view_tick_pack(world.drawn_tick)
 }
 
 @(private = "file")
@@ -830,21 +852,36 @@ client_world_name :: proc(world: ^Client_World, id: Entity_ID) -> string {
 client_world_apply_combat_events :: proc(world: ^Client_World, snapshot: ^Server_Snapshot_Packet) {
 	for i in 0..<int(snapshot.combat_event_count) {
 		evt := &snapshot.combat_events[i]
+		if !client_world_combat_is_new(world, evt^) {
+			continue
+		}
 
-		// A line we already have: the server is either replaying it against
-		// packet loss or the tally has grown. Either way, refresh in place.
+		#partial switch evt.event_type {
+		case .Damage_Dealt:
+			// A beam lands every tick, so its marker is held at the level
+			// client_world_apply_beams gives it rather than struck afresh.
+			if SPELL_DEFS[evt.spell_id].payload != .Beam {
+				world.hit_marker = 1
+				world.hits_landed += 1
+			}
+		case .Kill:
+			world.kill_marker = 1
+			world.kills_landed += 1
+		}
+
+		// A line we already have, whose tally has grown.
 		existing: ^Client_Combat_Line
 		for k in 0..<MAX_COMBAT_LOG_LINES {
-			if world.combat_log[k].live && world.combat_log[k].seq == evt.seq {
-				existing = &world.combat_log[k]
+			line := &world.combat_log[k]
+			if line.live && line.seq == evt.seq && line.event_type == evt.event_type &&
+			   line.other_id == evt.other_id && line.spell_id == evt.spell_id {
+				existing = line
 				break
 			}
 		}
 		if existing != nil {
-			if evt.damage > existing.damage {
-				existing.damage = evt.damage
-				existing.age = 0
-			}
+			existing.damage = evt.damage
+			existing.age = 0
 			continue
 		}
 
@@ -870,6 +907,23 @@ client_world_apply_combat_events :: proc(world: ^Client_World, snapshot: ^Server
 			damage     = evt.damage,
 		}
 	}
+	world.combat_heard = snapshot.combat_events
+	world.combat_heard_count = int(snapshot.combat_event_count)
+}
+
+// Is there anything new in this event? The server repeats each one for a while
+// against packet loss, and every snapshot lists all it is still repeating. So
+// an event is new if the last snapshot did not have it, or had it with less
+// damage, since quick hits on one body are added into one event. The log cannot
+// answer this: a busy fight pushes lines out of it early.
+@(private = "file")
+client_world_combat_is_new :: proc(world: ^Client_World, evt: Snapshot_Combat_Event) -> bool {
+	for h in world.combat_heard[:world.combat_heard_count] {
+		if h.seq == evt.seq && h.event_type == evt.event_type && h.other_id == evt.other_id && h.spell_id == evt.spell_id {
+			return evt.damage > h.damage
+		}
+	}
+	return true
 }
 
 BEAM_STALE_SEC :: f64(0.2)
@@ -961,9 +1015,6 @@ client_world_apply_strikes :: proc(world: ^Client_World, snapshot: ^Server_Snaps
 		// The ground flash and its light come from the impact path; the bolt
 		// itself is drawn from the strike.
 		client_world_add_impact(world, s.pos + vec3{0, 0, 0.4}, .Call_Lightning)
-		if s.owner_id == world.local_entity_id {
-			world.hit_marker = 1
-		}
 	}
 }
 
@@ -1019,20 +1070,6 @@ client_world_apply_projectiles :: proc(world: ^Client_World, snapshot: ^Server_S
 		at := client_projectile_pos(cp, world.local_time)
 		client_world_add_impact(world, at, cp.snap.spell_id)
 
-		if cp.snap.owner_id == world.local_entity_id {
-			for r in 0..<MAX_ENTITIES {
-				remote := &world.remote_entities[r]
-				if !remote.active || remote.display_state.dead {
-					continue
-				}
-				d := remote.display_state.pos + vec3{0, 0, CHARACTER_HEIGHT_M * 0.5} - at
-				if len2_vec3(d) < 1.6 * 1.6 {
-					world.hit_marker = 1
-					break
-				}
-			}
-		}
-
 		last := world.projectile_count - 1
 		if i != last {
 			world.projectiles[i] = world.projectiles[last]
@@ -1069,6 +1106,7 @@ client_world_add_impact :: proc(world: ^Client_World, pos: vec3, spell: Spell_ID
 // Per-frame bookkeeping: interpolation, impact aging, timeouts.
 client_world_update :: proc(world: ^Client_World, dt: f32) {
 	render_tick := client_world_render_tick(world)
+	world.drawn_tick = render_tick
 	for i in 0..<MAX_ENTITIES {
 		remote := &world.remote_entities[i]
 		if !remote.active {
@@ -1119,6 +1157,7 @@ client_world_update :: proc(world: ^Client_World, dt: f32) {
 	}
 
 	world.hit_marker = max(world.hit_marker - dt * 4.0, 0)
+	world.kill_marker = max(world.kill_marker - dt * 2.0, 0)
 	client_prediction_decay_offset(&world.prediction, dt)
 
 	for i in 0..<MAX_COMBAT_LOG_LINES {

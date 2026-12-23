@@ -9,10 +9,10 @@ import "core:strconv"
 //
 // Client → Server
 //   Hello            probe; server answers with Lobby
-//   Join{team,name}  request a team under a name; server answers Welcome or Lobby(reject)
+//   Join{token,team,name}  request a team under a name; server answers Welcome or Lobby(reject)
 //   Input            newest tick + up to 3 redundant inputs (loss tolerant)
 // Server → Client
-//   Lobby            team populations + join verdict
+//   Lobby            team populations + join verdict + the token a Join must echo
 //   Welcome          entity id + team
 //   Snapshot         per-client world state, 30Hz, nearest-N entities
 //   GameState        match / tower node HP / team wallets, 10Hz
@@ -28,12 +28,18 @@ import "core:strconv"
 // Combat events do belong in the snapshot: they are per-client, they are
 // wanted the instant they happen, and they are gone a second later.
 //
+// A datagram's sender is whatever it claims to be, so nobody is given a seat,
+// and the stream of snapshots that comes with one, until they have shown they
+// can read what is sent to that address: a Join has to carry the token from a
+// Lobby. Until then the server answers with nothing longer than what it was
+// sent (JOIN_REQUEST_MIN_BYTES), so it is no use for flooding someone else.
+//
 // Tower node HP is small enough to snapshot. GameState carries all seven
 // towers every 10 Hz (joiners, catch-up). The 30 Hz snapshot carries up to
 // two towers that changed this tick so cover you are standing in does not
 // wait on the HUD packet.
 
-PROTOCOL_VERSION :: u8(28)  // Rocks are rigid bodies in their own packet; vacuum and crusher
+PROTOCOL_VERSION :: u8(29)  // Join tokens; inputs carry the tick the player was looking at
 MAX_PACKET_SIZE  :: 1400
 
 Packet_Type :: enum u8 {
@@ -82,8 +88,9 @@ Client_Input_Packet :: struct {
 }
 
 Client_Join_Packet :: struct {
-	team: Team_ID,
-	name: Player_Name,  // what they would like to be called; the server decides
+	token: u32,         // from the last Lobby; only a seated client's team switch goes without
+	team:  Team_ID,
+	name:  Player_Name, // what they would like to be called; the server decides
 }
 
 Lobby_Reject :: enum u8 {
@@ -91,6 +98,8 @@ Lobby_Reject :: enum u8 {
 	Team_Most_Populated = 1,
 	Server_Full = 2,
 	Invalid_Team = 3,
+	Address_Full = 4,     // MAX_SEATS_PER_ADDRESS
+	Spectators_Full = 5,  // MAX_SPECTATORS
 }
 
 Server_Lobby_Packet :: struct {
@@ -98,6 +107,7 @@ Server_Lobby_Packet :: struct {
 	bots:      [TEAM_COUNT]u8,
 	team_size: u8,
 	reject:    Lobby_Reject,
+	token:     u32,
 }
 
 Server_Welcome_Packet :: struct {
@@ -613,6 +623,15 @@ server_port_from_env :: proc() -> u16 {
 // Packets. The endpoint that carries them is the host's: UDP in
 // host_native.odin, the page's transport in host_web.odin.
 
+// What one network_receive found. Only Drained means there is nothing more to
+// read: a loop that stopped at a Skip would leave everyone else's packets
+// waiting behind one bad datagram.
+Receive_Result :: enum u8 {
+	Data,
+	Skip,
+	Drained,
+}
+
 // Peek at header
 packet_header :: proc(buffer: []u8) -> (ptype: Packet_Type, ok: bool) {
 	if len(buffer) < 2 || buffer[0] != PROTOCOL_VERSION {
@@ -638,10 +657,28 @@ read_header :: proc(r: ^Byte_Reader, expect: Packet_Type) -> bool {
 // ---------------------------------------------------------------------------
 // Client → Server
 
+// A Lobby is the longest thing the server says to someone it has not seated,
+// and every request it answers that way is padded to at least its size.
+SERVER_LOBBY_BYTES     :: 2 + 2 * TEAM_COUNT + 1 + 1 + 4
+JOIN_REQUEST_MIN_BYTES :: SERVER_LOBBY_BYTES
+
+@(private = "file")
+pad_join_request :: proc(w: ^Byte_Writer) {
+	for w.ok && w.pos < JOIN_REQUEST_MIN_BYTES {
+		bw_u8(w, 0)
+	}
+}
+
 serialize_client_hello :: proc(buffer: []u8) -> int {
 	w := bw_init(buffer)
 	write_header(&w, .Client_Hello)
+	pad_join_request(&w)
 	return w.ok ? w.pos : 0
+}
+
+deserialize_client_hello :: proc(buffer: []u8) -> (ok: bool) {
+	r := br_init(buffer)
+	return read_header(&r, .Client_Hello) && len(buffer) >= JOIN_REQUEST_MIN_BYTES
 }
 
 // Header only. Telling the server we are going frees the slot and the body on
@@ -657,16 +694,19 @@ serialize_client_leave :: proc(buffer: []u8) -> int {
 serialize_client_join :: proc(packet: ^Client_Join_Packet, buffer: []u8) -> int {
 	w := bw_init(buffer)
 	write_header(&w, .Client_Join)
+	bw_u32(&w, packet.token)
 	bw_u8(&w, u8(packet.team))
 	bw_name(&w, packet.name)
+	pad_join_request(&w)
 	return w.ok ? w.pos : 0
 }
 
 deserialize_client_join :: proc(buffer: []u8) -> (packet: Client_Join_Packet, ok: bool) {
 	r := br_init(buffer)
-	if !read_header(&r, .Client_Join) {
+	if !read_header(&r, .Client_Join) || len(buffer) < JOIN_REQUEST_MIN_BYTES {
 		return {}, false
 	}
+	packet.token = br_u32(&r)
 	packet.team = team_from_wire(br_u8(&r))
 	packet.name = br_name(&r)
 	return packet, r.ok
@@ -681,6 +721,7 @@ input_flags :: proc(input: Input_State) -> u8 {
 	if input.drop     { f |= 8 }
 	if input.crouch   { f |= 16 }
 	if input.vacuum   { f |= 32 }
+	if input.has_view { f |= 64 }
 	return f
 }
 
@@ -700,6 +741,7 @@ serialize_client_input :: proc(packet: ^Client_Input_Packet, buffer: []u8) -> in
 		bw_u8(&w, u8(in_.charge_spell))
 		bw_u8(&w, u8(in_.cast_spell))
 		bw_u8(&w, u8(in_.target_id))
+		bw_u16(&w, u16(in_.view_tick))
 	}
 	return w.ok ? w.pos : 0
 }
@@ -723,11 +765,13 @@ deserialize_client_input :: proc(buffer: []u8) -> (packet: Client_Input_Packet, 
 		in_.drop = flags & 8 != 0
 		in_.crouch = flags & 16 != 0
 		in_.vacuum = flags & 32 != 0
+		in_.has_view = flags & 64 != 0
 		in_.yaw = dequant_angle(br_i16(&r))
 		in_.pitch = dequant_angle(br_i16(&r))
 		in_.charge_spell = spell_id_from_wire(br_u8(&r))
 		in_.cast_spell = spell_id_from_wire(br_u8(&r))
 		in_.target_id = entity_id_from_wire(br_u8(&r))
+		in_.view_tick = View_Tick(br_u16(&r))
 		packet.inputs[i] = in_
 	}
 	return packet, r.ok
@@ -743,6 +787,7 @@ serialize_server_lobby :: proc(packet: ^Server_Lobby_Packet, buffer: []u8) -> in
 	for i in 0..<TEAM_COUNT { bw_u8(&w, packet.bots[i]) }
 	bw_u8(&w, packet.team_size)
 	bw_u8(&w, u8(packet.reject))
+	bw_u32(&w, packet.token)
 	return w.ok ? w.pos : 0
 }
 
@@ -755,6 +800,7 @@ deserialize_server_lobby :: proc(buffer: []u8) -> (packet: Server_Lobby_Packet, 
 	for i in 0..<TEAM_COUNT { packet.bots[i] = br_u8(&r) }
 	packet.team_size = br_u8(&r)
 	packet.reject = Lobby_Reject(br_u8(&r))
+	packet.token = br_u32(&r)
 	return packet, r.ok
 }
 

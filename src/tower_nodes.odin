@@ -442,6 +442,21 @@ tower_alive_mask :: proc(t: ^Tower) -> u32 {
 	return mask
 }
 
+// Which way each slot leaves the axis: cosine and sine of its golden-angle turn.
+// They are the same for every tower, and collision asks for a node's position
+// many times a movement step. Worked out at startup rather than written down,
+// so they are exactly what this platform's math.cos and math.sin return.
+@(private = "file")
+spiral_dirs: [MAX_NODES_PER_TOWER]vec2
+
+@(init, private = "file")
+spiral_dirs_init :: proc "contextless" () {
+	for &d, k in spiral_dirs {
+		angle := f32(k) * SPIRAL_GOLDEN_ANGLE
+		d = {math.cos(angle), math.sin(angle)}
+	}
+}
+
 // Node spiral position from ARRAY INDEX, not HP rank.
 // Damage and death leave holes; only collapse reassigns indices.
 tower_node_spiral_pos :: proc(t: ^Tower, array_index: int) -> vec3 {
@@ -449,9 +464,9 @@ tower_node_spiral_pos :: proc(t: ^Tower, array_index: int) -> vec3 {
 		return {}
 	}
 	z := t.node_radius + f32(array_index) * t.stack_step
-	angle := f32(array_index) * SPIRAL_GOLDEN_ANGLE
+	dir := spiral_dirs[array_index]
 	rad := tower_slot_radial(t, array_index)
-	return {math.cos(angle) * rad, math.sin(angle) * rad, z}
+	return {dir.x * rad, dir.y * rad, z}
 }
 
 // How big a bump with this much of its HP left is, as a fraction of the full

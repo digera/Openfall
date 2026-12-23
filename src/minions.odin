@@ -173,6 +173,8 @@ Minion :: struct {
 	idle_t:    f32,  // seconds since it last got anywhere
 	idle_at:   vec3,
 	age:      f32,
+
+	history: Body_History,  // where it has just been; goes with the body when the slot is reused
 }
 
 Minion_World :: struct {
@@ -419,8 +421,9 @@ minion_center :: proc(m: ^Minion) -> vec3 {
 
 // Nearest minion hostile to `team` along a ray. Mirrors `tower_raycast` so the
 // three things a beam can land on -- a body, a minion, a tower -- are all found
-// the same way.
-minion_raycast :: proc(world: ^Minion_World, team: Team_ID, ro, rd: vec3, max_t: f32) -> (t: f32, slot: int, hit: bool) {
+// the same way. `view` is the tick to look for them at, the present unless a
+// beam is being traced in its caster's past.
+minion_raycast :: proc(world: ^Minion_World, team: Team_ID, ro, rd: vec3, max_t: f32, view := LAG_COMP_PRESENT) -> (t: f32, slot: int, hit: bool) {
 	if world == nil {
 		return 0, -1, false
 	}
@@ -431,7 +434,8 @@ minion_raycast :: proc(world: ^Minion_World, team: Team_ID, ro, rd: vec3, max_t:
 		if !m.active || m.health <= 0 || !teams_are_enemies(team, m.team) {
 			continue
 		}
-		if d, ok := ray_cylinder_hit(ro, rd, m.pos, MINION_RADIUS_M, MINION_HEIGHT_M, best); ok {
+		pos, _ := lag_comp_at(&m.history, view, m.pos, MINION_HEIGHT_M)
+		if d, ok := ray_cylinder_hit(ro, rd, pos, MINION_RADIUS_M, MINION_HEIGHT_M, best); ok {
 			best = d
 			found = i
 		}

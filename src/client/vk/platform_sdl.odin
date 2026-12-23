@@ -8,6 +8,10 @@ import "core:fmt"
 import "core:os"
 import sdl "vendor:sdl3"
 
+// How long to sleep after a frame that was not drawn.
+@(private = "file")
+IDLE_FRAME_MS :: 8
+
 @(private = "file")
 Platform :: struct {
 	window:        ^sdl.Window,
@@ -41,6 +45,9 @@ platform_run :: proc(title: cstring, width, height: i32) {
 	platform.running = true
 	platform.last_counter = sdl.GetPerformanceCounter()
 	for platform.running {
+		// The wait for the display comes first, so that input is read and the
+		// clock is taken after it rather than a refresh before the frame shows.
+		drawing := client_renderer_wait(&game_client.renderer)
 		event: sdl.Event
 		for sdl.PollEvent(&event) {
 			sdl_event(&event)
@@ -49,6 +56,12 @@ platform_run :: proc(title: cstring, width, height: i32) {
 		platform.frame_seconds = f64(now - platform.last_counter) / f64(sdl.GetPerformanceFrequency())
 		platform.last_counter = now
 		client_frame()
+		free_all(context.temp_allocator)
+		if !drawing {
+			// Nothing else holds the loop back while there is no display to wait
+			// for. Still twice the tick rate, so the connection is kept up.
+			sdl.Delay(IDLE_FRAME_MS)
+		}
 	}
 	client_cleanup()
 }
@@ -76,7 +89,11 @@ platform_sdl_window :: proc() -> ^sdl.Window {
 }
 
 // The drawable size in pixels, which is what the swapchain has to match.
+// Nothing while minimized, when SDL goes on reporting the size to restore to.
 platform_pixel_size :: proc() -> (width, height: i32) {
+	if .MINIMIZED in sdl.GetWindowFlags(platform.window) {
+		return 0, 0
+	}
 	_ = sdl.GetWindowSizeInPixels(platform.window, &width, &height)
 	return
 }

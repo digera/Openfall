@@ -76,7 +76,6 @@ spatial_grid_raycast :: proc(
 	max_distance: f32,
 ) -> (hit: bool, entity_id: Entity_ID, hit_pos: vec3) {
 	// Arena mode: check all entities
-	// (Lag compensation already does this; this makes it explicit)
 	
 	closest_t := max_distance
 	hit = false
