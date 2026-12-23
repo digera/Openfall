@@ -70,7 +70,7 @@ eases toward what its HP says, so a bump laid by a wave swells in and a
 killed one is gone in a blink rather than between two frames. Erosion from
 a strike tracks within a frame or two.
 
-Measured at 1920x1080 on the A770 with vsync off: 1.2 to 1.5 ms of GPU a
+Measured at 1920x1080 on the A770 with vsync off: 0.7 to 0.9 ms of GPU a
 frame in every view, towers on screen or not. The old path was 26 ms at
 2.6 m from the golden tower and 48 ms at its foot looking up.
 
@@ -217,8 +217,8 @@ every team wants its own tower on.
   `CENTRE_CLAIM_FRAC` = 1) takes the round. Chips do not delay it. There is
   no draw: the tower is one team's or it is not finished.
 
-The HUD's centre line names the holder and its count ("CENTRE  Tide 14 /
-24"), and the hint under it tells you whether to defend or to knock it down.
+The HUD's centre bar shows a pip for each bump and names the holder and its
+count ("Tide  14 / 24"), and the hint under it tells you whether to defend or to knock it down.
 
 ## Wire
 

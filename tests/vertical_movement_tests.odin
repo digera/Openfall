@@ -38,7 +38,7 @@ test_vertical_movement :: proc() {
 	target:=entity_spawn(&entities,c.pos+vec3{4,0,0},.Beta)
 	entities.characters[shooter].yaw=0
 	entities.spell_states[shooter].channel_spell=.Thunderbolt
-	beams_tick(&entities,SIMULATION_DT,true)
+	beams_tick(&entities,0,SIMULATION_DT,true)
 	expect(entities.spell_states[shooter].beam.hit==target,"authoritative beam can fire below a tight ceiling instead of starting inside it")
 	c=runner(); c.pos={0,0,3.12}; c.vel={9,0,-30}
 	simulate_character_step(&c,{jump=true},SIMULATION_DT)
@@ -66,6 +66,6 @@ test_vertical_movement :: proc() {
 	entities=entity_world_init(); shooter=entity_spawn(&entities,c.pos,.Alpha); target=entity_spawn(&entities,{9,0,0},.Beta)
 	entities.characters[shooter].slide.crouched=true
 	entities.characters[shooter].yaw=0; entities.spell_states[shooter].channel_spell=.Thunderbolt
-	beams_tick(&entities,SIMULATION_DT,true)
+	beams_tick(&entities,0,SIMULATION_DT,true)
 	expect(entities.spell_states[shooter].beam.hit==target,"authoritative crouched beam fires out from below tunnel cover")
 }

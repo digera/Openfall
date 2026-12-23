@@ -29,6 +29,7 @@ Platform :: struct {
 	frame_seconds: f64,
 	mouse_locked:  bool,
 	max_ratio:     f64,   // most canvas pixels per CSS pixel
+	ratio:         f64,   // how many there are
 }
 
 @(private = "file")
@@ -48,6 +49,7 @@ platform_run :: proc(title: cstring, width, height: i32) {
 	js.add_window_event_listener(.Key_Down, nil, on_key)
 	js.add_window_event_listener(.Key_Up, nil, on_key)
 	js.add_event_listener(CANVAS_ID, .Mouse_Down, nil, on_mouse_button)
+	js.add_event_listener(CANVAS_ID, .Mouse_Move, nil, on_mouse_move)
 	js.add_window_event_listener(.Mouse_Up, nil, on_mouse_button)
 	js.add_event_listener(CANVAS_ID, .Context_Menu, nil, proc(e: js.Event) { js.event_prevent_default() })
 	js.add_window_event_listener(.Focus, nil, proc(e: js.Event) { input_on_focus(true) })
@@ -98,6 +100,7 @@ platform_pixel_size :: proc() -> (width, height: i32) {
 platform_resize :: proc() {
 	rect := js.get_bounding_client_rect(CANVAS_ID)
 	ratio := min(js.device_pixel_ratio(), platform.max_ratio)
+	platform.ratio = ratio
 	w := i32(max(rect.width * ratio, 1))
 	h := i32(max(rect.height * ratio, 1))
 	if w != platform.width || h != platform.height {
@@ -133,7 +136,21 @@ on_mouse_button :: proc(e: js.Event) {
 	case 2: button = .Right
 	case: return
 	}
-	input_on_mouse_button(button, e.kind == .Mouse_Down, f32(m.offset.x), f32(m.offset.y))
+	x, y := canvas_pixel(m.offset)
+	input_on_mouse_button(button, e.kind == .Mouse_Down, x, y)
+}
+
+// Where the pointer is, for the menus. Looking around is page_take_look's.
+@(private = "file")
+on_mouse_move :: proc(e: js.Event) {
+	x, y := canvas_pixel(e.data.mouse.offset)
+	input_on_mouse_move(x, y, 0, 0)
+}
+
+// A place on the page, which counts in CSS pixels, in pixels of the canvas.
+@(private = "file")
+canvas_pixel :: proc(offset: [2]i64) -> (x, y: f32) {
+	return f32(f64(offset.x) * platform.ratio), f32(f64(offset.y) * platform.ratio)
 }
 
 @(private = "file")

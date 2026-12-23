@@ -48,7 +48,9 @@ layout(binding=1) uniform fs_params {
     vec4 rock_rot[128];     // unit quaternion, xyzw
     vec4 rock_fx[128];      // x ore, y shape, z seed, w glow 0..1
     vec4 rock_slabs[24];    // 6 per shape: x how far the face along ROCK_AXIS sits out, y the one against it
-    uvec4 rock_tiles[576];  // per screen tile, a bit for every rock that may show in it
+    uvec4 rock_tiles[576];   // per screen tile, a bit for every rock that may show in it
+    uvec4 object_tiles[576]; // the same for every other object and glow, in the TILE_* fields below
+    uvec4 light_tiles[576];  // and for every light that may reach what is seen in it
 };
 
 // Every tower's rock as signed distance, one slot per tower side by side along
@@ -71,9 +73,56 @@ out vec4 frag_color;
 const int NFLOOR = 11;
 const int NSOLID = 15;
 const int NPYLON = 7;
-const int NVAC = 6;
 const int NPAD = 4;
-const int NPICK = 5;
+
+// The screen is cut into tiles, and the CPU works out what could show in each
+// (src/client/render_tiles.odin), so a pixel only tests what is in its own.
+// Whatever is drawn here has to stay inside the bounds given it there: a glow
+// that reaches further comes out with a square corner cut off it.
+const int TILES_X = 32;
+const int TILES_Y = 18;
+
+// Where each kind of thing has its bits in a tile's mask: the word, the first
+// bit, and how many slots. A slot with nothing in it is not marked, but the
+// loops still ask, so a mask is only ever a reason to skip something.
+// Twins of the same names in src/client/render_tiles.odin.
+const ivec3 TILE_WISPS     = ivec3(0, 0, 16);   // object_tiles
+const ivec3 TILE_CASTS     = ivec3(0, 16, 16);
+const ivec3 TILE_PROJ      = ivec3(1, 0, 12);
+const ivec3 TILE_IMPACTS   = ivec3(1, 12, 8);
+const ivec3 TILE_PICKS     = ivec3(1, 20, 5);
+const ivec3 TILE_BEAMS     = ivec3(1, 25, 4);
+const ivec3 TILE_HAND      = ivec3(1, 29, 1);
+const ivec3 TILE_MARK      = ivec3(1, 30, 1);
+const ivec3 TILE_MINIONS   = ivec3(2, 0, 14);
+const ivec3 TILE_CRUSHERS  = ivec3(2, 14, 3);
+const ivec3 TILE_VACS      = ivec3(2, 17, 6);
+const ivec3 TILE_PADS      = ivec3(2, 23, 4);
+const ivec3 TILE_LIGHTNING = ivec3(2, 27, 4);
+const ivec3 TILE_PYLONS    = ivec3(3, 0, 7);    // the rock
+const ivec3 TILE_ORE_GLOW  = ivec3(3, 7, 7);    // the light in the air round it
+
+const ivec3 TILE_WISP_LIGHTS    = ivec3(0, 0, 16);   // light_tiles
+const ivec3 TILE_CAST_LIGHTS    = ivec3(0, 16, 16);
+const ivec3 TILE_PROJ_LIGHTS    = ivec3(1, 0, 12);
+const ivec3 TILE_IMPACT_LIGHTS  = ivec3(1, 12, 8);
+const ivec3 TILE_PYLON_LIGHTS   = ivec3(1, 20, 7);
+const ivec3 TILE_BEAM_LIGHTS    = ivec3(1, 27, 4);
+const ivec3 TILE_HAND_LIGHT     = ivec3(1, 31, 1);
+const ivec3 TILE_CRUSHER_LIGHTS = ivec3(2, 0, 3);
+const ivec3 TILE_PICK_LIGHTS    = ivec3(2, 3, 5);
+
+// This pixel's own tile, looked up once at the top of main.
+uvec4 rocks_here;
+uvec4 objects_here;
+uvec4 lights_here;
+
+// The marked slots of one field, slot 0 in the lowest bit. Walked like this:
+//   for (uint m = marked(objects_here, TILE_WISPS); m != 0u; m &= m - 1u) {
+//       int i = findLSB(int(m));
+uint marked(uvec4 mask, ivec3 field) {
+    return (mask[field.x] >> uint(field.y)) & ((1u << uint(field.z)) - 1u);
+}
 
 const int MAT_NONE = 0;
 const int MAT_WALL = 1;
@@ -257,7 +306,8 @@ bool pick_trace(vec3 ro, vec3 rd, float tmax, out float t, out vec3 n, out int i
     idx = 0;
     part = 0.0;
     bool hit = false;
-    for (int i = 0; i < NPICK; i++) {
+    for (uint m = marked(objects_here, TILE_PICKS); m != 0u; m &= m - 1u) {
+        int i = findLSB(int(m));
         float s = pick_a[i].w;
         if (s < 0.01) continue;
         vec3 wr = pick_a[i].xyz;
@@ -708,7 +758,8 @@ bool pylon_trace(vec3 ro, vec3 rd, float tmax, out float t, out vec3 n, out int 
     idx = 0;
     local = vec3(0.0);
     mat = vec2(1.0, 0.0);
-    for (int i = 0; i < NPYLON; i++) {
+    for (uint m = marked(objects_here, TILE_PYLONS); m != 0u; m &= m - 1u) {
+        int i = findLSB(int(m));
         if (pylon_bound[i].x < 0.5) continue;
         float yaw = pylons[i].w;
         float s = sin(yaw);
@@ -735,10 +786,7 @@ bool pylon_trace(vec3 ro, vec3 rd, float tmax, out float t, out vec3 n, out int 
 // Loose ore, tumbling. Twelve flat faces, traced as six slabs: each axis has a
 // face out one way and another out the other, and the ray is inside the rock
 // where it is inside all six. Which rocks a pixel has to try comes from
-// rock_tiles, worked out on the CPU (src/client/render_rocks.odin).
-
-const int ROCK_TILES_X = 32;
-const int ROCK_TILES_Y = 18;
+// rock_tiles, filled on the CPU as they are packed (src/client/render_rocks.odin).
 
 // Twin of ROCK_AXIS in src/ore_chunks.odin.
 const vec3 ROCK_AXIS[6] = vec3[6](
@@ -796,12 +844,8 @@ bool rock_trace(vec3 ro, vec3 rd, float tmax, out float t, out vec3 n, out int i
     t = tmax;
     n = vec3(0.0, 0.0, 1.0);
     idx = 0;
-    vec2 scr = vec2(dot(ray_dir, view_right.xyz) * view_right.w, dot(ray_dir, view_up.xyz) * view_up.w) * 0.5 + 0.5;
-    ivec2 tile = clamp(ivec2(floor(scr * vec2(float(ROCK_TILES_X), float(ROCK_TILES_Y)))),
-                       ivec2(0), ivec2(ROCK_TILES_X - 1, ROCK_TILES_Y - 1));
-    uvec4 mask = rock_tiles[tile.y * ROCK_TILES_X + tile.x];
     for (int w = 0; w < 4; w++) {
-        uint bits = mask[w];
+        uint bits = rocks_here[w];
         for (int k = 0; k < 32; k++) {
             if (bits == 0u) break;
             int i = w * 32 + findLSB(int(bits));
@@ -899,9 +943,10 @@ vec2 crusher_sdf(vec3 p, float turn) {
 
 // Finds the one machine the ray enters, then marches it. crusher_sdf is called
 // from one place on purpose. Every call is a whole copy of it in the compiled
-// shader, and this shader is close to the size where a driver (Intel's, at
-// least) falls back to running half as many pixels at once: with a second copy
-// here the whole frame took nearly twice as long, crusher in sight or not.
+// shader, and size alone costs: before the screen tiles, a second copy here
+// tipped Intel's driver into running half as many pixels at once and the whole
+// frame took nearly twice as long, crusher in sight or not. With the tiles it
+// always runs that way, for less than half the time all the same.
 bool crusher_trace(vec3 ro, vec3 rd, float tmax, out float t, out vec3 n, out int idx, out float part, out vec3 local) {
     t = tmax;
     n = vec3(0.0, 0.0, 1.0);
@@ -915,7 +960,8 @@ bool crusher_trace(vec3 ro, vec3 rd, float tmax, out float t, out vec3 n, out in
     vec2 sc = vec2(0.0, 1.0);
     // They stand 200 m apart, one to a base with walls between, so the nearest
     // one entered is the only one that matters.
-    for (int i = 0; i < 3; i++) {
+    for (uint m = marked(objects_here, TILE_CRUSHERS); m != 0u; m &= m - 1u) {
+        int i = findLSB(int(m));
         if (!bounds_hit(ro, rd, crushers[i].xyz + vec3(0.0, 0.0, 2.3), 4.9, t0)) continue;
         vec2 s = vec2(sin(crushers[i].w), cos(crushers[i].w));
         vec3 o = rot_z(ro - crushers[i].xyz, s.x, s.y);
@@ -977,7 +1023,8 @@ vec3 crusher_nip(int i) {
 vec3 vacuum_glow(vec3 ro, vec3 rd, float tmax) {
     vec3 sum = vec3(0.0);
     const float REACH = 4.6;
-    for (int i = 0; i < NVAC; i++) {
+    for (uint m = marked(objects_here, TILE_VACS); m != 0u; m &= m - 1u) {
+        int i = findLSB(int(m));
         float strength = vacs[i].w;
         if (strength < 0.01) continue;
         vec3 at = vacs[i].xyz;
@@ -1100,7 +1147,8 @@ bool wisp_trace(vec3 ro, vec3 rd, float tmax, out float t, out vec3 n, out float
     hp = 1.0;
     part = 0.0;
     bool hit = false;
-    for (int i = 0; i < 16; i++) {
+    for (uint m = marked(objects_here, TILE_WISPS); m != 0u; m &= m - 1u) {
+        int i = findLSB(int(m));
         vec4 w = wisps[i];
         if (w.w < 0.5) continue;
         float death_t = robe_fx[i].y;
@@ -1140,11 +1188,12 @@ bool minion_trace(vec3 ro, vec3 rd, float tmax, out float t, out vec3 n, out int
     idx = 0;
     part = 0.0;
     bool hit = false;
-    for (int i = 0; i < 14; i++) {
-        vec4 m = minions[i];
-        if (m.w < 0.5) continue;
+    for (uint m = marked(objects_here, TILE_MINIONS); m != 0u; m &= m - 1u) {
+        int i = findLSB(int(m));
+        vec4 mn = minions[i];
+        if (mn.w < 0.5) continue;
         vec3 dim = minion_dims(minion_fx[i].z);
-        vec3 c = m.xyz + vec3(0.0, 0.0, dim.y * 0.5);
+        vec3 c = mn.xyz + vec3(0.0, 0.0, dim.y * 0.5);
         if (!bounds_hit(ro, rd, c, dim.y * 0.8, t)) continue;
 
         // A trudge, rocked through the whole body: it has no limbs to animate,
@@ -1488,7 +1537,8 @@ bool robe_trace(vec3 ro, vec3 rd, float tmax, out float t, out vec3 n, out int i
     part = ROBE_PART_CLOTH;
     aux = 0.0;
     bool hit = false;
-    for (int i = 0; i < 16; i++) {
+    for (uint m = marked(objects_here, TILE_WISPS); m != 0u; m &= m - 1u) {
+        int i = findLSB(int(m));
         vec4 w = wisps[i];
         if (w.w < 0.5) continue;
         float scale = 0.82 + 0.18 * fract(w.w);
@@ -1591,7 +1641,8 @@ bool cast_orb_trace(vec3 ro, vec3 rd, float tmax, out float t, out vec3 n, out f
     code = 0.0;
     charge = 0.0;
     bool hit = false;
-    for (int i = 0; i < 16; i++) {
+    for (uint m = marked(objects_here, TILE_CASTS); m != 0u; m &= m - 1u) {
+        int i = findLSB(int(m));
         vec4 cs = wisp_cast[i];
         if (cs.w < 0.5) continue;
         float ch = wisp_aim[i].w;
@@ -1627,7 +1678,8 @@ bool projectile_trace(vec3 ro, vec3 rd, float tmax, out float t, out vec3 n, out
     n = vec3(0.0, 0.0, 1.0);
     type = 0.0;
     bool hit = false;
-    for (int i = 0; i < 12; i++) {
+    for (uint m = marked(objects_here, TILE_PROJ); m != 0u; m &= m - 1u) {
+        int i = findLSB(int(m));
         vec4 p = projectiles[i];
         if (p.w < 0.5) continue;
         float ptype = floor(p.w);
@@ -1732,6 +1784,13 @@ void main() {
     vec3 ro = ray_origin;
     vec3 rd = normalize(ray_dir);
 
+    vec2 screen = vec2(dot(ray_dir, view_right.xyz) * view_right.w, dot(ray_dir, view_up.xyz) * view_up.w) * 0.5 + 0.5;
+    ivec2 tile = clamp(ivec2(floor(screen * vec2(float(TILES_X), float(TILES_Y)))), ivec2(0), ivec2(TILES_X - 1, TILES_Y - 1));
+    int tile_index = tile.y * TILES_X + tile.x;
+    rocks_here = rock_tiles[tile_index];
+    objects_here = object_tiles[tile_index];
+    lights_here = light_tiles[tile_index];
+
     float hit_t;
     vec3 hit_n;
     int mat;
@@ -1807,7 +1866,7 @@ void main() {
     }
 
     // Hand orb (first person focus)
-    if (hand_pos.w > 0.001) {
+    if (marked(objects_here, TILE_HAND) != 0u) {
         float ht;
         vec3 hn;
         if (intersect_sphere(ro, rd, hand_pos.xyz, 0.028 * hand_pos.w, 0.02, best, ht, hn)) {
@@ -1833,7 +1892,8 @@ void main() {
 
     // --- Volumetric-ish glows (wisps, projectiles, impacts, ore) -------------
     vec3 aura = vec3(0.0);
-    for (int i = 0; i < 16; i++) {
+    for (uint m = marked(objects_here, TILE_WISPS); m != 0u; m &= m - 1u) {
+        int i = findLSB(int(m));
         vec4 w = wisps[i];
         if (w.w < 0.5) continue;
         float team = floor(w.w);
@@ -1864,7 +1924,8 @@ void main() {
     // do -- a missile's stutters, an orb's droops the way it will be lobbed, a
     // lance's runs dead straight and far, a bolt's climbs to the sky -- so the
     // spell is readable before the colour is, at any range the glow carries.
-    for (int i = 0; i < 16; i++) {
+    for (uint m = marked(objects_here, TILE_CASTS); m != 0u; m &= m - 1u) {
+        int i = findLSB(int(m));
         vec4 cs = wisp_cast[i];
         if (cs.w < 0.5) continue;
         float code = cs.w;
@@ -1929,7 +1990,8 @@ void main() {
             aura += tint * corona(ro, rd, glow_tmax, orb, r * 4.2) * charge * breathe * 0.6;
         }
     }
-    for (int i = 0; i < 12; i++) {
+    for (uint m = marked(objects_here, TILE_PROJ); m != 0u; m &= m - 1u) {
+        int i = findLSB(int(m));
         vec4 p = projectiles[i];
         if (p.w < 0.5) continue;
         float ptype = floor(p.w);
@@ -1941,7 +2003,8 @@ void main() {
         vec3 tail = p.xyz - normalize(v + vec3(1e-4)) * trail_len;
         aura += tint * segment_glow(ro, rd, glow_tmax, tail, p.xyz, radius * 1.6) * 0.55;
     }
-    for (int i = 0; i < 8; i++) {
+    for (uint m = marked(objects_here, TILE_IMPACTS); m != 0u; m &= m - 1u) {
+        int i = findLSB(int(m));
         vec4 im = impacts[i];
         if (im.w < 0.5) continue;
         float itype = floor(im.w);
@@ -1959,7 +2022,8 @@ void main() {
     }
     // Gust runes: a faint updraft standing on each, so one is readable from
     // across a lane and not just from on top of it.
-    for (int i = 0; i < NPAD; i++) {
+    for (uint m = marked(objects_here, TILE_PADS); m != 0u; m &= m - 1u) {
+        int i = findLSB(int(m));
         vec4 pd = pads[i];
         if (pd.w < 0.5) continue;
         float s = pad_strength(fract(pd.w));
@@ -1968,12 +2032,13 @@ void main() {
         aura += tint * segment_glow(ro, rd, glow_tmax, pd.xyz, pd.xyz + vec3(0.0, 0.0, rise), 0.35) * 0.35 * s;
         aura += tint * corona(ro, rd, glow_tmax, pd.xyz + vec3(0.0, 0.0, 0.1), PAD_RADIUS * 0.8) * 0.30 * s;
     }
-    if (hand_pos.w > 0.001) {
+    if (marked(objects_here, TILE_HAND) != 0u) {
         vec3 ht = mix(hand_core(), hand_tint(), 0.5);
         aura += ht * corona(ro, rd, glow_tmax, hand_pos.xyz, 0.06 * hand_pos.w) * (0.35 + 0.9 * fx.w + 0.35 * hand_cast.y);
     }
     // A pick's head glows a little always and flares where it bites.
-    for (int i = 0; i < NPICK; i++) {
+    for (uint m = marked(objects_here, TILE_PICKS); m != 0u; m &= m - 1u) {
+        int i = findLSB(int(m));
         float s = pick_a[i].w;
         if (s < 0.01) continue;
         float heat = pick_c[i].w;
@@ -1984,7 +2049,8 @@ void main() {
     // Pylons: the ore inside lights the air around a standing tower, dimming as
     // mass is chipped off, so how far a fight has got is visible from the far
     // end of a lane through smoke and glare.
-    for (int i = 0; i < NPYLON; i++) {
+    for (uint m = marked(objects_here, TILE_ORE_GLOW); m != 0u; m &= m - 1u) {
+        int i = findLSB(int(m));
         float standing = pylon_bound[i].w;
         if (standing <= 0.002) continue;
         vec3 tint = ore_tint(pylon_glow_ore(i));
@@ -1994,7 +2060,8 @@ void main() {
         aura += tint * corona(ro, rd, glow_tmax, c, pylon_shape[i].y * 1.2) * 0.22 * standing * pulse;
     }
     // Ore going through the rolls lights the hopper from below.
-    for (int i = 0; i < 3; i++) {
+    for (uint m = marked(objects_here, TILE_CRUSHERS); m != 0u; m &= m - 1u) {
+        int i = findLSB(int(m));
         float spin = crusher_fx[i].x;
         if (spin < 0.05 || crusher_fx[i].w < 0.0) continue;
         float flick = 0.75 + 0.25 * sin(WORLD_T * 41.0 + float(i)) * sin(WORLD_T * 27.0);
@@ -2002,10 +2069,11 @@ void main() {
     }
     aura += vacuum_glow(ro, rd, glow_tmax);
 
-    aura += target_mark_glow(ro, rd, glow_tmax, target_mark.xyz, target_mark.w);
+    if (marked(objects_here, TILE_MARK) != 0u) aura += target_mark_glow(ro, rd, glow_tmax, target_mark.xyz, target_mark.w);
 
     // --- Lightning: a jagged bolt from well above the walls onto the target ---
-    for (int i = 0; i < 4; i++) {
+    for (uint m = marked(objects_here, TILE_LIGHTNING); m != 0u; m &= m - 1u) {
+        int i = findLSB(int(m));
         vec4 L = lightning[i];
         if (L.w < 0.005) continue;
         float life = L.w;                             // 1 fresh -> 0 gone
@@ -2045,7 +2113,8 @@ void main() {
     }
 
     // --- Beams: a held arc from the caster to whatever it lands on ---
-    for (int i = 0; i < 4; i++) {
+    for (uint m = marked(objects_here, TILE_BEAMS); m != 0u; m &= m - 1u) {
+        int i = findLSB(int(m));
         vec4 B = beams[i];
         if (B.w < 0.5) continue;
         vec3 core = beam_core(B.w);
@@ -2492,7 +2561,8 @@ void main() {
         vec3 hvec = normalize(view + MOON_DIR);
         color += vec3(0.6, 0.62, 0.75) * pow(max(dot(hit_n, hvec), 0.0), max(spec_pow, 1.0)) * spec_amt * moon;
 
-        for (int i = 0; i < 16; i++) {
+        for (uint m = marked(lights_here, TILE_WISP_LIGHTS); m != 0u; m &= m - 1u) {
+            int i = findLSB(int(m));
             vec4 w = wisps[i];
             if (w.w < 0.5) continue;
             float team = floor(w.w);
@@ -2504,7 +2574,8 @@ void main() {
         }
         // A charging orb lights its own robe and the stone under it, so the
         // caster is lit by the spell they are about to throw.
-        for (int i = 0; i < 16; i++) {
+        for (uint m = marked(lights_here, TILE_CAST_LIGHTS); m != 0u; m &= m - 1u) {
+            int i = findLSB(int(m));
             vec4 cs = wisp_cast[i];
             if (cs.w < 0.5) continue;
             color += albedo * point_light(hp, hit_n, cs.xyz, spell_tint(cs.w), 0.8 + 3.2 * wisp_aim[i].w, 8.0);
@@ -2512,40 +2583,46 @@ void main() {
         // A standing pylon is the main light in its lane, from about mid-shaft,
         // and it dims as mass comes off -- so a lane whose tower is being
         // ground down genuinely goes dark before the last node dies.
-        for (int i = 0; i < NPYLON; i++) {
+        for (uint m = marked(lights_here, TILE_PYLON_LIGHTS); m != 0u; m &= m - 1u) {
+            int i = findLSB(int(m));
             float standing = pylon_bound[i].w;
             if (standing <= 0.002) continue;
             vec3 c = pylons[i].xyz + vec3(0.0, 0.0, pylon_shape[i].x * 0.5);
             color += albedo * point_light(hp, hit_n, c, ore_tint(pylon_glow_ore(i)), 9.0 * standing, 22.0);
         }
-        for (int i = 0; i < 3; i++) {
+        for (uint m = marked(lights_here, TILE_CRUSHER_LIGHTS); m != 0u; m &= m - 1u) {
+            int i = findLSB(int(m));
             float spin = crusher_fx[i].x;
             if (spin < 0.05 || crusher_fx[i].w < 0.0) continue;
             float flick = 0.75 + 0.25 * sin(WORLD_T * 41.0 + float(i)) * sin(WORLD_T * 27.0);
             color += albedo * point_light(hp, hit_n, crusher_nip(i), ore_tint(crusher_fx[i].w), 4.5 * spin * flick, 7.0);
         }
-        for (int i = 0; i < 12; i++) {
+        for (uint m = marked(lights_here, TILE_PROJ_LIGHTS); m != 0u; m &= m - 1u) {
+            int i = findLSB(int(m));
             vec4 p = projectiles[i];
             if (p.w < 0.5) continue;
             color += albedo * point_light(hp, hit_n, p.xyz, spell_tint(floor(p.w)), 2.2, 7.0);
         }
-        for (int i = 0; i < 8; i++) {
+        for (uint m = marked(lights_here, TILE_IMPACT_LIGHTS); m != 0u; m &= m - 1u) {
+            int i = findLSB(int(m));
             vec4 im = impacts[i];
             if (im.w < 0.5) continue;
             float age = fract(im.w);
             color += albedo * point_light(hp, hit_n, im.xyz, spell_tint(floor(im.w)), 9.0 * age * age, 9.0);
         }
-        if (hand_pos.w > 0.001) {
+        if (marked(lights_here, TILE_HAND_LIGHT) != 0u) {
             color += albedo * point_light(hp, hit_n, hand_pos.xyz, hand_tint(), 0.9 + 1.4 * fx.w + 0.6 * hand_cast.y, 6.0);
         }
         // The bite lights the rock it lands on.
-        for (int i = 0; i < NPICK; i++) {
+        for (uint m = marked(lights_here, TILE_PICK_LIGHTS); m != 0u; m &= m - 1u) {
+            int i = findLSB(int(m));
             float heat = pick_c[i].w;
             if (pick_a[i].w < 0.01 || heat < 0.05) continue;
             vec3 head = pick_b[i].xyz + pick_c[i].xyz * (0.12 * pick_a[i].w);
             color += albedo * point_light(hp, hit_n, head, team_core(pick_b[i].w), 3.0 * heat, 4.0);
         }
-        for (int i = 0; i < 4; i++) {
+        for (uint m = marked(lights_here, TILE_BEAM_LIGHTS); m != 0u; m &= m - 1u) {
+            int i = findLSB(int(m));
             float code = beams[i].w;
             if (code < 0.5) continue;
             float flicker = 0.85 + 0.15 * sin(WORLD_T * 53.0 + float(i) * 1.3);

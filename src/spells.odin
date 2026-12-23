@@ -250,9 +250,11 @@ SPELL_DEFS := [Spell_ID]Spell_Def{
 	// Quake's lightning gun, on a mana budget. Nothing up front and no
 	// wind-up; it draws mana every tick it is held and hurts whatever the
 	// crosshair is on, then arcs to the two nearest enemies behind them for
-	// half as much. A full pool buys about four seconds, roughly two kills
+	// half as much. A full pool buys about fifteen seconds, roughly two kills
 	// with perfect tracking, which is less than the same mana in lances. The
-	// beam is paid for in aim, not in cast time.
+	// beam is paid for in aim, not in cast time. It is traced against what the
+	// caster saw (lag_compensation.odin), so good tracking lands nearly all of
+	// it: the damage is set for that, not for a beam that mostly misses.
 	.Thunderbolt = {
 		id                = .Thunderbolt,
 		name              = "Thunderbolt",
@@ -262,7 +264,7 @@ SPELL_DEFS := [Spell_ID]Spell_Def{
 		payload           = .Beam,
 		target_filter     = .Enemy,
 		range             = 20.8,
-		beam_dps          = 55,
+		beam_dps          = 48,
 		beam_mana_per_sec = 24,
 		beam_chain_range  = 6,
 		beam_chain_count  = 2,

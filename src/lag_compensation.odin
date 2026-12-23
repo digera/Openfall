@@ -1,152 +1,88 @@
 package main
 
-// Lag compensation - Phase 3
-// Rewind entity hitboxes for server-authoritative hit registration
+import "core:math"
 
-HISTORY_SIZE :: 128  // ~2 seconds at 60Hz
+// Lag compensation for beams.
+//
+// A client draws everyone else a few snapshots in the past, and what it aims
+// at takes half a round trip more to reach the server. By then a strafing body
+// is a metre or two from where the crosshair was, so a beam traced against the
+// present misses a player who was tracking perfectly. Every input therefore
+// says which tick its player was looking at, and the beam is traced against
+// bodies where they stood then. Walls are not rewound: they do not move.
+//
+// The price is being hit up to LAG_COMP_MAX_TICKS after reaching cover, which
+// is why the rewind is capped and why nothing slower than a beam uses it.
 
-// Entity history for one entity
-Entity_History :: struct {
-	positions: [HISTORY_SIZE]vec3,
-	heights:   [HISTORY_SIZE]f32, // stance at the recorded tick, not today's stance
-	ticks:     [HISTORY_SIZE]u32,
-	write_idx: int,
-	count:     int,
+LAG_COMP_MAX_TICKS :: 15  // 250 ms: the drawing delay plus about 120 ms of round trip
+
+// A sample for every tick a rewind can reach, and the one it starts from.
+LAG_COMP_SAMPLES :: LAG_COMP_MAX_TICKS + 1
+
+// Later than any tick, so a rewind to it goes nowhere.
+LAG_COMP_PRESENT :: f64(max(u32))
+
+Body_Sample :: struct {
+	pos:    vec3,
+	height: f32, // stance at that tick, not today's
 }
 
-// Lag compensation state
-Lag_Comp_State :: struct {
-	entity_histories: [MAX_ENTITIES]Entity_History,
+// Where one body was on each of its last few ticks. Emptied whenever the body
+// gets somewhere without walking there, so no rewind can place it along a line
+// it never took, or in the shoes of whoever had its id before.
+Body_History :: struct {
+	samples: [LAG_COMP_SAMPLES]Body_Sample, // tick t is at t % LAG_COMP_SAMPLES
+	newest:  u32,                           // tick of the last sample
+	count:   u32,                           // samples in an unbroken run up to it
 }
 
-lag_comp_init :: proc() -> Lag_Comp_State {
-	return Lag_Comp_State{}
+lag_comp_record :: proc(h: ^Body_History, tick: u32, pos: vec3, height: f32) {
+	if h.count > 0 && tick != h.newest + 1 {
+		h.count = 0
+	}
+	h.samples[tick % LAG_COMP_SAMPLES] = {pos, height}
+	h.newest = tick
+	h.count = min(h.count + 1, LAG_COMP_SAMPLES)
 }
 
-// Record entity position for this tick
-lag_comp_record :: proc(state: ^Lag_Comp_State, entity_id: Entity_ID, pos: vec3, tick: u32, height: f32 = CHARACTER_HEIGHT_M) {
-	if entity_id >= MAX_ENTITIES {
-		return
+// Where a body was at `tick`, given where it is now. Between two samples it is
+// as low as in either, which is how the client draws a stance change. Asked
+// for a time before its history starts, it is where the history starts.
+lag_comp_at :: proc(h: ^Body_History, tick: f64, pos: vec3, height: f32) -> (vec3, f32) {
+	if h.count == 0 || tick > f64(h.newest) {
+		return pos, height
 	}
-	
-	history := &state.entity_histories[entity_id]
-	
-	history.positions[history.write_idx] = pos
-	history.heights[history.write_idx] = height
-	history.ticks[history.write_idx] = tick
-	history.write_idx = (history.write_idx + 1) % HISTORY_SIZE
-	
-	if history.count < HISTORY_SIZE {
-		history.count += 1
+	at := max(tick, f64(h.newest - (h.count - 1)))
+	older := u32(at)
+	t := f32(at - f64(older))
+	a := h.samples[older % LAG_COMP_SAMPLES]
+	if t == 0 {
+		return a.pos, a.height
 	}
+	b := h.samples[(older + 1) % LAG_COMP_SAMPLES]
+	return lerpv3(a.pos, b.pos, t), min(a.height, b.height)
 }
 
-// Get entity position at specific tick (linear interpolation if between ticks)
-lag_comp_get_position :: proc(state: ^Lag_Comp_State, entity_id: Entity_ID, tick: u32) -> (pos: vec3, found: bool) {
-	if entity_id >= MAX_ENTITIES {
-		return {}, false
-	}
-	
-	history := &state.entity_histories[entity_id]
-	if history.count == 0 {
-		return {}, false
-	}
-	
-	// Find closest tick <= target tick
-	best_idx := -1
-	best_tick := u32(0)
-	
-	for i in 0..<history.count {
-		idx := (history.write_idx - 1 - i + HISTORY_SIZE) % HISTORY_SIZE
-		if history.ticks[idx] <= tick && (best_idx == -1 || history.ticks[idx] > best_tick) {
-			best_idx = idx
-			best_tick = history.ticks[idx]
-		}
-	}
-	
-	if best_idx == -1 {
-		return {}, false
-	}
-	
-	// Exact match
-	if best_tick == tick {
-		return history.positions[best_idx], true
-	}
-	
-	// Try to interpolate with next tick
-	next_idx := (best_idx + 1) % HISTORY_SIZE
-	if history.ticks[next_idx] > tick && history.ticks[next_idx] < tick + 10 {  // Within reasonable range
-		// Linear interpolation
-		t := f32(tick - best_tick) / f32(history.ticks[next_idx] - best_tick)
-		pos = lerpv3(history.positions[best_idx], history.positions[next_idx], t)
-		return pos, true
-	}
-	
-	// Return closest
-	return history.positions[best_idx], true
+// A tick on the wire: 64ths of a tick, so a body at a dead run is placed to a
+// few millimetres, in sixteen bits. That wraps every 17 seconds, and the
+// server takes the reading nearest its own clock.
+View_Tick :: distinct u16
+VIEW_TICK_SCALE :: 64
+
+view_tick_pack :: proc(tick: f64) -> View_Tick {
+	return View_Tick(u64(math.round(max(tick, 0) * VIEW_TICK_SCALE)) & 0xFFFF)
 }
 
-// Hitscan raycast with lag compensation
-lag_comp_get_height :: proc(state: ^Lag_Comp_State, id: Entity_ID, tick: u32, fallback: f32) -> f32 {
-	if id>=MAX_ENTITIES { return fallback }
-	h:=&state.entity_histories[id]
-	best:=-1
-	for i in 0..<h.count {
-		if h.ticks[i]<=tick && (best<0 || h.ticks[i]>h.ticks[best]) { best=i }
-	}
-	return best>=0 ? h.heights[best] : fallback
+view_tick_unpack :: proc(wire: View_Tick, now: u32) -> f64 {
+	behind := i16(view_tick_pack(f64(now)) - wire)
+	return f64(now) - f64(behind) / VIEW_TICK_SCALE
 }
 
-hitscan_check :: proc(
-	lag_comp: ^Lag_Comp_State,
-	entity_world: ^Entity_World,
-	caster_id: Entity_ID,
-	origin: vec3,
-	direction: vec3,
-	max_range: f32,
-	client_tick: u32,
-) -> (hit: bool, hit_entity: Entity_ID, hit_pos: vec3) {
-	
-	closest_dist := max_range
-	hit_entity = INVALID_ENTITY
-	
-	for entity_idx in 1..<MAX_ENTITIES {
-		if !entity_world.characters[entity_idx].active {
-			continue
-		}
-		
-		if Entity_ID(entity_idx) == caster_id {
-			continue  // Skip self
-		}
-		
-		// B4: Check for friendly fire (skip same-team targets)
-		caster_team := entity_get_team(entity_world, caster_id)
-		target_team := entity_get_team(entity_world, Entity_ID(entity_idx))
-		if !teams_are_enemies(caster_team, target_team) {
-			continue
-		}
-		
-		// Get entity position at client's view tick (lag compensation)
-		entity_pos, found := lag_comp_get_position(lag_comp, Entity_ID(entity_idx), client_tick)
-		if !found {
-			// Fallback to current position if no history
-			entity_pos = entity_world.characters[entity_idx].pos
-		}
-		
-		// Capping the ray at the best distance so far keeps only the nearest hit
-		height:=lag_comp_get_height(lag_comp,Entity_ID(entity_idx),client_tick,character_height(entity_world.characters[entity_idx]))
-		dist, ok := ray_cylinder_hit(origin, direction, entity_pos, CHARACTER_RADIUS_M, height, closest_dist)
-		if !ok {
-			continue
-		}
-		closest_dist = dist
-		hit_entity = Entity_ID(entity_idx)
-		hit_pos = origin + direction * dist
+// The tick to trace this input's beam at. The client only gets to say how far
+// behind it is, within reason, and nobody sees the future.
+lag_comp_view :: proc(input: Input_State, now: u32) -> f64 {
+	if !input.has_view {
+		return LAG_COMP_PRESENT
 	}
-	
-	if hit_entity != INVALID_ENTITY {
-		return true, hit_entity, hit_pos
-	}
-	
-	return false, INVALID_ENTITY, {}
+	return clamp(view_tick_unpack(input.view_tick, now), f64(now) - LAG_COMP_MAX_TICKS, f64(now))
 }

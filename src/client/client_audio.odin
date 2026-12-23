@@ -58,14 +58,12 @@ Client_Audio :: struct {
 	prev_shot_pulse: f32,
 
 	prev_hit_marker: f32,
+	prev_hits:       u32,
+	prev_kills:      u32,
 	prev_on_ground:  bool,
 	prev_vel_z:      f32,
-	prev_dead:       [MAX_ENTITIES]bool,
 	prev_proj_ids:   [MAX_SNAPSHOT_PROJECTILES]u32,
 	prev_proj_count: int,
-
-	confirm_id:     Entity_ID,
-	confirm_until:  f64,
 }
 
 client_audio: Client_Audio
@@ -101,7 +99,6 @@ client_audio_reset :: proc() {
 	client_audio.loop_timer = 0
 	client_audio.remote_loops = {}
 	client_audio.thunder_hit_timer = 0
-	client_audio.confirm_id = INVALID_ENTITY
 	client_audio.session_entity = INVALID_ENTITY
 }
 
@@ -536,7 +533,6 @@ client_audio_rocks :: proc(gc: ^Game_Client, dt: f32) {
 @(private = "file")
 client_audio_world_events :: proc(gc: ^Game_Client, dt: f32) {
 	world := &gc.client_world
-	now := world.local_time
 
 	for i in 0 ..< MAX_CLIENT_IMPACTS {
 		im := &world.impacts[i]
@@ -570,20 +566,20 @@ client_audio_world_events :: proc(gc: ^Game_Client, dt: f32) {
 		client_sfx_play_cast_at(cp.snap.spell_id, cp.snap.pos)
 	}
 
-	if world.hit_marker > 0.05 && client_audio.prev_hit_marker <= 0.05 {
+	// Each hit has its own confirm. A beam has one when it first lands, which
+	// is when the marker comes up from nothing.
+	if world.hits_landed != client_audio.prev_hits ||
+	   (world.hit_marker > 0.05 && client_audio.prev_hit_marker <= 0.05) {
 		client_audio_play(.Hit_Confirm)
 	}
-	if world.hit_marker > 0.4 && world.target_id != INVALID_ENTITY {
-		client_audio.confirm_id = world.target_id
-		client_audio.confirm_until = now + 1.6
-	}
+	client_audio.prev_hits = world.hits_landed
 	client_audio.prev_hit_marker = world.hit_marker
+	if world.kills_landed != client_audio.prev_kills {
+		client_audio_play(.Kill)
+	}
+	client_audio.prev_kills = world.kills_landed
 
 	if beam, lit := client_world_local_beam(world); lit && beam.spell_id == .Thunderbolt && beam.hit {
-		if world.target_id != INVALID_ENTITY {
-			client_audio.confirm_id = world.target_id
-			client_audio.confirm_until = now + 0.4
-		}
 		client_audio.thunder_hit_timer -= dt
 		if client_audio.thunder_hit_timer <= 0 {
 			// At the far end of the beam, where the body it is cooking is.
@@ -592,17 +588,6 @@ client_audio_world_events :: proc(gc: ^Game_Client, dt: f32) {
 		}
 	} else {
 		client_audio.thunder_hit_timer = 0
-	}
-
-	for i in 0 ..< MAX_ENTITIES {
-		remote := &world.remote_entities[i]
-		dead_now := remote.active && remote.count > 0 && remote.states[0].dead
-		if !client_audio.prev_dead[i] && dead_now {
-			if Entity_ID(i) == client_audio.confirm_id && now <= client_audio.confirm_until {
-				client_audio_play(.Kill)
-			}
-		}
-		client_audio.prev_dead[i] = dead_now
 	}
 }
 
@@ -647,11 +632,9 @@ client_audio_capture :: proc(gc: ^Game_Client) {
 	client_audio.prev_on_ground = pred.predicted_char.on_ground
 	client_audio.prev_vel_z = pred.predicted_char.vel.z
 	client_audio.prev_hit_marker = world.hit_marker
+	client_audio.prev_hits = world.hits_landed
+	client_audio.prev_kills = world.kills_landed
 	client_audio_capture_projectiles(world)
-	for i in 0 ..< MAX_ENTITIES {
-		remote := &world.remote_entities[i]
-		client_audio.prev_dead[i] = remote.active && remote.count > 0 && remote.states[0].dead
-	}
 }
 
 @(private = "file")

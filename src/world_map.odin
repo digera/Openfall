@@ -14,6 +14,12 @@ World_Box :: struct {
 	center: vec3,
 	half:   vec3,
 	yaw:    f32,
+	// Sine and cosine of `rot_yaw`, kept by box_rotation. A box literal leaves
+	// these out: they are filled in the first time the box is turned.
+	rot_sin:   f32,
+	rot_cos:   f32,
+	rot_yaw:   f32,
+	rot_known: bool,
 }
 
 WORLD_FLOOR_Z         :: f32(0)
@@ -116,18 +122,31 @@ world_map_init :: proc "contextless" () {
 	}
 }
 
+// Sine and cosine of a box's yaw. One movement step tests dozens of points
+// against every box, and the yaws hardly ever change, so each box remembers its
+// own. Checking the yaw it was worked out for means code that turns a box (the
+// tests, the wall-run course) only has to write `yaw`.
+@(private = "file")
+box_rotation :: #force_inline proc(b: ^World_Box) -> (s, c: f32) {
+	if !b.rot_known || b.rot_yaw != b.yaw {
+		b.rot_sin = math.sin(b.yaw)
+		b.rot_cos = math.cos(b.yaw)
+		b.rot_yaw = b.yaw
+		b.rot_known = true
+	}
+	return b.rot_sin, b.rot_cos
+}
+
 // Transform a world point into a box's local frame.
 box_local :: proc(b: ^World_Box, p: vec3) -> vec3 {
 	d := p - b.center
-	s := math.sin(b.yaw)
-	c := math.cos(b.yaw)
+	s, c := box_rotation(b)
 	return {c * d.x + s * d.y, -s * d.x + c * d.y, d.z}
 }
 
 // Transform a direction out of a box's local frame back into world space.
 box_unrot :: proc(b: ^World_Box, v: vec3) -> vec3 {
-	s := math.sin(b.yaw)
-	c := math.cos(b.yaw)
+	s, c := box_rotation(b)
 	return {c * v.x - s * v.y, s * v.x + c * v.y, v.z}
 }
 

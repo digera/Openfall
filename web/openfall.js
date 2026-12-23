@@ -95,7 +95,7 @@
       ws.close();
       // A socket that was in use and dropped gets another chance first.
       if (answered) setTimeout(connect, 1000);
-      else practice("The live server is not reachable. ");
+      else practice("Could not join the live server. ");
     };
     const timer = setTimeout(() => { if (!answered) giveUp(); }, LIVE_WAIT_MS);
     ws.onmessage = (e) => {
@@ -141,7 +141,8 @@
     },
     net_recv: (bp, bl, from) => {
       const bytes = inbox.shift();
-      if (!bytes || bytes.length > bl) return 0;
+      if (!bytes) return -1;                 // nothing waiting
+      if (bytes.length > bl) return 0;       // this one is no use; the next may be
       wmi.loadBytes(bp, bl).set(bytes);
       wmi.storeI32(from, 0);
       return bytes.length;

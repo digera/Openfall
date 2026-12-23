@@ -60,15 +60,46 @@ network_send :: proc(endpoint: ^Network_Endpoint, buffer: []u8, size: int, to: N
 	return err == nil
 }
 
-network_receive :: proc(endpoint: ^Network_Endpoint, buffer: []u8) -> (bytes_read: int, from: Net_Address, ok: bool) {
+network_receive :: proc(endpoint: ^Network_Endpoint, buffer: []u8) -> (bytes_read: int, from: Net_Address, got: Receive_Result) {
 	if !endpoint.bound {
-		return 0, {}, false
+		return 0, {}, .Drained
 	}
 	n, ep, err := net.recv_udp(endpoint.socket, buffer)
-	if err != nil || n <= 0 {
-		return 0, {}, false
+	if err == .Would_Block {
+		return 0, {}, .Drained
 	}
-	return n, ep, true
+	// An empty datagram, one too big for the buffer, or Windows reporting that
+	// something we sent earlier found no one home. None of them says anything
+	// about the packets queued behind it.
+	if err != nil || n <= 0 {
+		return 0, {}, .Skip
+	}
+	return n, ep, .Data
+}
+
+// The address and port as bytes, for the join token's hash. `buf` holds 18.
+net_address_bytes :: proc(address: Net_Address, buf: []u8) -> int {
+	n := 0
+	switch a in address.address {
+	case net.IP4_Address:
+		b := a
+		n = copy(buf, b[:])
+	case net.IP6_Address:
+		b := transmute([16]u8)a
+		n = copy(buf, b[:])
+	}
+	buf[n], buf[n + 1] = u8(address.port >> 8), u8(address.port)
+	return n + 2
+}
+
+net_address_same_host :: proc(a, b: Net_Address) -> bool {
+	return a.address == b.address
+}
+
+net_address_loopback :: proc(address: Net_Address) -> bool {
+	// The socket is IPv4 only.
+	a, v4 := address.address.(net.IP4_Address)
+	return v4 && a[0] == 127
 }
 
 network_resolve :: proc(host: string, port: u16) -> (address: Net_Address, ok: bool) {

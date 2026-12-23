@@ -30,7 +30,8 @@ host_exit :: proc(code: int) -> ! {
 	panic("the game asked to quit")
 }
 
-// Which page a datagram came from. The client has one peer, the server.
+// Which page a datagram came from. The client has one peer, the server, and
+// both ends call each other 0.
 Net_Address :: struct {
 	peer: i32,
 }
@@ -60,12 +61,32 @@ network_send :: proc(endpoint: ^Network_Endpoint, buffer: []u8, size: int, to: N
 	return net_send(buffer[:size], to.peer)
 }
 
-network_receive :: proc(endpoint: ^Network_Endpoint, buffer: []u8) -> (bytes_read: int, from: Net_Address, ok: bool) {
+// The page answers -1 when nothing is waiting, and 0 for a packet that was
+// empty or too big for the buffer.
+network_receive :: proc(endpoint: ^Network_Endpoint, buffer: []u8) -> (bytes_read: int, from: Net_Address, got: Receive_Result) {
 	if !endpoint.bound {
-		return 0, {}, false
+		return 0, {}, .Drained
 	}
 	n := net_recv(buffer, &from.peer)
-	return n, from, n > 0
+	if n < 0 {
+		return 0, {}, .Drained
+	}
+	return n, from, n > 0 ? .Data : .Skip
+}
+
+// The address as bytes, for the join token's hash.
+net_address_bytes :: proc(address: Net_Address, buf: []u8) -> int {
+	b := transmute([4]u8)address.peer
+	return copy(buf, b[:])
+}
+
+// Every peer of a page is that page.
+net_address_same_host :: proc(a, b: Net_Address) -> bool {
+	return true
+}
+
+net_address_loopback :: proc(address: Net_Address) -> bool {
+	return true
 }
 
 // The page decides which server it talks to (web/openfall.js).

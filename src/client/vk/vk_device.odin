@@ -71,6 +71,7 @@ Vk_Device :: struct {
 	frames:          [VK_FRAMES]Vk_Frame,
 	frame_index:     int,
 	image_index:     u32,
+	acquired:        bool,   // image_index is ours until it is presented
 
 	query_pool:      vk.QueryPool,
 	timestamp_ns:    f32,    // nanoseconds per timestamp tick; 0 if the queue cannot time
@@ -203,8 +204,9 @@ vk_init :: proc(d: ^Vk_Device, window: ^sdl.Window) -> bool {
 	if !vk_create_render_pass(d) {
 		return false
 	}
-	w, h := platform_pixel_size()
-	if !vk_create_swapchain(d, u32(w), u32(h)) {
+	// A window that starts minimized has no size to make one for; the first
+	// vk_wait_frame after it is restored does.
+	if w, h := platform_pixel_size(); w > 0 && h > 0 && !vk_create_swapchain(d, u32(w), u32(h)) {
 		return false
 	}
 	for &f in d.frames {
@@ -264,19 +266,22 @@ vk_shutdown :: proc(d: ^Vk_Device) {
 	d^ = {}
 }
 
-// Wait for this frame slot's previous use, read back its GPU time, acquire a
-// swapchain image and start the frame's command buffer. Work that has to
-// happen outside a render pass goes between this and vk_begin_pass. Returns
-// false when there is nothing to draw into this frame (minimized, or the
-// swapchain had to be rebuilt).
-vk_begin_frame :: proc(d: ^Vk_Device) -> (cmd: vk.CommandBuffer, ok: bool) {
+// Wait for this frame slot's previous use, read back its GPU time and acquire a
+// swapchain image. With vsync this is where a frame spends most of its time,
+// so it runs before input is read. Returns false when there is nothing to draw
+// into this frame (minimized, or the swapchain had to be rebuilt). After true
+// the image has to be drawn and presented: vk_begin_frame to vk_present_frame.
+vk_wait_frame :: proc(d: ^Vk_Device) -> bool {
+	if d.acquired {
+		return true
+	}
 	w, h := platform_pixel_size()
 	if w <= 0 || h <= 0 {
-		return nil, false
+		return false
 	}
 	if u32(w) != d.extent.width || u32(h) != d.extent.height {
-		if !vk_recreate_swapchain(d, u32(w), u32(h)) {
-			return nil, false
+		if !vk_create_swapchain(d, u32(w), u32(h)) {
+			return false
 		}
 	}
 
@@ -293,16 +298,24 @@ vk_begin_frame :: proc(d: ^Vk_Device) -> (cmd: vk.CommandBuffer, ok: bool) {
 	#partial switch r := vk.AcquireNextImageKHR(d.device, d.swapchain, max(u64), f.image_ready, 0, &d.image_index); r {
 	case .SUCCESS, .SUBOPTIMAL_KHR:
 	case .ERROR_OUT_OF_DATE_KHR:
-		vk_recreate_swapchain(d, u32(w), u32(h))
-		return nil, false
+		vk_create_swapchain(d, u32(w), u32(h))
+		return false
 	case:
 		vk_check(r, "vkAcquireNextImageKHR")
-		return nil, false
+		return false
 	}
+	d.acquired = true
+	return true
+}
+
+// Start the command buffer of the frame vk_wait_frame acquired. Work that has
+// to happen outside a render pass goes between this and vk_begin_pass.
+vk_begin_frame :: proc(d: ^Vk_Device) -> vk.CommandBuffer {
+	f := &d.frames[d.frame_index]
 	vk.ResetFences(d.device, 1, &f.fence)
 	vk.ResetCommandPool(d.device, f.cmd_pool, {})
 
-	cmd = f.cmd
+	cmd := f.cmd
 	vk.BeginCommandBuffer(cmd, &vk.CommandBufferBeginInfo{
 		sType = .COMMAND_BUFFER_BEGIN_INFO,
 		flags = {.ONE_TIME_SUBMIT},
@@ -311,7 +324,7 @@ vk_begin_frame :: proc(d: ^Vk_Device) -> (cmd: vk.CommandBuffer, ok: bool) {
 		vk.CmdResetQueryPool(cmd, d.query_pool, u32(2 * d.frame_index), 2)
 		vk.CmdWriteTimestamp(cmd, {.TOP_OF_PIPE}, d.query_pool, u32(2 * d.frame_index))
 	}
-	return cmd, true
+	return cmd
 }
 
 // Open the frame's render pass, cleared.
@@ -334,8 +347,8 @@ vk_begin_pass :: proc(d: ^Vk_Device, clear: [4]f32) {
 	vk.CmdSetScissor(cmd, 0, 1, &vk.Rect2D{extent = d.extent})
 }
 
-// Close the render pass, submit and present.
-vk_end_frame :: proc(d: ^Vk_Device) {
+// Close the render pass and submit.
+vk_submit_frame :: proc(d: ^Vk_Device) {
 	f := &d.frames[d.frame_index]
 	cmd := f.cmd
 	vk.CmdEndRenderPass(cmd)
@@ -357,7 +370,12 @@ vk_end_frame :: proc(d: ^Vk_Device) {
 		signalSemaphoreCount = 1,
 		pSignalSemaphores    = &render_done,
 	}, f.fence), "vkQueueSubmit")
+}
 
+// Hand the frame to the display. Some drivers do their waiting for vsync here
+// rather than in vk_wait_frame.
+vk_present_frame :: proc(d: ^Vk_Device) {
+	render_done := d.render_done[d.image_index]
 	r := vk.QueuePresentKHR(d.queue, &vk.PresentInfoKHR{
 		sType              = .PRESENT_INFO_KHR,
 		waitSemaphoreCount = 1,
@@ -366,9 +384,11 @@ vk_end_frame :: proc(d: ^Vk_Device) {
 		pSwapchains        = &d.swapchain,
 		pImageIndices      = &d.image_index,
 	})
+	d.acquired = false
 	if r == .ERROR_OUT_OF_DATE_KHR || r == .SUBOPTIMAL_KHR {
-		w, h := platform_pixel_size()
-		vk_recreate_swapchain(d, u32(w), u32(h))
+		if w, h := platform_pixel_size(); w > 0 && h > 0 {
+			vk_create_swapchain(d, u32(w), u32(h))
+		}
 	} else if r != .SUCCESS {
 		vk_check(r, "vkQueuePresentKHR")
 	}
@@ -682,6 +702,9 @@ vk_create_render_pass :: proc(d: ^Vk_Device) -> bool {
 	}, nil, &d.render_pass), "vkCreateRenderPass")
 }
 
+// A swapchain for the window as it is now, in place of the one there was. A
+// window with no area, as a minimized one has on Windows, cannot have one: the
+// old one is left alone and this returns false.
 @(private = "file")
 vk_create_swapchain :: proc(d: ^Vk_Device, width, height: u32) -> bool {
 	caps: vk.SurfaceCapabilitiesKHR
@@ -693,6 +716,12 @@ vk_create_swapchain :: proc(d: ^Vk_Device, width, height: u32) -> bool {
 			clamp(height, caps.minImageExtent.height, caps.maxImageExtent.height),
 		}
 	}
+	if extent.width == 0 || extent.height == 0 {
+		return false
+	}
+	vk.DeviceWaitIdle(d.device)
+	vk_destroy_swapchain(d)
+
 	image_count := caps.minImageCount + 1
 	if caps.maxImageCount > 0 {
 		image_count = min(image_count, caps.maxImageCount)
@@ -721,7 +750,6 @@ vk_create_swapchain :: proc(d: ^Vk_Device, width, height: u32) -> bool {
 	if old != 0 {
 		vk.DestroySwapchainKHR(d.device, old, nil)
 	}
-	d.extent = extent
 
 	count: u32
 	vk.GetSwapchainImagesKHR(d.device, d.swapchain, &count, nil)
@@ -755,11 +783,13 @@ vk_create_swapchain :: proc(d: ^Vk_Device, width, height: u32) -> bool {
 			return false
 		}
 	}
+	d.extent = extent
 	return true
 }
 
 // Everything that belongs to the swapchain's images, but not the swapchain
-// itself, which the next one is created from.
+// itself, which the next one is created from. With no extent it matches no
+// window, so vk_wait_frame builds another before it draws.
 @(private = "file")
 vk_destroy_swapchain :: proc(d: ^Vk_Device) {
 	for fb in d.framebuffers {
@@ -775,14 +805,5 @@ vk_destroy_swapchain :: proc(d: ^Vk_Device) {
 	clear(&d.views)
 	clear(&d.render_done)
 	clear(&d.images)
-}
-
-@(private = "file")
-vk_recreate_swapchain :: proc(d: ^Vk_Device, width, height: u32) -> bool {
-	if width == 0 || height == 0 {
-		return false
-	}
-	vk.DeviceWaitIdle(d.device)
-	vk_destroy_swapchain(d)
-	return vk_create_swapchain(d, width, height)
+	d.extent = {}
 }

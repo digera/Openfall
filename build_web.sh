@@ -36,6 +36,9 @@ shaders/web/compile.sh "$STAGE/client/wgsl"
 # The sound scripts, on the browser's stand-in for miniaudio.
 cp sfx/*.odin "$STAGE/game/sfx/"
 cp -r web/miniaudio "$STAGE/game/"
+
+# The typefaces and the text engine that draws them.
+cp -r assets third_party "$STAGE/game/"
 sed -i 's#"vendor:miniaudio"#"game:miniaudio"#' "$STAGE"/game/sfx/*.odin "$STAGE/client/client_audio.odin"
 
 # The page makes the memory (web/openfall.js), 64 MiB to start. The simulation
@@ -52,6 +55,9 @@ build client openfall.wasm
 wait "$server_job"
 
 cp web/index.html web/openfall.js web/server_worker.js LICENSE "$OUT/"
+mkdir -p "$OUT/licenses"
+cp assets/fonts/OFL-*.txt "$OUT/licenses/"
+cp third_party/runa/LICENSE "$OUT/licenses/Runa.txt"
 cp "$ODIN_HOME/core/sys/wasm/js/odin.js" "$ODIN_HOME/vendor/wgpu/wgpu.js" "$OUT/"
 rm -rf "$STAGE"
 echo "Built $OUT"
