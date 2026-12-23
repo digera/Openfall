@@ -46,38 +46,15 @@ Projectiles are synced from server snapshots (Phase 3.5) and rendered every fram
 
 ### 2. Combat HUD
 
-**Location:** `src/client/hud.odin` - `client_hud_draw` function
+**Location:** `src/client/hud.odin` - `client_hud_draw`, drawn through `src/client/ui_draw.odin`
 
-**Resource Bars:**
-- **Health (HP)**: Red bar `[====================]` with numeric readout `100/100`
-- **Mana (MP)**: Blue bar showing mana pool for spell casting
-- **Stamina (ST)**: Green bar (for future sprint/dodge mechanics)
+- **Bottom left:** health, mana and stamina, with the haul of rocks above them. The pale end of the health bar is what the last hit took.
+- **Bottom centre:** the five spell slots and the E, Z, X and C keys. A slot shows its cooldown as a closing wedge, fills while its spell winds up, and names what is missing when it cannot be cast.
+- **Bottom right:** recent combat addressed to the player.
+- **Top:** the clock, scores and towers, and what the crusher holds.
+- **Centre:** the crosshair, the wind-up ring, the current target, and the hit and kill markers.
 
-Values are synced from server snapshots via `Character_State.{health, mana, stamina}`.
-
-**Spell Selection Display:**
-```
-Spells:
-> 1: Arcane Missile   (selected, highlighted yellow)
-  2: Arcane Orb
-  3: Blink
-  4: Frost Shard
-```
-
-- Selected spell highlighted in bright yellow
-- Press keys 1-4 to select spell
-- Hold LMB to cast selected spell along mouse-look aim
-
-**Helper Function:**
-```odin
-draw_bar :: proc(value: f32, max_value: f32, width: int) {
-    filled := int((value / max_value) * f32(width))
-    sdtx.putc('[')
-    for i in 0..<filled { sdtx.putc('=') }
-    for i in filled..<width { sdtx.putc(' ') }
-    sdtx.putc(']')
-}
-```
+The markers follow the server's combat events (`client_world_apply_combat_events` in `src/client_prediction.odin`): four pale ticks for damage dealt, longer red ones in a ring for a kill. Nothing on the client guesses at a hit.
 
 ### 3. Input Wiring
 
@@ -157,11 +134,11 @@ DISPLAY=:99 ./bin/nexus_client
 
 2. **Combat HUD (bottom-left):**
    - HP/MP/ST bars update from server state
-   - Selected spell highlighted with `>` marker
+   - Selected spell framed in gold
    - Bars fill/empty in real-time as resources change
 
 3. **Casting:**
-   - Press 1-4 to select spell (HUD updates)
+   - Press 1-5 to select spell (HUD updates)
    - Hold LMB to cast (mana decreases, projectile spawns)
    - Cooldowns enforced server-side (Phase 3)
 
@@ -197,9 +174,8 @@ DISPLAY=:99 ./bin/nexus_client
 ## Next Steps (Phase 4, not implemented)
 
 Future enhancements:
-- Cooldown timers in HUD (numeric or bar)
 - Buff/debuff icons
-- Hit indicators / damage numbers
+- Damage numbers
 - Team color coding for remote entities
 - Minimap with Obelisk status (Nexus Dominion mode)
 

@@ -4,7 +4,7 @@ package main
 // (src/client/vk/client_renderer.odin), from the same shaders translated to
 // WGSL (shaders/web/compile.sh). A compute pass bakes the towers that changed
 // into a 3D distance texture, a fullscreen triangle ray-traces the scene, and
-// the HUD's glyphs go on top.
+// the interface's quads go on top.
 //
 // Everything drawn is decided in src/client (render_scene.odin, hud.odin).
 
@@ -39,9 +39,9 @@ Client_Renderer :: struct {
 	queue:          wgpu.Queue,
 	config:         wgpu.SurfaceConfiguration,
 
-	glyphs:         wgpu.Buffer,   // [HUD_MAX_GLYPHS]Hud_Glyph, binding 0
+	quads:          wgpu.Buffer,   // [UI_MAX_QUADS]Ui_Quad, binding 0
 	records:        wgpu.Buffer,   // Scene_Records, binding 1
-	font:           wgpu.Buffer,   // HUD_FONT_8X8, binding 2
+	atlas:          wgpu.Buffer,   // the glyph atlas, binding 2
 	bake_input:     wgpu.Buffer,   // [MAX_PYLONS]Tower_Bake, binding 4
 	push:           wgpu.Buffer,   // Push, binding 6
 	bake_push:      wgpu.Buffer,   // one slot per tower, BAKE_PUSH_STRIDE apart, binding 7
@@ -159,8 +159,8 @@ client_renderer_draw :: proc(r: ^Client_Renderer, gc: ^Game_Client) {
 
 	scene := &r.scene
 	render_scene_build(scene, &gc.scene, gc, f32(w) / f32(h))
-	cols, rows := hud_begin(f32(w), f32(h))
-	client_hud_draw(gc, cols, rows)
+	ui_begin(f32(w), f32(h))
+	client_hud_draw(gc)
 
 	// The browser's glue fills in the texture and leaves the status at zero.
 	surface := wgpu.SurfaceGetCurrentTexture(r.surface)
@@ -177,13 +177,16 @@ client_renderer_draw :: proc(r: ^Client_Renderer, gc: ^Game_Client) {
 		right_hh = {v.right.x, v.right.y, v.right.z, v.half_h},
 		up       = {v.up.x, v.up.y, v.up.z, 0},
 		forward  = {v.forward.x, v.forward.y, v.forward.z, 0},
-		hud      = {f32(w), f32(h), HUD_CELL_PX, 0},
+		hud      = {f32(w), f32(h), 0, 0},
 	}
-	glyph_count := hud_state.count
 	wgpu.QueueWriteBuffer(r.queue, r.push, 0, &push, size_of(Push))
 	wgpu.QueueWriteBuffer(r.queue, r.records, 0, &scene.records, size_of(Scene_Records))
-	if glyph_count > 0 {
-		wgpu.QueueWriteBuffer(r.queue, r.glyphs, 0, &hud_state.glyphs, uint(glyph_count * size_of(Hud_Glyph)))
+	if ui.count > 0 {
+		wgpu.QueueWriteBuffer(r.queue, r.quads, 0, &ui.quads, uint(ui.count * size_of(Ui_Quad)))
+	}
+	if y0, y1 := ui_atlas_dirty_rows(); y1 > y0 {
+		from := y0 * UI_ATLAS_W
+		wgpu.QueueWriteBuffer(r.queue, r.atlas, u64(from), &ui_atlas_pixels()[from], uint((y1 - y0) * UI_ATLAS_W))
 	}
 
 	encoder := wgpu.DeviceCreateCommandEncoder(r.device, nil)
@@ -203,9 +206,9 @@ client_renderer_draw :: proc(r: ^Client_Renderer, gc: ^Game_Client) {
 	wgpu.RenderPassEncoderSetBindGroup(pass, 0, r.draw_group)
 	wgpu.RenderPassEncoderSetPipeline(pass, r.scene_pipeline)
 	wgpu.RenderPassEncoderDraw(pass, 3, 1, 0, 0)
-	if glyph_count > 0 {
+	if ui.count > 0 {
 		wgpu.RenderPassEncoderSetPipeline(pass, r.hud_pipeline)
-		wgpu.RenderPassEncoderDraw(pass, 4, u32(glyph_count), 0, 0)
+		wgpu.RenderPassEncoderDraw(pass, 4, u32(ui.count), 0, 0)
 	}
 	wgpu.RenderPassEncoderEnd(pass)
 	wgpu.RenderPassEncoderRelease(pass)
@@ -266,13 +269,12 @@ renderer_create :: proc(r: ^Client_Renderer) {
 	buffer :: proc(r: ^Client_Renderer, size: int, usage: wgpu.BufferUsageFlags) -> wgpu.Buffer {
 		return wgpu.DeviceCreateBuffer(r.device, &{usage = usage + {.CopyDst}, size = u64(size)})
 	}
-	r.glyphs = buffer(r, HUD_MAX_GLYPHS * size_of(Hud_Glyph), {.Storage})
+	r.quads = buffer(r, UI_MAX_QUADS * size_of(Ui_Quad), {.Storage})
 	r.records = buffer(r, size_of(Scene_Records), {.Uniform})
-	r.font = buffer(r, size_of(HUD_FONT_8X8), {.Uniform})
+	r.atlas = buffer(r, UI_ATLAS_BYTES, {.Storage})
 	r.bake_input = buffer(r, size_of([MAX_PYLONS]Tower_Bake), {.Uniform})
 	r.push = buffer(r, size_of(Push), {.Uniform})
 	r.bake_push = buffer(r, MAX_PYLONS * BAKE_PUSH_STRIDE, {.Uniform})
-	wgpu.QueueWriteBuffer(r.queue, r.font, 0, &HUD_FONT_8X8, size_of(HUD_FONT_8X8))
 	for i in 0 ..< MAX_PYLONS {
 		slot := [4]i32{i32(i), TOWER_GRID_XY, 0, 0}
 		wgpu.QueueWriteBuffer(r.queue, r.bake_push, u64(i * BAKE_PUSH_STRIDE), &slot, size_of(slot))
@@ -301,16 +303,16 @@ renderer_create :: proc(r: ^Client_Renderer) {
 	draw_entries := [?]wgpu.BindGroupLayoutEntry{
 		{binding = 0, visibility = {.Vertex}, buffer = {type = .ReadOnlyStorage}},
 		{binding = 1, visibility = {.Fragment}, buffer = {type = .Uniform}},
-		{binding = 2, visibility = {.Fragment}, buffer = {type = .Uniform}},
+		{binding = 2, visibility = {.Fragment}, buffer = {type = .ReadOnlyStorage}},
 		{binding = 3, visibility = {.Fragment}, texture = {sampleType = .Float, viewDimension = ._3D}},
 		{binding = 6, visibility = {.Vertex}, buffer = {type = .Uniform}},
 		{binding = 8, visibility = {.Fragment}, sampler = {type = .Filtering}},
 	}
 	draw_layout := wgpu.DeviceCreateBindGroupLayout(d, &{entryCount = len(draw_entries), entries = &draw_entries[0]})
 	draw_group := [?]wgpu.BindGroupEntry{
-		{binding = 0, buffer = r.glyphs, size = HUD_MAX_GLYPHS * size_of(Hud_Glyph)},
+		{binding = 0, buffer = r.quads, size = UI_MAX_QUADS * size_of(Ui_Quad)},
 		{binding = 1, buffer = r.records, size = size_of(Scene_Records)},
-		{binding = 2, buffer = r.font, size = size_of(HUD_FONT_8X8)},
+		{binding = 2, buffer = r.atlas, size = UI_ATLAS_BYTES},
 		{binding = 3, textureView = grid_view},
 		{binding = 6, buffer = r.push, size = size_of(Push)},
 		{binding = 8, sampler = sampler},
@@ -332,13 +334,13 @@ renderer_create :: proc(r: ^Client_Renderer) {
 
 	draw_pipeline_layout := wgpu.DeviceCreatePipelineLayout(d, &{bindGroupLayoutCount = 1, bindGroupLayouts = &draw_layout})
 	bake_pipeline_layout := wgpu.DeviceCreatePipelineLayout(d, &{bindGroupLayoutCount = 1, bindGroupLayouts = &bake_layout})
-	r.hud_pipeline = draw_pipeline(r, "hud", draw_pipeline_layout, HUD_VERT, HUD_FRAG, .TriangleStrip)
+	r.hud_pipeline = draw_pipeline(r, "hud", draw_pipeline_layout, HUD_VERT, HUD_FRAG, .TriangleStrip, blended = true)
 	r.bake_pipeline = wgpu.DeviceCreateComputePipeline(d, &{
 		label   = "tower bake",
 		layout  = bake_pipeline_layout,
 		compute = {module = shader_module(r, "tower bake", TOWER_BAKE), entryPoint = "main"},
 	})
-	_ = draw_pipeline(r, "scene", draw_pipeline_layout, SCENE_REF_VERT, SCENE_REF_FRAG, .TriangleList, {callback = on_scene_pipeline, userdata1 = r})
+	_ = draw_pipeline(r, "scene", draw_pipeline_layout, SCENE_REF_VERT, SCENE_REF_FRAG, .TriangleList, async = {callback = on_scene_pipeline, userdata1 = r})
 }
 
 @(private = "file")
@@ -349,10 +351,12 @@ shader_module :: proc(r: ^Client_Renderer, label, code: string) -> wgpu.ShaderMo
 	})
 }
 
-// A pipeline with no vertex input, no depth and no blending. With `async`, the
-// pipeline goes to its callback instead of being returned.
+// A pipeline with no vertex input and no depth. A blended one writes colour
+// already multiplied by its alpha. With `async`, the pipeline goes to its callback instead of being returned.
 @(private = "file")
-draw_pipeline :: proc(r: ^Client_Renderer, label: string, layout: wgpu.PipelineLayout, vert, frag: string, topology: wgpu.PrimitiveTopology, async := wgpu.CreateRenderPipelineAsyncCallbackInfo{}) -> wgpu.RenderPipeline {
+draw_pipeline :: proc(r: ^Client_Renderer, label: string, layout: wgpu.PipelineLayout, vert, frag: string, topology: wgpu.PrimitiveTopology, blended := false, async := wgpu.CreateRenderPipelineAsyncCallbackInfo{}) -> wgpu.RenderPipeline {
+	over := wgpu.BlendComponent{operation = .Add, srcFactor = .One, dstFactor = .OneMinusSrcAlpha}
+	blend := wgpu.BlendState{color = over, alpha = over}
 	desc := wgpu.RenderPipelineDescriptor{
 		label       = label,
 		layout      = layout,
@@ -361,7 +365,7 @@ draw_pipeline :: proc(r: ^Client_Renderer, label: string, layout: wgpu.PipelineL
 			module      = shader_module(r, label, frag),
 			entryPoint  = "main",
 			targetCount = 1,
-			targets     = &wgpu.ColorTargetState{format = r.config.format, writeMask = wgpu.ColorWriteMaskFlags_All},
+			targets     = &wgpu.ColorTargetState{format = r.config.format, blend = blended ? &blend : nil, writeMask = wgpu.ColorWriteMaskFlags_All},
 		},
 		primitive   = {topology = topology, cullMode = .None},
 		multisample = {count = 1, mask = 0xFFFFFFFF},

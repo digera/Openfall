@@ -1,6 +1,6 @@
-# Toolchain setup for the release workflow.
-# Sourced from bash. Expects ODIN_RELEASE and GLSLANG_RELEASE, plus
-# SDL3_RELEASE for build_sdl3 on Linux.
+# Toolchain setup for the workflows (release, pages and test).
+# Sourced from bash. install_odin expects ODIN_RELEASE, install_glslang
+# GLSLANG_RELEASE, and build_sdl3 (Linux) SDL3_RELEASE.
 
 ci_root() {
 	local here

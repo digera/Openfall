@@ -23,7 +23,7 @@ Everything else is the same source, including the shaders: `shaders/web/compile.
 
 ## Which server it plays on
 
-The page first tries the live server at `wss://primord.io/openfall`. If nothing answers within four seconds, or the server speaks another protocol version, it starts a practice match: the real server in a worker of the page, with three bots per team.
+The page first tries the live server at `wss://primord.io/openfall`. If nothing answers within four seconds, the server speaks another protocol version, or this visitor already has four connections, it starts a practice match: the real server in a worker of the page, with three bots per team.
 
 The page's address takes the settings the desktop build reads from the environment, and three of its own:
 
@@ -50,11 +50,14 @@ location = /openfall {
     proxy_http_version 1.1;
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection "upgrade";
+    proxy_set_header X-Forwarded-For $remote_addr;
     proxy_buffering off;
 }
 ```
 
-Caddy: `reverse_proxy /openfall 127.0.0.1:27016`.
+Caddy: `reverse_proxy /openfall 127.0.0.1:27016`. It sends `X-Forwarded-For` by itself.
+
+The game server gives one address at most four seats, but it sees every web player as this machine and cannot count them. The gateway does that instead: four connections per visitor, by the last address in `X-Forwarded-For`, with an IPv6 /64 counted as one. It believes the header only from this machine, and without it there is no limit. If the web server is itself behind another proxy or a CDN, have it pass on the visitor's address and not that proxy's, or all web players will share four places.
 
 WebSockets run over TCP, so a lost packet delays the ones behind it where UDP would skip it. Both ends drop packets rather than let a queue build.
 

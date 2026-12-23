@@ -53,7 +53,7 @@ Every target is one Odin package built from the shared game code in `src/*.odin`
 | Browser client | `src/client`, `src/client/web` |
 | Browser practice server | `src/server` |
 
-`src/client` is the client's game side and talks to the window only through the `platform_*` procedures. It also decides everything that is drawn: `render_scene.odin` places the camera and packs every object into a `Render_Scene`, `robe_cloth.odin` and `camera_fx.odin` animate the robes and the view, and `hud.odin` lays out the HUD on a character grid. `src/client/vk` is the SDL3 + Vulkan backend: it implements the platform procedures, uploads the `Render_Scene` to the ray-tracing shader, and draws the HUD's text (see [Vulkan client](#vulkan-client)). `src/client/web` is its WebGPU counterpart for the browser, and `src/ws_gateway` is a separate program that lets browsers reach the server. `src/persistence` is unwired scaffolding that no target builds yet.
+`src/client` is the client's game side and talks to the window only through the `platform_*` procedures. It also decides everything that is drawn: `render_scene.odin` places the camera and packs every object into a `Render_Scene`, `robe_cloth.odin` and `camera_fx.odin` animate the robes and the view, and `hud.odin` lays out every screen of the interface, drawn through `ui_draw.odin`. `src/client/vk` is the SDL3 + Vulkan backend: it implements the platform procedures, uploads the `Render_Scene` to the ray-tracing shader, and draws the interface's quads over it (see [Vulkan client](#vulkan-client)). `src/client/web` is its WebGPU counterpart for the browser, and `src/ws_gateway` is a separate program that lets browsers reach the server. `src/persistence` is unwired scaffolding that no target builds yet.
 
 ## Playtest
 
@@ -72,6 +72,8 @@ $env:SERVER_IP = "127.0.0.1"
 ```
 
 On connect the client shows a team-select screen with live player counts and a name field. Type a name of up to sixteen characters and press `Enter` to finish it, then `1` / `2` / `3` to join Ember / Tide / Verdant. The field has to be finished before the number keys mean teams rather than letters, and leaving it blank gets you a `Player-NN`. You cannot join the team that currently has strictly the most players.
+
+The server seats sixteen, at most four of them from one internet address and at most four of them spectators; the lobby or the menu says so when a limit turns you away. This machine is exempt from the address limit, and browser players are counted by the gateway instead ([docs/WEB.md](docs/WEB.md)).
 
 In a match, hold `Tab` for the scoreboard.
 
@@ -182,7 +184,7 @@ Thunderbolt is the exception: it is a held beam with no wind-up, and nothing hap
 | Friendly Heal | 1.0s | 8.0s | 40 | 32 to you over the cooldown; an instant 50 to an ally in reach |
 | Frost Lance | 0.9s | 4.5s | 32 | 68, pierces 4 |
 | Call Lightning | 1.8s | 8.0s | 60 | 85 on the target + 40% splash in 2.5 m |
-| Thunderbolt | held | 2.0s after running dry | 24/s | 55/s on the first body under the crosshair, 50% arcing to up to 2 more within 6 m |
+| Thunderbolt | held | 2.0s after running dry | 24/s | 48/s on the first body under the crosshair, 50% arcing to up to 2 more within 6 m |
 | Gust (E) | instant | 2.0s | 30 | A wind rune 1.5 m ahead: throws whoever steps on it 8 m/s up and 9 m/s on |
 
 Arcane Missile is the cheap dart you bank down a lane. The first flight is still a skill shot; a ricochet off a wall or the floor then leans 60% of the way toward the nearest living enemy within 12 m who is on the outgoing side of that surface and in the open. A wild bank still misses, and a bounce into a crate does not seek through it. It pops after three ricochets. Friendly fire is off, so it will never lean toward a teammate or the caster.
@@ -191,7 +193,7 @@ Friendly Heal is the only spell that does something for someone else, and it liv
 
 Call Lightning is the one spell that cannot be dodged, so everything else about it is slow. It lands on the crosshair's target (below) from the sky when the wind-up completes, with the biggest mana bill and the longest charge on the bar. The wind-up needs a hostile target within 24 m to start, and it does not care about cover — you can call a bolt on someone who has just ducked behind a pillar and wait them out. When it fires does care: if the target is out of range, well off your crosshair, or out of your line of sight at that moment, the bolt fizzles and nothing is spent. Stepping behind cover before the bolt comes down is the counterplay; the caster has then spent 1.8 s for nothing.
 
-Thunderbolt is the exception to charge-cast: there is no wind-up and nothing happens on release. Holding it lights a beam from your hand to whatever the crosshair is on, out to 20.8 m, clipped by the world, and every server tick the first hostile body on it takes damage and arcs jump from body to body behind it. It needs 10 mana to light and then drains 24 a second against 4 a second of regen, so a full bar (300) buys about fifteen seconds of continuous fire, and a player standing in it from full health (300, regenerating 2 a second) dies in under six seconds. Running it dry rests it for two seconds, and the server, not the client, decides when it is lit: the client draws its own beam from its own crosshair for responsiveness but the damage is only ever traced on the server. It has no burst, no splash and no reach past a wall; it punishes people who stand in the open at mid range and pays nothing against someone who keeps moving between cover.
+Thunderbolt is the exception to charge-cast: there is no wind-up and nothing happens on release. Holding it lights a beam from your hand to whatever the crosshair is on, out to 20.8 m, clipped by the world, and every server tick the first hostile body on it takes damage and arcs jump from body to body behind it. It needs 10 mana to light and then drains 24 a second against 4 a second of regen, so a full bar (300) buys about fifteen seconds of continuous fire, and a player standing in it from full health (300, regenerating 2 a second) dies in about six and a half seconds. Running it dry rests it for two seconds, and the server, not the client, decides when it is lit: the client draws its own beam from its own crosshair for responsiveness but the damage is only ever traced on the server. That trace is lag-compensated: everyone else is drawn a little in the past and an input takes time to arrive, so each input says which tick its player was looking at, and the server meets bodies, minions included, where they stood at that tick. Holding the crosshair on a strafing player lands nearly every tick of it up to about 120 ms of ping. The rewind stops at 250 ms, so past that the beam starts to trail its target, and nobody is hit longer than that after reaching cover. Walls are never rewound, and an arc also needs its two bodies to be near and in sight of each other now. No other spell is rewound. The beam has no burst, no splash and no reach past a wall; it punishes people who stand in the open at mid range and pays nothing against someone who keeps moving between cover.
 
 ### Cast orbs
 
@@ -247,13 +249,21 @@ The snapshot and roster byte budgets are `#assert`ed against `MAX_PACKET_SIZE` f
 
 The client is a single fullscreen fragment shader (`shaders/scene.glsl`) that ray-traces the whole scene: boxes for the arena, quadrics for nearly everything else. The ore towers are the exception - a compute pass bakes each one into a small distance-field volume whenever it changes, and the scene shader marches that (see `docs/TOWERS.md`). There is no mesh pipeline. The build compiles it to Vulkan SPIR-V with glslang.
 
+Asking every pixel about every wisp, bolt, glow and light in the match would be most of the cost of a frame, so the CPU first works out where on the screen each one can reach. The screen is cut into 32 x 18 tiles, each with a bit per thing, and a pixel only looks at what is marked in its own tile (`src/client/render_tiles.odin`). The bounds err on the large side and the picture is the same as without them. How far a glow or a light carries is written down twice, in the shader and beside the bounds: make one brighter or wider in `scene.glsl` and the reach in `render_tiles.odin` has to grow with it, or it is cut off along the edge of a tile. `tests/run_tiles.ps1` checks the bounds, and fails when one of those numbers has changed in the shader.
+
 Other players are wisps: a hooded robe with nothing inside it but light, and three motes orbiting it. The hood is an ellipsoid leaned back so its peak droops behind, with an opening cut toward the front; through it is the dark lining and a face - two eyes and a smile - drawn as light on a disc, which is also where the wisp's light comes from. The body is two stacked open cones, shoulder to waist to hem, with an elliptical cross-section and pleats that displace the surface so the silhouette scallops. The cloth is simulated on the CPU per entity (`robe_simulate`, ported from the cloak in [blendi/oil-paint](https://patch.gg/blendi/oil-paint)): a tube of 10 x 6 points sewn to the shoulder ring and held together by threads that pull when stretched and barely push when slack, stepped at a fixed 120 Hz with Verlet integration. Gravity hangs it, the air it moves through drags it back and sends ripples down it that grow toward the hem, rubbing against the body settles a swing in one overshoot, a core of light keeps the front from swinging through the back, and the floor stops the hem. Travel lifts the hem out behind, a stop swings it forward past the body, a turn wrings it, and a Blink carries it along unchanged. Each step takes the shoulders where they were at that step's moment, so the result does not depend on the frame rate. The shader is handed the centres of the cloth's waist and hem rows, kept inside its bounding sphere, and how far the hem has been wrung round; it draws the surface through those two rings with two ray-cone intersections per wisp refined onto the pleats by two Newton steps, twists the pleats between the body's yaw and a lagging hem yaw, runs ripples down them, flutters the hem edge with a travelling wave that speeds up with the wearer, and stitches team-coloured trim along the hem and the hood's rim. It is all analytic - no marching - and only evaluated for rays that pass the wisp's bounding sphere.
 
 A wisp that is killed swells where it fell, as though the light inside were filling the cloth: over 0.40 seconds the robe and the motes orbiting it ease out to 1.8 times their size, the cloth and the face brighten, and the halo around the hood widens with them. Then it bursts. The body is gone in one frame and what was inside it is thrown wide - a sphere of the team's colour with a white core, blooming from the point the face was lighting a moment before and out in 0.12 seconds, flaring the stone underfoot as it goes. The wisp stays gone for the rest of the respawn delay and comes back with its cloth at rest, since it respawns somewhere else. The phases are timed on the CPU per wisp off the `dead` flag in the snapshot and read by the shader out of `robe_fx[i].y`, so everyone watching sees the same swell and the same burst; a wisp that died out of a client's sight, or before that client was watching it, stays gone rather than replaying a burst nobody saw. A player never draws their own robe, so their own death still reads as it did: the screen desaturates and the respawn count runs down.
 
+## Interface
+
+The lobby, menu and HUD are laid out in `src/client/hud.odin`, in units of one pixel at 1080p that shrink or grow with the window, on a canvas never smaller than 1280 by 720 of them. `src/client/ui_draw.odin` turns boxes, rings, icons and text into one list of quads, which each backend draws in a single instanced call (`shaders/vk/hud.vert`, `shaders/vk/hud.frag`). Text is shaped and rasterised by [Runa](https://github.com/BuLEEto/Runa), a pure Odin text engine kept in `third_party/runa`, so desktop and browser draw the same glyphs. The typefaces are Cinzel for titles and Barlow Semi Condensed for the rest, both under the SIL Open Font License (`assets/fonts`), and are built into the client.
+
 ## Vulkan client
 
 The Vulkan client (`src/client/vk`) is the only renderer, on the way to standalone VR (OpenXR on Steam Frame and Quest). SDL3 owns the window and input; the renderer is Vulkan 1.1 with classic render passes, which is what mobile drivers support best and what multiview and fragment-density-map foveation attach to. For now it draws the scene with the reference ray-tracing shader (`shaders/scene.glsl`), and it times every frame on the GPU with timestamp queries: the HUD's top line and the `[Perf]` log show `gpu … ms`. The analytic renderer replaces that pass next and is measured against it.
+
+With vsync a frame spends most of its time waiting for the display. The loop does that waiting first and only then reads the mouse and keyboard, so what is drawn is as fresh as it can be. While the window is minimized nothing is drawn, but the game goes on running and stays connected.
 
 It needs SDL 3.4 (`libSDL3`), a Vulkan driver, and `glslangValidator` to build (`apt install glslang-tools`, or the Vulkan SDK on Windows). Debug builds turn on the Khronos validation layer when it is installed.
 
@@ -291,7 +301,13 @@ Test harnesses are in `tests/`. Run them from the repo root:
 .\tests\run_wire_test.ps1          # Full protocol test (server + 2 clients)
 .\tests\run_rocks.ps1              # Rocks, vacuum and crusher (or run_rocks.sh)
 .\tests\run_bots.ps1               # Bot matches: nobody gets stuck (or run_bots.sh)
+.\tests\run_ui.ps1                 # Interface layout at many window sizes, and hit markers (or run_ui.sh)
+.\tests\run_wallrun.ps1            # Movement, camera and prediction replay (or run_wallrun.sh)
+.\tests\run_net.ps1                # Packet handling, seats and the beam's rewind (or run_net.sh)
+.\tests\run_tiles.ps1              # Screen tiles cover everything the shader draws (or run_tiles.sh)
 ```
+
+GitHub runs `check.sh` and every `tests/run_*.sh` on each pull request and each push to `main` (`.github/workflows/test.yml`). A script with that name is picked up on its own, so it has to be able to run without the internet, a GPU or a window.
 
 ## Deploy (primord.io)
 

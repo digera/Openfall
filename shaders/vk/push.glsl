@@ -13,5 +13,5 @@ layout(push_constant) uniform Push {
     vec4 right_hh;   // xyz right, w tan(half vertical fov)
     vec4 up;         // xyz up
     vec4 forward;    // xyz forward
-    vec4 hud;        // xy viewport px, z px per text cell, w unused
+    vec4 hud;        // xy viewport px, zw unused
 } pc;

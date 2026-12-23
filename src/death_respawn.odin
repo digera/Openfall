@@ -38,6 +38,7 @@ entity_tick_death_respawn :: proc(entity_world: ^Entity_World, chunks: ^Ore_Chun
 				entity_scatter_pack(&char, chunks, id)
 				entity_respawn(&char, entity_world.teams[i], i)
 				entity_clear_attacker(entity_world, id)
+				entity_world.histories[i] = {}
 			}
 		}
 
@@ -119,6 +120,7 @@ entity_respawn_all :: proc(entity_world: ^Entity_World) {
 		char := entity_world.characters[i]
 		entity_respawn(&char, entity_world.teams[i], i)
 		entity_clear_attacker(entity_world, Entity_ID(i))
+		entity_world.histories[i] = {}
 		entity_world.characters[i] = char
 		entity_world.spell_states[i] = {}
 		// Keep the yaw in the input so the next tick doesn't snap it back.

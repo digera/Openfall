@@ -11,6 +11,11 @@ package main
 //   GATEWAY_PORT   TCP port to listen on, loopback only (default 27016)
 //   NEXUS_PORT     the game server's UDP port on this machine (default 27015)
 //
+// To the game server every page is this machine, so its limit on seats per
+// address cannot see one visitor taking them all. That limit is kept here
+// instead, by the address the web server gives in X-Forwarded-For. Without the
+// header there is nothing to count by, and no limit.
+//
 // One thread and no blocking calls. Like the network it stands in for, it
 // drops datagrams rather than queue them: a page whose connection has stalled
 // is sent nothing until it has taken what it was already sent.
@@ -25,6 +30,7 @@ import "core:strings"
 import "core:time"
 
 MAX_CONNECTIONS  :: 32
+MAX_PER_VISITOR  :: 4                     // MAX_SEATS_PER_ADDRESS in src/server/server.odin
 MAX_DATAGRAM     :: 1400                  // MAX_PACKET_SIZE in src/network.odin
 IN_BYTES         :: 8192                  // the most an unfinished request or frame can take
 OUT_BYTES        :: 32768
@@ -38,6 +44,8 @@ Connection :: struct {
 	closing:   bool,   // drop once `out` has gone
 	tcp:       net.TCP_Socket,
 	udp:       net.UDP_Socket,
+	proxied:   bool,         // comes from this machine, so its X-Forwarded-For is the web server's
+	visitor:   net.Address,  // who that says it is; nil when it does not
 	heard:     time.Tick,
 	in_buf:    [IN_BYTES]u8,
 	in_count:  int,
@@ -81,7 +89,7 @@ env_port :: proc(name: string, default: int) -> int {
 }
 
 accept_one :: proc(listener: net.TCP_Socket) -> bool {
-	client, _, err := net.accept_tcp(listener)
+	client, from, err := net.accept_tcp(listener)
 	if err != nil {
 		return false
 	}
@@ -98,6 +106,8 @@ accept_one :: proc(listener: net.TCP_Socket) -> bool {
 		c.used, c.open, c.closing = true, false, false
 		c.in_count, c.out_count = 0, 0
 		c.tcp, c.udp = client, udp
+		peer, v4 := from.address.(net.IP4_Address)
+		c.proxied, c.visitor = v4 && peer[0] == 127, nil
 		c.heard = time.tick_now()
 		return true
 	}
@@ -131,11 +141,14 @@ service :: proc(c: ^Connection, game: net.Endpoint) -> (busy: bool) {
 		datagram: [MAX_DATAGRAM]u8
 		for _ in 0 ..< 64 {
 			n, from, err := net.recv_udp(c.udp, datagram[:])
-			if err != nil || n <= 0 {
+			if err == .Would_Block {
 				break
 			}
+			// Anything else, such as Windows reporting that the game server was
+			// not there for an earlier datagram, is about one packet and not the
+			// ones behind it.
 			busy = true
-			if from == game && c.out_count < OUT_STALLED {
+			if err == nil && n > 0 && from == game && c.out_count < OUT_STALLED {
 				queue_frame(c, 0x2, datagram[:n])
 			}
 		}
@@ -185,16 +198,26 @@ upgrade :: proc(c: ^Connection) -> bool {
 	if end < 0 {
 		return true
 	}
-	key: string
+	key, forwarded: string
 	rest := request[:end]
 	for line in strings.split_lines_iterator(&rest) {
 		colon := strings.index_byte(line, ':')
 		if colon > 0 && strings.equal_fold(line[:colon], "Sec-WebSocket-Key") {
 			key = strings.trim_space(line[colon + 1:])
+		} else if colon > 0 && strings.equal_fold(line[:colon], "X-Forwarded-For") {
+			forwarded = line[colon + 1:]
 		}
 	}
 	if !strings.has_prefix(request, "GET ") || len(key) != 24 {
 		refusal := "HTTP/1.1 426 Upgrade Required\r\nUpgrade: websocket\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+		queue(c, transmute([]u8)refusal)
+		return false
+	}
+	if c.proxied {
+		c.visitor = visitor_address(forwarded)
+	}
+	if visitor_full(c) {
+		refusal := "HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
 		queue(c, transmute([]u8)refusal)
 		return false
 	}
@@ -215,6 +238,33 @@ upgrade :: proc(c: ^Connection) -> bool {
 	consume(c, end + 4)
 	c.open = true
 	return true
+}
+
+// The visitor's address out of an X-Forwarded-For header, nil if there is none
+// to be had. A proxy adds the address it heard from to the end of whatever the
+// visitor sent, so only the last one is the web server's own word.
+visitor_address :: proc(forwarded: string) -> net.Address {
+	last := strings.trim_space(forwarded[strings.last_index_byte(forwarded, ',') + 1:])
+	address := net.parse_address(last)
+	// One household is given a whole /64 of IPv6 addresses, so that is what
+	// counts as one. An IPv4 address in IPv6 dress has nothing in that half.
+	if v6, ok := &address.(net.IP6_Address); ok && v6[0] != 0 {
+		v6[4], v6[5], v6[6], v6[7] = 0, 0, 0, 0
+	}
+	return address
+}
+
+visitor_full :: proc(c: ^Connection) -> bool {
+	if c.visitor == nil {
+		return false
+	}
+	count := 0
+	for &other in connections {
+		if other.used && other.open && other.visitor == c.visitor {
+			count += 1
+		}
+	}
+	return count >= MAX_PER_VISITOR
 }
 
 // Pass on every whole frame that has arrived. False ends the connection.

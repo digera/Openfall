@@ -50,7 +50,7 @@ Tower_Bake :: struct {
 // One array of vec4 records per kind of thing, unused slots zero. The packing
 // of each record is documented beside the matching field of fs_params in
 // shaders/scene.glsl, which reads them in this layout: the block is all vec4s,
-// (the rock tiles are uvec4s) so it is the same bytes under std140 and can be
+// (the tile masks are uvec4s) so it is the same bytes under std140 and can be
 // uploaded as it is.
 Scene_Records :: struct {
 	cam_data:        vec4,
@@ -96,7 +96,9 @@ Scene_Records :: struct {
 	rock_rot:        [RENDER_MAX_ROCKS]vec4,
 	rock_fx:         [RENDER_MAX_ROCKS]vec4,
 	rock_slabs:      [ROCK_SHAPES * ROCK_AXES]vec4,
-	rock_tiles:      [ROCK_TILES_X * ROCK_TILES_Y][4]u32,
+	rock_tiles:      Tile_Masks,
+	object_tiles:    Tile_Masks,
+	light_tiles:     Tile_Masks,
 }
 
 // Uniform blocks this size are fine everywhere the game runs, but only up to
@@ -569,6 +571,7 @@ render_scene_build_frame :: proc(scene: ^Render_Scene, sb: ^Scene_Builder, gc: ^
 	}
 
 	render_rocks_build(scene, sb, gc, playing, dt)
+	render_tiles_build(scene)
 }
 
 // Frame rate and CPU frame time for the HUD's stats line, and a perf line on

@@ -9,6 +9,9 @@ Network_Client :: struct {
 	endpoint:       Network_Endpoint,
 	server_addr:    Net_Address,
 
+	// From the newest Lobby; every Join goes out with it.
+	join_token:     u32,
+
 	last_send_time: time.Tick,
 	last_recv_time: time.Tick,
 
@@ -91,7 +94,7 @@ network_client_send_leave :: proc(client: ^Network_Client) {
 
 network_client_send_join :: proc(client: ^Network_Client, team: Team_ID, name := Player_Name{}) -> bool {
 	buffer: [32]u8
-	packet := Client_Join_Packet{team = team, name = name}
+	packet := Client_Join_Packet{token = client.join_token, team = team, name = name}
 	return client_send_raw(client, buffer[:], serialize_client_join(&packet, buffer[:]))
 }
 
@@ -107,18 +110,37 @@ network_client_send_input :: proc(client: ^Network_Client, packet: ^Client_Input
 	return client_send_raw(client, buffer[:], serialize_client_input(packet, buffer[:]))
 }
 
-// Poll one packet from the server. Returns ok=false when none is pending.
+// How many useless datagrams one poll will step over. Far more than a healthy
+// connection has, and few enough that a flood of them cannot hold up a frame.
+POLL_SKIP_MAX :: 256
+
+// Poll one packet from the server. Returns ok=false when none is pending; one
+// that cannot be read is stepped over, not taken for the end of the queue.
 network_client_poll :: proc(client: ^Network_Client) -> (packet: Client_Packet, ok: bool) {
 	buffer: [MAX_PACKET_SIZE]u8
-	n, _, recv_ok := network_receive(&client.endpoint, buffer[:])
-	if !recv_ok || n < 2 {
-		return {}, false
+	for _ in 0..<POLL_SKIP_MAX {
+		n, from, got := network_receive(&client.endpoint, buffer[:])
+		if got == .Drained {
+			break
+		}
+		// Anyone can send to this port; only the server is listened to.
+		if got == .Skip || from != client.server_addr {
+			continue
+		}
+		if packet, ok = client_read_packet(client, buffer[:n]); ok {
+			return packet, true
+		}
 	}
+	return {}, false
+}
+
+@(private = "file")
+client_read_packet :: proc(client: ^Network_Client, buffer: []u8) -> (packet: Client_Packet, ok: bool) {
 	client.packets_recv += 1
-	client.bytes_recv += n
+	client.bytes_recv += len(buffer)
 	client.last_recv_time = time.tick_now()
 
-	ptype, hdr_ok := packet_header(buffer[:n])
+	ptype, hdr_ok := packet_header(buffer)
 	if !hdr_ok {
 		return {}, false
 	}
@@ -126,32 +148,33 @@ network_client_poll :: proc(client: ^Network_Client) -> (packet: Client_Packet, 
 
 	#partial switch ptype {
 	case .Server_Snapshot:
-		snap, snap_ok := deserialize_server_snapshot(buffer[:n])
+		snap, snap_ok := deserialize_server_snapshot(buffer)
 		if !snap_ok { return {}, false }
 		packet.snapshot = snap
 		return packet, true
 	case .Server_Welcome:
-		w, w_ok := deserialize_server_welcome(buffer[:n])
+		w, w_ok := deserialize_server_welcome(buffer)
 		if !w_ok { return {}, false }
 		packet.welcome = w
 		return packet, true
 	case .Server_GameState:
-		gs, gs_ok := deserialize_server_gamestate(buffer[:n])
+		gs, gs_ok := deserialize_server_gamestate(buffer)
 		if !gs_ok { return {}, false }
 		packet.gamestate = gs
 		return packet, true
 	case .Server_Lobby:
-		lb, lb_ok := deserialize_server_lobby(buffer[:n])
+		lb, lb_ok := deserialize_server_lobby(buffer)
 		if !lb_ok { return {}, false }
 		packet.lobby = lb
+		client.join_token = lb.token
 		return packet, true
 	case .Server_Roster:
-		rs, rs_ok := deserialize_server_roster(buffer[:n])
+		rs, rs_ok := deserialize_server_roster(buffer)
 		if !rs_ok { return {}, false }
 		packet.roster = rs
 		return packet, true
 	case .Server_Rocks:
-		rk, rk_ok := deserialize_server_rocks(buffer[:n])
+		rk, rk_ok := deserialize_server_rocks(buffer)
 		if !rk_ok { return {}, false }
 		packet.rocks = rk
 		return packet, true

@@ -6,9 +6,9 @@ import "core:math"
 //
 // There can be a hundred rocks on screen and the shader traces every ray
 // against whatever it is given, so the work here is making sure a ray is given
-// very little. The screen is cut into tiles and each tile gets a bit per rock
-// that could cover any of it; a pixel only tests the rocks in its own tile,
-// and most tiles have none.
+// very little: each tile of the screen (render_tiles.odin) gets a bit per rock
+// that could cover any of it, a pixel only tests the rocks in its own tile, and
+// most tiles have none.
 
 RENDER_MAX_ROCKS   :: 128
 // Loose rocks get first call on the slots, but never all of them: how loaded
@@ -16,10 +16,6 @@ RENDER_MAX_ROCKS   :: 128
 RENDER_LOOSE_ROCKS :: 88
 RENDER_MAX_VACS    :: 6
 RENDER_PACK_BODIES :: 5
-
-// Twins of ROCK_TILES_* in shaders/scene.glsl.
-ROCK_TILES_X :: 32
-ROCK_TILES_Y :: 18
 
 // How big the rocks in a pack are drawn, and where the ball of them is held.
 PACK_ROCK_R        :: f32(0.095)
@@ -35,7 +31,7 @@ rock_pack :: proc(rp: ^Rock_Packer, pos: vec3, radius: f32, rot: Rock_Quat, ore:
 	if rp.count >= RENDER_MAX_ROCKS || radius < 0.005 {
 		return
 	}
-	x0, x1, y0, y1, seen := rock_screen_bounds(&rp.scene.view, pos, radius)
+	rect, seen := tile_sphere(&rp.scene.view, pos, radius)
 	if !seen {
 		return
 	}
@@ -44,49 +40,7 @@ rock_pack :: proc(rp: ^Rock_Packer, pos: vec3, radius: f32, rot: Rock_Quat, ore:
 	rp.scene.rocks[i] = {pos.x, pos.y, pos.z, radius}
 	rp.scene.rock_rot[i] = vec4(rot)
 	rp.scene.rock_fx[i] = {f32(u8(ore)), f32(shape), seed, glow}
-	word, bit := i / 32, u32(1) << u32(i % 32)
-	for y in y0 ..= y1 {
-		for x in x0 ..= x1 {
-			rp.scene.rock_tiles[y * ROCK_TILES_X + x][word] |= bit
-		}
-	}
-}
-
-// Tiles a sphere can touch. Works on the tangents of the two lines that just
-// touch the sphere in each axis, so it is exact at the edges of a wide view
-// where a radius over depth is not.
-@(private = "file")
-rock_screen_bounds :: proc(view: ^Render_View, pos: vec3, radius: f32) -> (x0, x1, y0, y1: int, seen: bool) {
-	d := pos - view.eye
-	z := dot_vec3(d, view.forward)
-	if z < -radius {
-		return
-	}
-	axis :: proc(a, z, r, half: f32, tiles: int) -> (lo, hi: int, seen: bool) {
-		l := math.sqrt(a * a + z * z)
-		if l <= r * 1.02 {
-			return 0, tiles - 1, true // the eye is inside it
-		}
-		mid := math.atan2(a, z)
-		half_angle := math.asin(min(r / l, 1))
-		LIMIT :: f32(1.55)
-		if mid - half_angle > LIMIT || mid + half_angle < -LIMIT {
-			return
-		}
-		t0 := math.tan(max(mid - half_angle, -LIMIT)) / half
-		t1 := math.tan(min(mid + half_angle, LIMIT)) / half
-		if t1 < -1 || t0 > 1 {
-			return
-		}
-		n := f32(tiles)
-		lo = clamp_int(int(math.floor((max(t0, -1) * 0.5 + 0.5) * n)), 0, tiles - 1)
-		hi = clamp_int(int(math.floor((min(t1, 1) * 0.5 + 0.5) * n)), 0, tiles - 1)
-		return lo, hi, true
-	}
-	sx, sy: bool
-	x0, x1, sx = axis(dot_vec3(d, view.right), z, radius, view.half_w, ROCK_TILES_X)
-	y0, y1, sy = axis(dot_vec3(d, view.up), z, radius, view.half_h, ROCK_TILES_Y)
-	return x0, x1, y0, y1, sx && sy
+	tile_set(&rp.scene.rock_tiles, i / 32, i % 32, rect)
 }
 
 // A pack as a ball of small rocks, turning slowly. `unit` is how big one is.
@@ -110,8 +64,8 @@ rock_pack_ball :: proc(rp: ^Rock_Packer, carry: [ORE_COUNT]f32, at: vec3, unit, 
 	}
 }
 
-// Everything in this file, for one frame. Runs last, once the view and the
-// wisps are settled.
+// Everything in this file, for one frame. Runs once the view and the wisps are
+// settled.
 render_rocks_build :: proc(scene: ^Render_Scene, sb: ^Scene_Builder, gc: ^Game_Client, playing: bool, dt: f32) {
 	world := &gc.client_world
 	view := &scene.view
