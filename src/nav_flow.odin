@@ -383,6 +383,84 @@ nav_flow_tight :: proc(p: vec3) -> bool {
 	return false
 }
 
+// Is the straight walk from `a` to `b` open floor all the way? Reads the baked
+// grid, so it is cheap enough to ask every tick.
+nav_flow_line_clear :: proc(a, b: vec3) -> bool {
+	n := g_nav
+	if n == nil || !n.ready {
+		return false
+	}
+	d := vec3{b.x - a.x, b.y - a.y, 0}
+	steps := int(len_vec3(d) / (FLOW_CELL * 0.5)) + 1
+	for i in 0 ..= steps {
+		ix, iy := nav_flow_cell_of(a + d * (f32(i) / f32(steps)))
+		if !nav_flow_in(ix, iy) || n.walk[nav_flow_idx(ix, iy)] == 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// Where to walk from `p` to follow `field`: the furthest point along its
+// stream that can be reached in a straight line, up to `NAV_AHEAD_CELLS` on. A
+// body that steers at this rounds a crate or a tower in one smooth line
+// instead of stepping from cell to cell. Somebody pressed up against a tower
+// or a wall is off the grid, and is sent to the nearest open cell first.
+// false when the field has nothing to say here, or `p` has arrived.
+NAV_AHEAD_CELLS :: 24
+NAV_ESCAPE_CELLS :: 6
+
+nav_flow_ahead :: proc(field: int, p: vec3) -> (at: vec3, ok: bool) {
+	n := g_nav
+	if n == nil || !n.ready {
+		return {}, false
+	}
+	ix, iy := nav_flow_cell_of(p)
+	if !nav_flow_in(ix, iy) {
+		return {}, false
+	}
+	if n.walk[nav_flow_idx(ix, iy)] == 0 {
+		best := max(f32)
+		for oy in -NAV_ESCAPE_CELLS ..= NAV_ESCAPE_CELLS {
+			for ox in -NAV_ESCAPE_CELLS ..= NAV_ESCAPE_CELLS {
+				if !nav_flow_in(ix + ox, iy + oy) || n.walk[nav_flow_idx(ix + ox, iy + oy)] == 0 {
+					continue
+				}
+				c := nav_flow_cell_center(ix + ox, iy + oy)
+				d := (c.x - p.x) * (c.x - p.x) + (c.y - p.y) * (c.y - p.y)
+				if d < best {
+					best = d
+					at = c
+				}
+			}
+		}
+		return at, best < max(f32)
+	}
+
+	trail: [NAV_AHEAD_CELLS]vec3
+	count := 0
+	at = nav_flow_cell_center(ix, iy)
+	for count < NAV_AHEAD_CELLS {
+		d, open := nav_flow_dir(field, at)
+		if !open || len2_vec3(d) < 0.01 {
+			break
+		}
+		// One whole cell, diagonals included.
+		at += vec3{math.round(d.x), math.round(d.y), 0} * FLOW_CELL
+		trail[count] = at
+		count += 1
+	}
+	if count == 0 {
+		return {}, false
+	}
+	for i := count - 1; i > 0; i -= 1 {
+		if nav_flow_line_clear(p, trail[i]) {
+			return trail[i], true
+		}
+	}
+	return trail[0], true
+}
+
 nav_flow_cost_at :: proc(field: int, p: vec3) -> u16 {
 	n := g_nav
 	if n == nil || !n.ready || field < 0 || field >= FLOW_FIELD_COUNT {

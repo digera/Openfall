@@ -290,6 +290,7 @@ Test harnesses are in `tests/`. Run them from the repo root:
 ```powershell
 .\tests\run_wire_test.ps1          # Full protocol test (server + 2 clients)
 .\tests\run_rocks.ps1              # Rocks, vacuum and crusher (or run_rocks.sh)
+.\tests\run_bots.ps1               # Bot matches: nobody gets stuck (or run_bots.sh)
 ```
 
 ## Deploy (primord.io)
